@@ -1,6 +1,6 @@
 # Gereksinim Matrisi — Smart Campaign Composer
 
-**Belge durumu:** Faz 1 tamam (2026-11-28). **Kararlar:** Y1–Y25 önerilen varsayımlarla kabul edildi (§4, "Karar" sütunu); bu kararlara bağlı R satırları güncellendi. §5'teki kapsam ayrımı (MVP / Bonus / Kapsam dışı) ve bonus sırası da kabul edildi. Faz 1 kapanış notları (ton, tarih/son gün, abonelikten çıkma satırı, R48b, Durum sütunu) işlendi. İkinci bağımsız kontrolün bulguları (A61 ve A63 hariç) eklendi (§7).
+**Belge durumu:** Faz 1 kapandı (2026-11-28, tag `faz-1`; kapanış kaydı §8). **Kararlar:** Y1–Y25 önerilen varsayımlarla kabul edildi (§4, "Karar" sütunu); bu kararlara bağlı R satırları güncellendi. §5'teki kapsam ayrımı (MVP / Bonus / Kapsam dışı) ve bonus sırası da kabul edildi. Faz 1 kapanış notları (ton, tarih/son gün, abonelikten çıkma satırı, R48b, Durum sütunu) işlendi. İkinci bağımsız kontrolün bulguları (A61 ve A63 hariç) eklendi (§7).
 
 **Kaynaklar:** [case-brief.md](case-brief.md). **C** = §1 case dokümanı; **B** = §2 aday beklentileri, §3 proje kısıtları ve §4 Faz 1 kapanış notları.
 
@@ -20,7 +20,7 @@ Bu belge kod ya da mimari seçimi içermez; mimari Faz 2'nin konusu.
 - Bayrak: ◆ = yalnızca B'de var, C'de açıkça yok. ◐ = C'de var, B kabul kriterini genişletiyor (genişleyen alt madde ◆ ile işaretli).
 - **Kalın** sayılar case'ten birebir; diğer tüm eşikler önerimdir, Faz 2'de değişebilir.
 - Öncelik: MVP / Bonus / Kapsam dışı (§5'te kabul edildi, 2026-11-28).
-- Durum: başlangıçta hep "açık"; faz kapanışlarında güncellenir. "tamam" yalnızca kabul kriterleri bir test ya da komutla doğrulandığında yazılır.
+- Durum: başlangıçta hep "açık"; faz kapanışlarında güncellenir. "kısmi": alt maddelerin bir kısmı bir test ya da komutla doğrulandı (hangileri olduğu §8'deki kapanış kaydında). "tamam" yalnızca kabul kriterlerinin tamamı bir test ya da komutla doğrulandığında yazılır.
 
 ## 1. Gereksinim matrisi
 
@@ -93,7 +93,7 @@ Bu belge kod ya da mimari seçimi içermez; mimari Faz 2'nin konusu.
 | R38 | NF | Yapılandırılmış loglar | (a) JSON log, İngilizce; (b) her satırda `request_id`, ilgili satırlarda `campaign_id` / `message_id`; (c) PII maskeli (R36e); (d) log seviyesi env ile | T (C §Takip; B §Kısıtlar: log İngilizce) | | MVP | açık |
 | R39 | NF | Frontend dayanıklılığı ve FE–BE bütünlüğü | (a) Her asenkron eylemde yükleniyor / hata / boş durumu tanımlı; (b) yan etkili butonlar istek süresince pasif ve `Idempotency-Key` gönderir (çift tıklama tek etki); (c) ağ hatasında Türkçe mesaj + yeniden dene; (d) canlı akış kopunca otomatik yeniden bağlanma (R20d); (e) frontend birim testleri: karakter sayacı, değişken önizlemesi, stream birleştirme, dashboard sayaç hesabı; (f) ◆ arayüzde çalışmayan kontrol ya da yarım bonus yok ("geliştirilen her özellik uçtan uca tamamlanmalı") | C §Değerlendirme (Frontend %20); B §Test ("FE–BE akışı bütünlüklü"); (f) B §Kapsam | ◐ | MVP | açık |
 | R40 | NF | Modüler yapı ve kod kalitesi | (a) Backend paketleri sorumluluğa göre ayrık, bağımlılık yönü README'de; (b) `make lint` 0 hata (Go ve frontend lint/tip kontrolü); (c) çekirdek paketlerde (segment, şablon/limit, gönderim, LLM ayrıştırma) satır kapsamı ≥ %70 | B §Proje yapısı; C §Değerlendirme (Test ve kod kalitesi %15) | ◐ | MVP | açık |
-| R41 | NF | Dil kuralları | README, DECISIONS.md, docs/ ve arayüz metinleri Türkçe; kod, kod yorumları, loglar ve commit mesajları İngilizce; API hata yanıtı biçimi Y24'e göre | B §Kısıtlar | ◆ | MVP | açık |
+| R41 | NF | Dil kuralları | README, DECISIONS.md, docs/ ve arayüz metinleri Türkçe; kod, kod yorumları, loglar ve commit mesajları İngilizce; API hata yanıtı biçimi Y24'e göre | B §Kısıtlar | ◆ | MVP | kısmi |
 | R61 | NF | Teknoloji kısıtları | Frontend Vue.js, backend Go, LLM Claude API; başka backend dili ya da LLM sağlayıcısı yok (doğrulama: backend kodu Go modülünde, frontend Vue projesinde; bağımlılık listelerinde Anthropic SDK'sı dışında LLM SDK'sı yok) | C §Teknoloji, başlık ("LLM Claude API"); ◆ Go seçimi: B §Kısıtlar; §7 | ◐ | MVP | açık |
 
 ### 1.7 Teslimat ve süreç
@@ -109,7 +109,7 @@ Bu belge kod ya da mimari seçimi içermez; mimari Faz 2'nin konusu.
 | R48 | NF | AI araç yönergeleri projeye özgü | (a) CLAUDE.md: dizin haritası, çalışan komutlar, dil kuralları, mimari sınırlar, değişiklik tarifleri (ör. yeni segment alanı ya da yeni prompt sürümü ekleme); (b) Faz 3'te kurulacak her hook, skill ve subagent (ve rule) somut bir işi otomatikleştirir (ör. ai-sessions gizli bilgi taraması, commit öncesi lint/test); amacı, tetiklenme koşulu ve nasıl doğrulandığı CLAUDE.md'de yazılı; her biri en az bir kez çalıştırılır ve sonucu kaydedilir | B §Proje yapısı; (b) MVP ve Faz 3: B §Faz 1 kapanış notları | ◆ | MVP ((b): Faz 3) | açık |
 | R49 | NF | Dokümandaki komutlar gerçekten çalışır | (a) README ve CLAUDE.md'deki komutlar Makefile hedefleri ya da compose komutlarıdır; (b) bir kontrol (ör. `make docs-check` ya da CI adımı) dokümanlarda geçen `make <hedef>` adlarının Makefile'da var olduğunu doğrular; (c) teslimden önce temiz klonda README adımları baştan sona uygulanır, sonuç kaydedilir; (d) `.env.example`, kodun okuduğu env değişkenleriyle birebir eşleşir (test) | B §Proje yapısı | ◆ | MVP | açık |
 | R50 | NF | ai-sessions/ | (a) Tüm Claude oturumlarının export'ları (Claude Code export'u, claude.ai paylaşım linkleri) `ai-sessions/` altında; (b) `ai-sessions/README.md`: oturum listesi (faz, tarih, araç); (c) ◆ kullanılan diğer AI araçları ve kayıtları belirtilir; (d) ◆ temizlik taraması (ör. `make scrub-check`): API key desenleri, şifre, e-posta, telefon, yerel kullanıcı yolları için 0 eşleşme | C §AI araçları, §Teslim; (c, d) B §AI oturum kayıtları | ◐ | MVP | açık |
-| R51 | NF | Repo teslimi ve süre | (a) GitHub/GitLab'da değerlendiricinin erişebildiği repo; (b) git geçmişinde gizli bilgi yok (tarama 0 bulgu), `.env` hiç commit edilmemiş; (c) teslim **7 gün** içinde | C §Teslim, başlık | | MVP | açık |
+| R51 | NF | Repo teslimi ve süre | (a) GitHub/GitLab'da değerlendiricinin erişebildiği repo; (b) git geçmişinde gizli bilgi yok (tarama 0 bulgu), `.env` hiç commit edilmemiş; (c) teslim **7 gün** içinde | C §Teslim, başlık | | MVP | kısmi |
 
 ### 1.8 Bonus (case'te listelenenler)
 
@@ -230,6 +230,50 @@ Ağırlıklara göre MVP eşlemesi:
 - **Eklenenler:** R61 (teknoloji kısıtları; A66), R3f (yalnızca göreli süre, sabit saatli test; A6), R4b (elle yazılmış referans SQL ile golden test; A5), R4e (kitle 0 iken onay da engelli; A11), R6e ve R19e (boş ya da bilinmeyen izin = izinsiz; A9), R12d (brief'teki teklif içerikte yoksa uyarı; A14), R14d (yalnızca mock provider'a gönderim; A34), R28d (frontend derleme çıktısında key taraması; A47), R29e (mock tanımadığı brief'i açıkça söyler; ajanın 1. yorum noktası), R44 (provider kaydında limit kontrolü; A18), R46 (mock/gerçek mod seçimi, adı geçen bileşenler kodda; A57), R52 (±5 sn, yeniden başlatma, geçmiş tarih; A69).
 - **Kullanıcı kararıyla eklenmeyenler:** A61 (başka AI aracı kullanılmadıysa bunun da yazılması), A63 (AI çıktısının nasıl doğrulandığının faz başına kayda geçirilmesi).
 - **Bilinçli farklı kalanlar:** A12 (eşlenemeyen kriterde hata yerine uyarı + açık kabul; R2c, R13g), A33 (429'da kanalı yavaşlatmak yerine mesaj bazlı erteleme; Y11), A55 (arayüz üzerinden uçtan uca test MVP değil, R57 bonus; Y22), ajanın 5. yorum noktası (kitleyi onayda dondurmak; bizde gönderim başında, Y5) ve 6. yorum noktası (sepet terki okuması; düz DSL, Y3).
+
+## 8. Faz kapanışları
+
+Her faz kapanışında Durum sütunu güncellenir; değişikliklerin kanıtı burada yazılır.
+
+### Faz 1 — Gereksinim analizi (2026-11-28, tag `faz-1`)
+
+**Yapılanlar**
+
+- `docs/case-brief.md`: case metni (yayımlanan sayfayla kelime kelime karşılaştırıldı), aday beklentileri, proje kısıtları ve Faz 1 kapanış notları.
+- `docs/requirements.md`: R1–R61 gereksinim matrisi (ölçülebilir kabul kriteri, kaynak, bayrak, öncelik, durum); çelişki kontrolü; Y1–Y25 yorum noktaları ve kararları; kapsam ayrımı; en riskli üç gereksinim; iki bağımsız çapraz kontrol; izlenebilirlik; beklenen review soruları.
+- `.gitignore` ve private GitHub reposu (`smart-campaign-composer`).
+
+**Kararlar ve kayıt yerleri**
+
+| Karar | Kayıt yeri |
+|---|---|
+| Y1–Y25 önerilen varsayımlarla kabul edildi | §4, "Karar" sütunu |
+| MVP / Bonus / Kapsam dışı ayrımı ve bonus sırası kabul edildi | §5; Gösterim |
+| Ton prompt'a taşınır; otomatik ölçülmez, son kontrol insan onayında | R7f; case-brief §4 |
+| Brief'te olmayan tarih ve son gün ifadeleri uyarı verir | R12b, Y16; case-brief §4 |
+| Abonelikten çıkma satırını LLM değil sistem ekler | R9e; case-brief §4 |
+| R48b MVP'ye alındı, Faz 3'te kurulacak | R48; §5; case-brief §4 |
+| R tablolarına Durum sütunu eklendi; "tamam" kanıt ister | Gösterim; case-brief §4 |
+| İkinci kontrolün bulguları eklendi; A61 ve A63 eklenmedi | §7 |
+| A12, A33, A55 ve ajanın 5. ve 6. yorum noktaları bilinçli olarak farklı bırakıldı | §7 |
+| Repo private; varsayılan dal `master` | Bu kayıt |
+
+**Durum güncellemesi**
+
+| ID | Yeni durum | Kanıt |
+|---|---|---|
+| **R41** | kısmi | Commit mesajları İngilizce: `git log --format=%B` çıktısında Türkçe karakter 0. `docs/` Türkçe. Kod, arayüz ve loglar henüz yok. |
+| **R51** | kısmi | (b) doğrulandı: tüm geçmişte (`git log --all -p`) gizli bilgi taraması 0 bulgu; hiçbir `.env` dosyası commit edilmemiş. (a) eksik: repo private, değerlendiriciye erişim verilmedi. (c) eksik: teslim yapılmadı. |
+| Diğerleri | açık | Faz 1 analiz fazıydı; ürün kodu yok. |
+
+**Açık kalanlar**
+
+- Case'te sayısı verilmeyen eşikler (zaman aşımları, retry ayarları vb.) hâlâ öneri; Faz 2'de tasarımla netleşecek.
+- Teknoloji kararları (veritabanı, kuyruk, kütüphaneler, model) Faz 2'de DECISIONS.md'ye yazılacak.
+- A55: Tarayıcı tabanlı E2E (R57) bonusta. Bu, B'deki "frontend ile backend arasındaki akış bütünlüklü çalışmalı" beklentisini yalnızca dolaylı kanıtlıyor; yeniden değerlendirilebilir.
+- R51a: Repo private olduğu için teslimde değerlendiriciye erişim verilmeli.
+- R50: Faz 1 oturumunun export'u henüz `ai-sessions/`'a eklenmedi.
+- R48b: Hook, skill ve subagent'lar Faz 3'te kurulacak.
 
 ## Ek A — İzlenebilirlik
 
