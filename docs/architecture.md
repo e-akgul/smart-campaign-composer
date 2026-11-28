@@ -2,7 +2,7 @@
 
 **Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar.
 
-- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D15).
+- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D16).
 - Gereksinimler: [requirements.md](requirements.md) (R1–R61, Y1–Y25).
 
 ## 1. Özet
@@ -16,7 +16,7 @@ Seçilen: **A** (D0). API ve worker aynı Go binary'sinden ayrı konteynerler ol
 
 ## 2. Bileşenler
 
-Her bileşenin tek bir sorumluluğu ve dar bir sınırı var. Diyagramdaki oklar izin verilen bağlantıların tamamıdır; diyagramda olmayan bir bağlantı ağ, veritabanı rolü ya da yapılandırma düzeyinde kapalıdır. Ağ, rol ve secret ayrıntıları §7'de.
+Her bileşenin tek bir sorumluluğu ve dar bir sınırı var. Diyagramdaki oklar izin verilen bağlantıların tamamıdır; diyagramda olmayan bir bağlantı ağ, veritabanı rolü ya da yapılandırma düzeyinde kapalıdır. Ağ, rol ve secret ayrıntıları §7'de; gerekçesi D16'da.
 
 ```mermaid
 flowchart TB
@@ -77,7 +77,7 @@ flowchart TB
 4. **Düzenleme:** `PUT /api/campaigns/{id}/content` ve `PUT /api/campaigns/{id}/segment` (`If-Match: <kampanya sürümü>`) → aynı doğrulayıcılar → yeni ve değişmez bir sürüm.
    - Brief ve kanal seti değişiklikleri de aynı kuralla yapılır.
    - Her değişiklik `campaigns.version`'ı artırır; onaylı kampanya `draft`'a döner (D8).
-   - LLM üretimleri de birer değişikliktir: sonuç yazılırken sürüm yeniden kontrol edilir; arada başka bir değişiklik olduysa sonuç atılır ve 409 döner.
+   - LLM üretimleri de birer değişikliktir: sonuç yazılırken sürüm yeniden kontrol edilir; arada başka bir değişiklik olduysa sonuç atılır ve 409 döner (D13).
 5. **Onay:** `POST /api/campaigns/{id}/approve {version, acks}` → istek, kullanıcının gördüğü kampanya sürümünü taşır.
    - Koşullar: sürüm güncel; segment ve içerik geçerli; kitle > 0; kitlenin en uzun değerleri ve altbilgiyle render limiti aşmıyor (Y4); yumuşak uyarılar güncel brief'e göre hesaplanmış ve kabul edilmiş.
    - Koşullar sağlanırsa durum `WHERE status = 'draft' AND version = $v` ile `approved` olur. Segment ve içerik sürümleri, özetleri ve kanal seti kilitlenir.
@@ -509,7 +509,7 @@ flowchart LR
 | Abonelikten çıkma HMAC anahtarı (D15) | `.env`; yoksa compose varsayılanı | `api`, `worker` | Loglar ve frontend; dışarıya yalnızca türetilmiş token çıkar |
 | Veritabanı rol parolaları | `.env`; yoksa compose varsayılanı | Yalnızca o rolü kullanan konteyner | Loglar; DB portu yayınlanmaz |
 
-- **`.env`'siz açılış (R42a):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'taki varsayılanlar açıkça "yalnızca yerel demo" diye adlandırılır. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
+- **`.env`'siz açılış (R42a, D16):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'taki varsayılanlar açıkça "yalnızca yerel demo" diye adlandırılır. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
   - Alternatif: migrate-seed ilk açılışta rastgele değerler üretip bir volume'de saklar. Repoda varsayılan kalmaz; ama kurulum karmaşıklaşır ve volume silinince abonelikten çıkma token'ları değişir.
 - **Repo:** `.env` git dışında; `.env.example` yalnızca yer tutucu içerir (R28a). Commit'lerden önce gizli bilgi taraması yapılır (R36a).
 - **Konteynerler:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, tüm servislere ortak bir `env_file` verilmez. `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yok.
@@ -517,6 +517,8 @@ flowchart LR
 - **Teslim:** `ai-sessions/` altındaki oturum dışa aktarımları göndermeden önce API key, şifre ve kişisel bilgiden temizlenir.
 
 ### 7.4 Ağ, veritabanı ve servis sınırları
+
+Gerekçe ve alternatifler: D16.
 
 | Sınır | Kural |
 |---|---|

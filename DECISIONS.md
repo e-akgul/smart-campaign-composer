@@ -1,6 +1,6 @@
 # Teknik Kararlar
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)).
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)). Mimari genişletmenin ardından D16 (çalışma zamanı sınırları) eklendi ve D13 revize edildi.
 
 - Mimari: [docs/architecture.md](docs/architecture.md)
 - Gereksinimler: [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25)
@@ -27,6 +27,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | D13 | Tekrarlanan istek ve eşzamanlı düzenleme | `Idempotency-Key`, kampanya sürümüyle CAS, `If-Match`, üretim kirası | Kabul |
 | D14 | Teknoloji yığını | PostgreSQL 16, `net/http`, pgx, goose, `jsonschema/v6`, Vue 3 + Vite, nginx | Kabul |
 | D15 | Faz 1'den kalan noktalar | Abonelikten çıkma bağlantısı, CTA bağlantısı, NFC, eşikler | Kabul |
+| D16 | Çalışma zamanı sınırları | Host'a tek açık port; internete yalnızca api çıkar; bileşen başına DB rolü; servis başına secret | Kabul |
 
 ---
 
@@ -343,7 +344,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) OIDC.
 - **Karar:** (a).
   - Bir middleware sabit bir aktör (`demo-operator`) ekler ve onaylara yazar; R60 için kanca burasıdır.
-  - Portlar yalnızca `127.0.0.1`'e açılır, SPA aynı origin'de, CORS izin listesiyle.
+  - Portlar yalnızca `127.0.0.1`'e açılır, SPA aynı origin'de, CORS izin listesiyle. Hangi portun açıldığı, ağ ayrımı ve veritabanı rolleri D16'da.
   - Kimlik doğrulama olmadığı için herhangi bir web sayfası localhost'a POST atabilir (drive-by CSRF). Bu yüzden veri değiştiren her istek `application/json` ve `Idempotency-Key` başlığını zorunlu tutar. Bu, CORS ön kontrolünü (preflight) zorlar; yabancı origin'ler reddedilir. Kayıtlı yanıtın tekrarı yalnızca oluşturma, onay ve gönderde yapılır (D13).
   - Host başlığı izin listesi DNS rebinding'i engeller.
 - **Gerekçe:** Yerel demoda güvenlik kazandırmayan karmaşıklıktan kaçınılır; gerçek bir saldırı yolu (CSRF) yine de kapanır.
@@ -429,6 +430,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - **Geçişler** her durumda CAS ile yapılır: 20 paralel gönder → bir 202, on dokuz 409.
   - **Düzenleme ve onay:**
     - Segment ve içerik düzenlemeleri değişmez sürüm oluşturur; brief ve kanal seti kampanya satırındadır. Hepsi `If-Match: <kampanya sürümü>` ister ve `campaigns.version`'ı artırır (D8).
+    - LLM üretim istekleri (`POST …/segment`, `POST …/content`) de birer değişikliktir ve `If-Match` taşır. Sürüm, üretim kirası alınırken ve sonuç yazılırken kontrol edilir; arada değişiklik olduysa sonuç atılır ve 409 döner.
     - Segment koşullarının değerleri `PUT /api/campaigns/{id}/segment` ile düzeltilir; sonuç aynı doğrulayıcılardan geçer (R5c).
     - Onay ve gönder, kullanıcının gördüğü kampanya sürümünü taşır ve CAS bu sürümle yapılır. B sekmesinde düzenleme ya da yeniden onay yapılmışsa A sekmesinin eski onay ya da gönder isteği 409 alır (S5, S6).
     - Gönderde kitle oluşturma 0 satır üretirse transaction geri alınır ve 409 döner (R4e).
@@ -438,11 +440,12 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) birden çok API örneğinde çalışmaz.
   - (c) DB etkisiyle atomik değil.
   - (d) veri kaybettirir.
-- **Bedel:** İstek başına bir satır ve 24 saatlik temizlik. Tek kampanya sürümü kullanıldığı için farklı bölümlerdeki eşzamanlı düzenlemeler de çakışır; bu bilinçli, çünkü onay tutarlı bir bütünü kilitler.
+- **Bedel:** İstek başına bir satır ve 24 saatlik temizlik. Tek kampanya sürümü kullanıldığı için farklı bölümlerdeki eşzamanlı düzenlemeler de çakışır; bu bilinçli, çünkü onay tutarlı bir bütünü kilitler. Uzun bir üretimin sonucu, arada yapılan bir düzenleme yüzünden atılabilir; o çağrının LLM maliyeti boşa gider.
 - **Revizyon (2026-11-29, bağımsız inceleme):**
   - `Idempotency-Key` tanımı D10 ile birleştirildi (B11).
   - Onay ve gönder kampanya sürümüyle CAS yapar; S5'teki ABA durumu kapandı (B5).
   - Segment düzenleme ucu ve boş kitle reddi eklendi (B9, B10).
+- **Revizyon (2026-11-29, mimari genişletme):** LLM üretim istekleri de `If-Match` taşır; üretim sürerken yapılan bir değişiklik sonucu geçersiz kılar.
 - **İlgili:** R4, R5, R33, R39.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
@@ -497,6 +500,44 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 - **Revizyon (2026-11-29, bağımsız inceleme):** Abonelikten çıkma token'ı deterministik oldu (B7); hız 90/sn'ye indi (B4); CTA bağlantısı eklendi (B15).
 - **İlgili:** R8, R9, R12, R15, R19, R21, R28, Y16.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
+
+## D16 — Çalışma zamanı sınırları: portlar, ağlar, veritabanı rolleri ve secret'lar
+
+- **Bağlam:**
+  - Uygulama girişi yok ve sınır yerel demo (D10). Yine de bir servisin yanlış yapılandırılması ya da ele geçirilmesi etkisini dar tutmalı.
+  - Gerçek kimseye mesaj gitmemeli (R14d); key loglara, hata yanıtlarına ve frontend'e çıkmamalı (R28d).
+  - Sistem `.env` olmadan da ayağa kalkmalı (R42a); gizli bilgi yalnızca env'den gelmeli (R36a).
+- **Seçenekler:**
+  - (a) katmanlı sınırlar: host'a tek açık port, internetsiz iç ağ, bileşen başına veritabanı rolü, servis başına secret;
+  - (b) düz yapı: tek ağ, tek veritabanı rolü, tüm servislere ortak `env_file`, servis portlarının hepsi `127.0.0.1`'de açık;
+  - (c) (a) ile aynı, ama `.env`'siz açılışta secret'lar ilk açılışta rastgele üretilip bir volume'de saklanır.
+- **Karar:** (a).
+  - **Portlar:** Host'a yalnızca `web` yayınlanır, yalnızca `127.0.0.1`'e; port env ile değişir (R42f). `api`, `worker`, mock'lar ve `postgres` yayınlanmaz. `/metrics`, `/healthz` ve mock inceleme uçlarına iç ağdan erişilir: testlerden ve `docker compose exec` ile.
+  - **Ağlar:**
+    - `core` (`internal: true`): bütün servisler; internete çıkış yok.
+    - `edge`: yalnızca `web` ve `api`. `web` host portunu bu ağ üzerinden yayınlar; `api` Claude API'ye bu ağdan çıkar. İnternete çıkan tek servis `api`'dir.
+    - Worker'ın ağında internet olmadığı için yanlış girilmiş bir sağlayıcı adresi bile gerçek bir servise ulaşamaz (R14d).
+  - **Veritabanı rolleri:**
+    - Migration rolü: DDL; yalnızca migrate-seed kullanır.
+    - Uygulama rolü (api, worker): `public` şemasında DML; `segment_versions`, `content_versions` ve `llm_calls`'ta yalnızca INSERT.
+    - Mock rolü: yalnızca `mock_provider` şeması; uygulama tablolarını göremez.
+  - **Secret'lar:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, ortak `env_file` kullanılmaz.
+    - `ANTHROPIC_API_KEY` yalnızca `api`'de.
+    - Abonelikten çıkma HMAC anahtarı (D15) `api` ve `worker`'da.
+    - DB parolaları yalnızca o rolü kullanan serviste.
+  - **`.env`'siz açılış (R42a):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'ta açıkça "yalnızca yerel demo" diye adlandırılmış varsayılanlar bulunur. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
+  - **Loglar ve imajlar:** slog işleyicisi `authorization`, `x-api-key` ve adında `key`, `secret` ya da `password` geçen alanları maskeler; telefon ve e-posta da maskelenir (R36e). `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yoktur.
+- **Gerekçe:** Her sınır, bir yanlış yapılandırmanın ya da hatanın etkisini daraltır.
+  - Worker'a gerçek bir adres girilse bile ağ çıkışı yoktur; mock-provider uygulama tablolarını göremez; uygulama rolü değişmez sürümleri değiştiremez.
+  - Tek açık port, kurulumdaki port çakışması riskini de (requirements.md §6) azaltır.
+  - (b) daha basittir, ama bu korumaları yalnızca kod disiplinine bırakır.
+  - (c) repoda hiç varsayılan bırakmaz; ama ilk açılışa bir adım ekler ve volume silinince abonelikten çıkma token'ları değişir.
+- **Bedel:**
+  - Compose dosyası iki ağ ve servis başına ortam değişkenleriyle uzar; migration'lar rolleri ve yetkileri de kurar.
+  - Değerlendirici iç uçlara `docker compose exec` ile ulaşır; bu komutlar README'de yazılır.
+  - Compose'taki demo varsayılanları gizli değildir; gizli bilgi taramasında (R36a) bilinçli istisna olarak kaydedilir.
+- **İlgili:** R14, R28, R36, R42, Y1.
+- **Durum:** Kabul (2026-11-29).
 
 ---
 
