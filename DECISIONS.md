@@ -1,6 +1,6 @@
 # Teknik Kararlar
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10).
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)).
 
 - Mimari: [docs/architecture.md](docs/architecture.md)
 - Gereksinimler: [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25)
@@ -12,21 +12,21 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | ID | Konu | Karar | Durum |
 |---|---|---|---|
 | D0 | Mimari | Seçenek A: Postgres merkezli | Kabul |
-| D1 | Kuyruk | `messages` tablosu; `SKIP LOCKED` ile kiralama; kiralama ve deneme sayısı ayrı | Kabul |
-| D2 | Global 100/sn | Postgres'te kanal başına GCRA satırı, 95/sn | Kabul |
+| D1 | Kuyruk | `messages` tablosu; `SKIP LOCKED` ile kiralama; deneme sayısı ve çökme sayısı ayrı | Kabul |
+| D2 | Global 100/sn | Postgres'te kanal başına GCRA satırı, 90/sn | Kabul |
 | D3 | Çift gönderim | Tekil kısıtlar + korunan yazımlar + deterministik idempotency anahtarı | Kabul |
 | D4 | Retry | Bekleme satırda (`next_attempt_at`); hata sınıfları; toplam bekleme ≤ 5 dk | Kabul |
-| D5 | Segment kuralı | Düz, sürümlü, beyaz listeli JSON DSL | Kabul |
+| D5 | Segment kuralı | Düz, sürümlü, beyaz listeli JSON DSL; "yorumlanamadı" sonucu | Kabul |
 | D6 | LLM akışı | Resmî Go SDK + wire uyumlu mock-llm; base URL ile geçiş | Kabul |
 | D7 | Canlı güncelleme | SSE, 500 ms'lik tam anlık görüntüler | Kabul |
 | D8 | Durum makineleri | Az durumlu kampanya ve mesaj makinesi; CAS geçişleri | Kabul |
-| D9 | `make test` | Docker içinde, internetsiz ağda | Kabul |
+| D9 | `make test` | Docker içinde, internetsiz ağda; zaman `app_now()` ile ileri sarılır | Kabul |
 | D10 | Yetki kapsamı | Giriş yok; localhost sınırı; CSRF ve DNS rebinding koruması | Kabul |
 | D11 | Seed alanları | Kullanıcı + olay tablosu; deterministik; açılışta kaydırma | Kabul |
 | D12 | "Gönderildi"nin anlamı | Sağlayıcının kabulü; teslim değil | Kabul |
-| D13 | Tekrarlanan istek ve eşzamanlı düzenleme | `Idempotency-Key`, CAS, `If-Match`, üretim kirası | Kabul |
+| D13 | Tekrarlanan istek ve eşzamanlı düzenleme | `Idempotency-Key`, kampanya sürümüyle CAS, `If-Match`, üretim kirası | Kabul |
 | D14 | Teknoloji yığını | PostgreSQL 16, `net/http`, pgx, goose, `jsonschema/v6`, Vue 3 + Vite, nginx | Kabul |
-| D15 | Faz 1'den kalan noktalar | Abonelikten çıkma bağlantısı, NFC, eşikler | Kabul |
+| D15 | Faz 1'den kalan noktalar | Abonelikten çıkma bağlantısı, CTA bağlantısı, NFC, eşikler | Kabul |
 
 ---
 
@@ -60,14 +60,23 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) RabbitMQ;
   - (e) süreç içi kanal (kalıcı değil, R14c'yi karşılamaz).
 - **Karar:** (a).
-  - Kiralama tek bir ifadedir: `UPDATE … WHERE id IN (SELECT … ORDER BY next_attempt_at LIMIT n FOR UPDATE SKIP LOCKED)`. İfade durumu `in_flight` yapar, yeni bir `lease_token` verir, `claim_count`'u 1 artırır ve `next_attempt_at = now() + 30 sn` yazar. Sağlayıcı deneme sayısı (`attempts`) yalnızca HTTP isteği gerçekten gönderildiğinde artar.
+  - Kiralama tek bir ifadedir: `UPDATE … WHERE id IN (SELECT … ORDER BY next_attempt_at LIMIT n FOR UPDATE SKIP LOCKED)`. İfade durumu `in_flight` yapar, yeni bir `lease_token` verir ve `next_attempt_at = app_now() + 30 sn` yazar (`app_now()`: D9).
   - Böylece kirası dolan mesaj yeniden "zamanı gelmiş" olur: tek koşul, tek kısmi indeks.
   - Kiralama, HTTP çağrısından önce commit edilir.
-  - SIGTERM'de yeni kiralama yapılmaz ve gönderilmemiş kiralar bırakılır. Entrypoint exec biçiminde olduğu için sinyal binary'ye ulaşır.
-- **Gerekçe:** Kuyruğa alma durum geçişiyle aynı transaction'da yapılır; ayrı bir kuyruk sistemi ve çift yazma yoktur. Worker'ı sürekli çökerten ("zehirli") bir mesaj en fazla 10 kiralamada `failed(exhausted)` olur. Mesajla ilgisiz bir çökme döngüsü ise sağlayıcı deneme hakkını (6) tüketmez.
+  - **İki sayaç:**
+    - `attempts` (sağlayıcı deneme sayısı) her sınıflandırılmış sağlayıcı sonucunda artar; bağlantı reddi ve DNS hatası da buna dahildir. Backoff ve 6 deneme sınırı bu sayıya bağlıdır (D4).
+    - `crash_count` yalnızca kirası dolmuş bir mesaj yeniden kiralanırken, kiralama ifadesinin içinde artar. `pending` ya da `retry`'dan yapılan normal kiralama ve temiz bırakma bu sayacı artırmaz.
+    - `crash_count` 5'e ulaşınca worker mesajı göndermez; belirsiz sonuç kuralı uygulanır (D4).
+  - SIGTERM'de yeni kiralama yapılmaz ve gönderilmemiş kiralar bırakılır (temiz bırakma). Bırakılan mesaj kiralanmadan önceki durumuna döner: `attempts = 0` ise `pending`, değilse `retry`. Entrypoint exec biçiminde olduğu için sinyal binary'ye ulaşır.
+- **Gerekçe:** Kuyruğa alma durum geçişiyle aynı transaction'da yapılır; ayrı bir kuyruk sistemi ve çift yazma yoktur.
+  - Worker'ı sürekli çökerten ("zehirli") bir mesaj en fazla 5 çökmeden sonra sonuca bağlanır.
+  - Sağlayıcı kesintisi `crash_count`'u değil `attempts`'ı artırır. Backoff büyür ve 30 sn'lik kesinti retry ufku içinde kalır (R35d).
+  - Mesajla ilgisiz bir çökme döngüsünde yalnızca o an kiralı olan mesajlar sayaç alır (S38).
+  - Çökme sayacı için bir "gönderim başladı" işareti de düşünüldü. HTTP çağrısından hemen önce yazılırsa slot ile HTTP arasına DB işi girer (D2). Toplu render adımında yazılırsa kiralamayla neredeyse aynı ana denk gelir ve render sırasında çöken mesajı hiç saymaz.
 - **Bedel:** Verim tavanı Postgres'e bağlı; saniyede 200 mesajda önemsiz. Büyük ölçekte Kafka'ya geçiş gerekir.
 - **Revizyon (2026-11-29):** Kiralama sayısı ile sağlayıcı deneme sayısı ayrıldı (K4; senaryo S38, architecture.md §10).
-- **İlgili:** R14, R16, R35.
+- **Revizyon (2026-11-29, bağımsız inceleme):** İlk revizyonda bağlantı hataları deneme sayılmıyor, her retry ise kiralama sayacını artırıyordu; 30 sn'lik kesintide mesajlar yaklaşık 20 sn'de `failed` oluyordu (B1). Kiralama sayacının yerini `crash_count` aldı. Zaman `app_now()`'dan okunur (B2).
+- **İlgili:** R14, R16, R17, R35.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D2 — Kanal başına global 100/sn (birden çok worker olsa bile)
@@ -80,10 +89,15 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) worker başına 100/N;
   - (e) `golang.org/x/time/rate` + "tek worker" kuralı.
 - **Karar:** (a).
-  - Ayırtma tek bir ifadedir: `UPDATE rate_limits SET tat = greatest(tat, clock_timestamp()) + n·I RETURNING …`. Her worker n slotluk bir parti ayırtır ve ilk slota kalan *göreli* süreyi bekler; host saatleri farklı olsa da sonuç değişmez.
+  - Ayırtma tek bir ifadedir: `UPDATE rate_limits SET tat = greatest(tat, app_now()) + n·I RETURNING …`. Her worker n slotluk bir parti ayırtır ve ilk slota kalan *göreli* süreyi bekler; host saatleri farklı olsa da sonuç değişmez.
+  - **Dağıtım sırası:** Kiralamadan hemen sonra izin kontrolü ve render/saklama tek bir toplu yazımla yapılır. Slotlar ondan sonra ayırtılır. Slot ile HTTP çağrısı arasında DB işi yoktur; sonuç HTTP'den sonra yazılır.
   - Slotunu 5 ms'den fazla kaçıran gönderim yeni slot ayırtır. Retry'lar da slot alır.
-  - Hız 95/sn'ye ayarlanır (I ≈ 10,5 ms). Böylece herhangi bir 1 sn'lik pencerede en fazla 96 gönderim olur.
-  - Kanal başına 64 gönderici ve `MaxIdleConnsPerHost ≥ 64` kullanılır. Little yasasına göre 95/sn × 0,5 sn gecikme ≈ 48 eşzamanlı istek gerekir. Go'nun varsayılanı 2'dir; değiştirilmezse R15c tutmaz.
+  - Hız 90/sn'ye ayarlanır (I ≈ 11,1 ms).
+    - Gönderimler slotlarından en fazla D kadar geç kalırsa herhangi bir 1 sn'lik pencerede en fazla ⌊90 × (1 + D)⌋ + 1 gönderim olur: D = 0 iken 91, D = 100 ms iken 100.
+    - D, DB tur süresindeki dalgalanma ile 5 ms'lik geç kalma payının toplamıdır. Gönderim slotundan erken çıkamaz, çünkü bekleme yanıt geldikten sonra başlar.
+    - 90/sn, R15c'nin ≥ 80/sn alt sınırını da korur.
+  - Kanal başına 64 gönderici ve `MaxIdleConnsPerHost ≥ 64` kullanılır. Little yasasına göre 90/sn × 0,5 sn gecikme ≈ 45 eşzamanlı istek gerekir. Go'nun varsayılanı 2'dir; değiştirilmezse R15c tutmaz.
+  - pgx havuzu kanal başına gönderici sayısından büyük tutulur; sonuç yazımları kiralamayı ve slot ayırtmayı bekletmez. Slot kaçırma sayısı bir metrikle izlenir.
 - **Gerekçe:** Worker sayısından bağımsız olarak doğru; lider seçimi yok; durum yeniden başlatmada kaybolmaz.
   - (b) lider değişiminde bekleme ve "zombi lider" sorunları getirir.
   - (c) ek bir bileşen ister.
@@ -92,9 +106,10 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 - **Bedel:** Her partide bir DB turu. Slot ayırtıp çöken bir worker yalnızca verimi biraz düşürür, sınırı aşmaz.
 - **Review notu (2026-11-28):** Tek worker'da `x/time/rate` yeter miydi diye soruldu.
   - Yeterdi, ama yalnızca tek worker garanti edilebilirse. Bu garanti kırılgan: `docker compose up --scale worker=2` (R37c), ikinci bir compose projesi ya da eskisi kapanmadan başlayan yeni konteyner sınırı sessizce ikiye katlar. Yerel sayaç da yeniden başlatmada sıfırlanır.
-  - Kullanılsaydı burst 1 olmak zorundaydı (`rate.NewLimiter(95, 1)`). Burst 100 ile sistem boşta kaldıktan sonra 100 mesajı birden gönderir; bir saniyelik pencerede yaklaşık 200 mesaj olur ve R15a bozulur.
+  - Kullanılsaydı burst 1 olmak zorundaydı (`rate.NewLimiter(90, 1)`). Burst 100 ile sistem boşta kaldıktan sonra 100 mesajı birden gönderir; bir saniyelik pencerede yaklaşık 200 mesaj olur ve R15a bozulur.
   - Sonuç: "birden çok worker olsa bile" koşulu için veritabanı satırı tutuldu.
 - **Revizyon (2026-11-29):** Ayırtılan slotun zamanı kiranın bitişinden sonraysa worker mesajı bırakır; slot boşa gider ama mesaj iki worker'da işlenmez (K3; senaryo S37).
+- **Revizyon (2026-11-29, bağımsız inceleme):** Önceki metinde slotlar ayırtıldıktan sonra mesaj başına DB işi yapılıyor, havuz boyutu tanımsız kalıyordu. "En fazla 96" sınırı da sıfır gecikme dalgalanması varsayıyordu (B4). Dağıtım sırası değişti, hız 95/sn'den 90/sn'ye indi ve sınırın dayandığı varsayım açık yazıldı. Zaman `app_now()`'dan okunur (B2).
 - **İlgili:** R15, R37, Y10.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
@@ -107,16 +122,19 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (c) yalnızca sağlayıcı tarafında tekilleştirme.
 - **Karar:** (a). Koruma katmanları:
   - **DB:** Tekil kısıtlar (kampanya, kanal, alıcı) ve (kampanya, kanal, normalize adres). Gönder CAS'ı ve `INSERT … ON CONFLICT DO NOTHING` aynı transaction'da.
-  - **Worker:** Sonuç yazımları kira token'ıyla korunur. Mesaj kimliği (kampanya, kanal, alıcı) üzerinden UUIDv5 ile deterministik üretilir ve `Idempotency-Key` olarak kullanılır; satır yeniden oluşturulsa da anahtar aynı kalır. İçerik bir kez render edilip saklanır; her denemede bayt olarak aynı içerik gönderilir.
+  - **Worker:** Sonuç yazımları kira token'ıyla korunur. Mesaj kimliği (kampanya, kanal, alıcı) üzerinden UUIDv5 ile deterministik üretilir ve `Idempotency-Key` olarak kullanılır; satır yeniden oluşturulsa da anahtar aynı kalır. İçerik bir kez render edilip saklanır; her denemede bayt olarak aynı içerik gönderilir. Abonelikten çıkma token'ı da mesaj kimliğinden türetilir (D15); yeniden oluşturulan satır aynı baytları üretir.
   - **mock-provider:** Anahtarı alır almaz atomik olarak ayırtır ve kalıcı saklar (Postgres'te `mock_provider` şeması). Yanıtları:
     - önceden kabul edilmişse ilk kimlikle 200 (tekrar);
     - hâlâ işleniyorsa 409 (retry edilebilir);
-    - içerik farklıysa 422;
-    - 30 sn içinde tamamlanmayan "işleniyor" rezervasyonu düşer; mesaj kabul edilmemiş sayılır ve aynı anahtarla yeniden denenebilir (K2).
-  - **Belirsiz sonuç** (kabul edildi, yanıt kayboldu): retry → tekrar yanıtı → `sent`.
+    - içerik farklıysa 422; yanıttaki hata kodu bunu alıcının reddinden ayırır;
+    - 30 sn içinde tamamlanmayan "işleniyor" rezervasyonu düşer (`app_now()` ile); mesaj kabul edilmemiş sayılır ve aynı anahtarla yeniden denenebilir (K2).
+  - **Korumalı kabul (mock):** Rezervasyon bir token taşır; kabul `UPDATE … WHERE key = $k AND reservation_token = $t` ile yazılır. Süresi dolup başka bir isteğe geçen rezervasyonun geç kabulü atılır ve o isteğe 409 döner (S30).
+  - **Belirsiz sonuç** (kabul edildi, yanıt kayboldu): retry → tekrar yanıtı → `sent`. Denemeler tükenirse belirsiz sonuç kuralı uygulanır (D4).
 - **Gerekçe:** Retry ile "iki kez gitmez" kuralını birlikte sağlayan yol budur: at-least-once teslim + idempotent alıcı = etkin olarak bir kez. (b) mesaj kaybettirir; (c) tek başına kırılgandır.
 - **Bedel:** Sağlayıcının idempotency desteğine dayanır. Desteklemeyen sağlayıcıda retry'dan önce istemci referansıyla durum sorgulanır; mock bunun için anahtarla bir durum endpoint'i sunar. Testler yinelenenleri anahtarla değil (kampanya, kanal, adres) ile sayar.
+  - S13, S14, S16, S18, S23, S31 ve S39'da çift gönderimi yalnızca bu katman önler. Bu katman, bizim yazdığımız ve sistemle aynı Postgres'i paylaşan mock'tur. Bu yüzden o satırlar "yalnızca idempotent sağlayıcıyla" notunu taşır (K8).
 - **Revizyon (2026-11-29):** Rezervasyon zaman aşımı (K2) ve deterministik mesaj kimliği (K5) eklendi; senaryolar architecture.md §10'da (S30, S39).
+- **Revizyon (2026-11-29, bağımsız inceleme):** Süresi dolan rezervasyonun geç kabulü iki kabul üretebiliyordu; kabul yazımı rezervasyon token'ıyla korundu (B6). Rastgele abonelikten çıkma token'ı yeniden oluşturulan satırda farklı bayt üretiyordu; token deterministik oldu (B7). Yalnızca sağlayıcıya dayanan senaryolar işaretlendi (B13).
 - **İlgili:** R16, R18, R33, Y8, Y9.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
@@ -128,22 +146,31 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) worker belleğinde uyuma ya da zamanlayıcı;
   - (c) RabbitMQ DLX ya da Redis ZSET ile gecikme kuyruğu.
 - **Karar:** (a).
-  - Geçici hatada durum `retry` olur: `next_attempt_at = DB now() + backoff`. Backoff 2 sn × 2ⁿ, tavan 60 sn, ±%20 jitter, en fazla 6 deneme. 429'da max(`Retry-After`, backoff). `Retry-After`'a her zaman uyulur; ama ilk denemeden itibaren toplam bekleme 5 dk'yı aşacaksa mesaj beklemez, `failed(exhausted)` olur (K1).
+  - Geçici hatada durum `retry` olur: `next_attempt_at = app_now() + backoff`.
+    - Backoff 2 sn × 2ⁿ; n = `attempts` − 1 ve bağlantı hataları da sayılır (D1). Tavan 60 sn, ±%20 jitter, en fazla 6 deneme; ilk hatadan son denemeye kadar 50–75 sn.
+    - 429'da max(`Retry-After`, backoff). `Retry-After`'a her zaman uyulur; ama ilk denemeden itibaren toplam bekleme 5 dk'yı aşacaksa mesaj beklemez, `failed(exhausted)` olur (K1).
   - Kiralama sorgusu, zamanı gelen mesajı yeniden alır.
   - Hata sınıfları:
 
     | Durum | Sınıf | Davranış |
     |---|---|---|
-    | Bağlantı reddedildi | İstek hiç gitmedi | Güvenle retry |
-    | İstek gittikten sonra zaman aşımı | Belirsiz | Retry (idempotency sayesinde güvenli) |
-    | 5xx, 429 | Geçici | Retry |
-    | 400, 422 | Kalıcı | `failed(rejected)` |
+    | Bağlantı reddedildi, DNS hatası | İstek hiç gitmedi | Güvenle retry; deneme sayılır |
+    | İstek gittikten sonra zaman aşımı ya da bağlantı kopması | Belirsiz | Retry (idempotency sayesinde güvenli) |
+    | 5xx, 429, 409 ("işleniyor") | Geçici | Retry |
+    | 400, 422 (alıcı ya da içerik geçersiz) | Kalıcı | `failed(rejected)` |
+    | 422 (aynı anahtar, farklı içerik) | Bizim hatamız | `failed(payload_mismatch)` + metrik; retry yok |
 
-  - Denemeler belirsiz hatalarla biterse anahtar sağlayıcıda sorgulanır. Sonuç ya `sent` ya da `failed(outcome_unknown)` olur.
+  - **Belirsiz sonuç kuralı:** Denemelerden biri belirsizse ya da mesaj kiradayken çökme yaşadıysa (`crash_count` > 0), denemeler bitince anahtar sağlayıcıda sorgulanır:
+    - kabul edilmişse `sent`;
+    - kayıt yoksa `failed(exhausted)`;
+    - sorgu başarısızsa ya da sonuç belirlenemiyorsa (hâlâ "işleniyor") `failed(outcome_unknown)`.
+
+    Belirsiz deneme yoksa sorgu yapılmaz; denemeler tükenince mesaj `failed(exhausted)` olur. Aynı kural, `crash_count` sınırına ulaşan mesaja da uygulanır (D1).
 - **Gerekçe:** Kimse uyumaz, yeniden başlatmada bir şey kaybolmaz, bekleyen mesaj arkadakileri durdurmaz (head-of-line blocking yok). Ek bileşen gerekmez. (b) çökmede kaybolur ve kuyruğu tıkar; (c) yeni bir bileşen getirir.
 - **Bedel:** Yaklaşık 250 ms'lik yoklama ayrıntısı. Zamanı gelenleri seçen sorgu için kısmi indeks şart.
 - **Revizyon (2026-11-29):** Toplam bekleme sınırı eklendi (K1); önceki metinde büyük bir `Retry-After` mesajı sınırsız bekletebiliyordu. `Retry-After`'ı 60 sn'ye kırpmak da düşünüldü, ama R17b'yle (`Retry-After` dolmadan retry yok) çeliştiği için alınmadı.
-- **İlgili:** R17, R35.
+- **Revizyon (2026-11-29, bağımsız inceleme):** Bağlantı hataları deneme sayılır (B1). Aynı anahtara farklı içerik için gelen 422 artık `failed(rejected)` değil `failed(payload_mismatch)` olur (B7). Belirsiz sonuç için tek kural yazıldı (B11). Zaman `app_now()`'dan okunur (B2).
+- **İlgili:** R16, R17, R35.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D5 — Segment kuralının temsili
@@ -154,21 +181,26 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) LLM'e ayrıştırıcı izin listesiyle SQL yazdırmak;
   - (c) özyinelemeli AST (JSONLogic benzeri);
   - (d) bellekte değerlendirilen CEL ifadeleri.
-- **Karar:** (a) `segment.v1`: `conditions[{field, op, value / values, window_days}]`, `unmapped[]`, `channel_hint`.
+- **Karar:** (a) `segment.v1`: `status` (`ok` ya da `uninterpretable`), `reason`, `conditions[{field, op, value / values, window_days}]`, `unmapped[]`, `channel_hint`.
+  - **Yorumlanamayan brief:** Model brief'i kurala dökemiyorsa `status = uninterpretable` ve kısa bir `reason` döner; `conditions` boş kalır.
+    - Bu nihai bir sonuçtur: onarım denenmez, segment sürümü yazılmaz.
+    - Arayüz nedeni düz metin olarak gösterir ve brief'in düzeltilmesini ister (R2d).
+    - mock-llm tanımadığı brief'te bu sonucu döner (R29e).
   - **Şema:** `field` ve `op`, alan tipi başına bir `anyOf` dalında `enum`/`const` olarak tanımlanır (structured outputs bunu destekler). Sayı aralıkları sunucuda kontrol edilir; structured outputs `minimum`/`maximum` desteklemez.
   - **Ham bayt doğrulaması:** Önce ham bayt JSON şemaya göre doğrulanır. Nedeni Go'nun JSON çözücüsü: eksik alanı sıfır değerle doldurur, bilinmeyen anahtarı yok sayar, yinelenen anahtarda sonuncuyu tutar.
-  - **Alan kayıt defteri:** tip, operatör, 1–365 gün, ≤ 20 koşul, boş olmama.
+  - **Alan kayıt defteri:** tip, operatör, 1–365 gün, ≤ 20 koşul; `status = ok` iken en az bir koşul.
   - **Kanonikleştirme:** Değerler açıkça İ/I/ı/i katlanarak kanonik koda çevrilir; `lower()` ya da `toLowerCase()` kullanılmaz.
   - **Derleyici:** Yalnızca kayıt defterindeki SQL parçalarını ve bağlı parametreleri üretir; `as_of` da parametredir (sabit saatli testler için). Sayım ve kuyruğa alma aynı koşul üreticisini kullanır.
   - **İzin ve iletişim koşulları** kanal katmanından gelir, kuraldan değil.
   - **Arayüz metni** kuraldan üretilir, LLM'in açıklamasından değil.
-- **Gerekçe:** Doğrulanabilirlik ifade gücünden önce gelir; DSL'e sığmayan kriter `unmapped`'e gider. "İzni yok say, herkese gönder" gibi brief'ler etkisiz kalır.
+- **Gerekçe:** Doğrulanabilirlik ifade gücünden önce gelir; DSL'e sığmayan kriter `unmapped`'e gider. "İzni yok say, herkese gönder" gibi brief'ler etkisiz kalır. Açık bir "yorumlanamadı" çıkışı olmasaydı, boş olmama kuralı ve onarım döngüsü modeli koşul uydurmaya iterdi.
   - (b) salt-okunur replikada bile kişisel verileri açar ve izin filtresini atlatabilir.
   - (c) structured outputs ile uyumsuz, doğrulaması zor.
   - (d) LLM çıktısını kısıtlamak zor.
 - **Bedel:** "Son sepete eklemeden sonra satın alma yok" gibi sıralı olay koşulları ifade edilemez (Y2 ve Y3'te kabul edildi).
-- **İlgili:** R2, R3, R4, R5, R31, Y2, Y3.
-- **Durum:** Kabul (2026-11-28).
+- **Revizyon (2026-11-29, bağımsız inceleme):** `status` ve `reason` alanları eklendi; boş olmama kuralı yalnızca `ok` için geçerli (B3).
+- **İlgili:** R2, R3, R4, R5, R29, R31, Y2, Y3.
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D6 — LLM çağrı akışı, streaming ve mock/Claude geçişi
 
@@ -185,6 +217,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 - **Karar:** (a).
   - **İki çağrı:** segment (stream'siz) ve içerik (stream'li).
   - **Retry:** SDK retry'ları kapalı. Kendi retry'ımız (≤ 2) `retry-after`'a uyar ve her denemeyi `llm_calls`'a yazar.
+  - **Çağrı bütçesi:** Adım başına (segment ya da içerik) en fazla 5 LLM çağrısı yapılır; retry'lar ve onarımlar aynı bütçeden düşer (R26b). Bütçe biterse adım Türkçe bir hatayla biter ve kampanya önceki tutarlı durumunda kalır. `uninterpretable` sonucu onarılmaz (D5).
   - **Model ve effort** env'den gelir; varsayılan model `claude-opus-5-5`. Bu modelde düşünme kapatılamadığı için effort açıkça verilir.
   - **mock-llm:**
     - Wire biçimini konuşur; akış ortası `error`, `max_tokens` ve `refusal` dahil.
@@ -202,8 +235,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (c) maliyeti ve gecikmeyi ikiye katlar.
   - (d) güncel modellerde 400 döner.
 - **Bedel:** mock-llm'in wire biçimini birebir taklit etmesi gerekir. Go SDK'nın structured outputs desteği kod fazında SDK deposundan doğrulanacak; desteklenmezse JSON şema prompt'ta verilir. Backend doğrulaması her durumda zaten zorunlu. Sunucu tarafı `fallbacks` (beta) key olmadan doğrulanamadığı için ertelendi.
+- **Revizyon (2026-11-29, bağımsız inceleme):** Adım başına çağrı bütçesi eklendi; önceki hâliyle retry'lar ve onarımlar çarpılınca en kötü durumda 9 çağrı yapılabiliyordu (B14).
 - **İlgili:** R7, R24, R25, R26, R27, R28, R29, R30, R32, Y12, Y13, Y21.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D7 — Canlı güncelleme
 
@@ -240,14 +274,18 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) iş akışı motoru (Temporal).
 - **Karar:** (a).
   - **Kampanya:** `draft → approved → sending → completed / completed_with_failures`.
-    - Onaylıyken düzenleme `draft`'a döndürür.
-    - Hazır olma veriden türetilir: geçerli segment ve içerik sürümü, kitle > 0.
+    - Brief, kanal seti, segment ya da içerik değişikliği `campaigns.version`'ı aynı transaction'da artırır. Onaylıyken yapılan değişiklik kampanyayı `draft`'a döndürür.
+    - Hazır olma veriden türetilir: geçerli segment ve içerik sürümü, kitle > 0, kitlenin en uzun değerleri ve altbilgiyle render limiti aşmıyor (Y4).
+    - Onay; segment ve içerik sürümlerini, kanal setini ve kabul edilen uyarıları kilitler. Gönder, onaylanan sürümle CAS yapar. Arada yapılan düzenleme ve yeniden onay da eski gönder isteğini geçersiz kılar (S5).
     - Üretim bir durum değil, kira sütunudur.
   - **Mesaj:** `pending → in_flight → sent / retry / failed(neden) / skipped(neden)`.
     - `retry → in_flight`.
-    - Kira dolunca geri alma `in_flight → in_flight` olur (yeni token).
+    - Kira dolunca geri alma `in_flight → in_flight` olur (yeni token; `crash_count` artar, D1).
+    - Temiz bırakma (SIGTERM, S37) mesajı kiralanmadan önceki durumuna döndürür: `in_flight → pending` ya da `in_flight → retry`.
+    - Zehirli mesaj: `crash_count` 5'e ulaşınca belirsiz sonuç kuralıyla `sent` ya da `failed` olur (D4).
   - **Mekanizma:**
-    - Tek bir Go geçiş tablosu; her geçiş `UPDATE … WHERE status = $from [AND version = $v]` ile yapılır.
+    - Tek bir Go geçiş tablosu; her geçiş `UPDATE … WHERE status = $from AND version = $v` ile yapılır.
+    - Kullanıcı eylemlerinde sürüm koşulu zorunludur; `$v` istemcinin gördüğü kampanya sürümüdür. Sistem geçişleri (worker, finalizer) sürüm yerine kira token'ı ya da durum koşulu kullanır.
     - 0 satır etkilenirse güncel durumla birlikte 409 döner.
     - Tablo testi her (durum, eylem) çiftini kapsar.
     - Bonus durumlar (`scheduled`, `cancelled`) sonradan eklenebilir.
@@ -256,8 +294,11 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) geçişleri denetlenemez kılar.
   - (c) ve (d) bu ölçek için gereksiz karmaşıklık.
 - **Bedel:** Yeni bir durum (iptal, zamanlama) eklemek geçiş tablosunu ve testlerini genişletir.
-- **İlgili:** R13, R33, R34, R56.
-- **Durum:** Kabul (2026-11-28).
+- **Revizyon (2026-11-29, bağımsız inceleme):**
+  - Sürüm koşulu zorunlu oldu; brief ve kanal seti de sürümü artırır. Onay kanal setini ve güncel kitleye karşı render kontrolünü kapsar (B5, B8).
+  - Mesaj makinesine temiz bırakma ve zehirli mesaj geçişleri eklendi (B1, B12).
+- **İlgili:** R4, R5, R13, R33, R34, R56, Y4, Y6.
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D9 — `make test` nerede koşar
 
@@ -272,9 +313,14 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 - **Karar:** (a). Testler portu dışarı açılmayan ayrı bir compose projesinde koşar.
   - **Altyapı:** Postgres tmpfs'te. Go modülleri imaja gömülür. `internal: true` ağ Anthropic'i erişilemez kılar.
   - **Backend:** `go test -race ./...` gerçek Postgres'e karşı koşar.
-    - api, worker ve iki mock süreç içinde başlatılır (httptest, sahte saat).
+    - api, worker ve iki mock süreç içinde başlatılır (httptest).
     - "Çökme", kirası olan bir worker'ı bırakmak demektir.
     - Paralel paketlerin her biri, migration'ları uygulanmış bir şablondan kopyalanan kendi DB'sini alır.
+  - **Zaman kaynağı:** Zamana bağlı her karar (kira, backoff, `Retry-After`, GCRA, mock rezervasyonu) tek bir SQL fonksiyonundan okunur: `app_now()`.
+    - Fonksiyon `now()` artı bir ofset döner. Üretimde ofset 0'dır; testler ofset satırını güncelleyerek zamanı ileri sarar. Kira dolumu, backoff ve kesinti testleri gerçek süreyi beklemez (R43f).
+    - Fonksiyon `STABLE`'dır, bu yüzden zamanı gelen mesaj sorgusunda indeks koşulu olarak kullanılabilir. `VOLATILE` olan `clock_timestamp()` indeks koşulunda kullanılamaz. Kiralama ve slot ayırtma tek ifadelik transaction'lar olduğu için `now()` ifadenin başlangıç zamanıdır. Satır kilidi beklemesi gönderimi yalnızca geciktirir, öne almaz.
+    - Gerçek zamanda yalnızca hız testleri (R15) koşar. Go tarafındaki süreler (HTTP zaman aşımı, kapanma süresi) testte yapılandırmayla kısaltılır.
+    - Alternatif: süreleri env ile 1/30 ölçeklemek. Daha basittir, ama testler yine gerçek zamanda bekler ve zamanlamaya duyarlı kalır.
   - **Frontend:** Vitest + `vue-tsc`.
   - **Ortak test vektörleri:** Karakter sayımı ve render için tek bir JSON dosyasını Go ve Vitest birlikte kullanır.
   - **Deterministik hatalar:** Mock hataları paylaşılan bir rastgele akıştan değil `H(seed, anahtar, deneme)`'den türetilir; goroutine sırası sonucu değiştirmez.
@@ -283,8 +329,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) değerlendiriciye ek kurulum yükler.
   - (c) konteyner içinden Docker soketi ister.
 - **Bedel:** İlk koşuda imaj build süresi (önbellek volume'leri yardımcı olur).
+- **Revizyon (2026-11-29, bağımsız inceleme):** Önceki metindeki "sahte saat" Go'daydı; ama zaman kararları SQL'de verildiği için Postgres'in saatini ilerletemezdi (B2). Tek zaman kaynağı `app_now()` oldu.
 - **İlgili:** R27, R43, R44, R45, R57, Y22.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D10 — Uygulama içi yetki kapsamı
 
@@ -297,15 +344,16 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 - **Karar:** (a).
   - Bir middleware sabit bir aktör (`demo-operator`) ekler ve onaylara yazar; R60 için kanca burasıdır.
   - Portlar yalnızca `127.0.0.1`'e açılır, SPA aynı origin'de, CORS izin listesiyle.
-  - Kimlik doğrulama olmadığı için herhangi bir web sayfası localhost'a POST atabilir (drive-by CSRF). Bu yüzden veri değiştiren istekler `application/json` ve `Idempotency-Key` başlığını zorunlu tutar. Bu, CORS ön kontrolünü (preflight) zorlar; yabancı origin'ler reddedilir.
+  - Kimlik doğrulama olmadığı için herhangi bir web sayfası localhost'a POST atabilir (drive-by CSRF). Bu yüzden veri değiştiren her istek `application/json` ve `Idempotency-Key` başlığını zorunlu tutar. Bu, CORS ön kontrolünü (preflight) zorlar; yabancı origin'ler reddedilir. Kayıtlı yanıtın tekrarı yalnızca oluşturma, onay ve gönderde yapılır (D13).
   - Host başlığı izin listesi DNS rebinding'i engeller.
 - **Gerekçe:** Yerel demoda güvenlik kazandırmayan karmaşıklıktan kaçınılır; gerçek bir saldırı yolu (CSRF) yine de kapanır.
   - (b) frontend'e gömülmek zorunda olduğu için sahte güvenlik.
   - (c) bonus olarak kalır (R60).
   - (d) bu kapsam için gereksiz.
 - **Bedel:** Gerçek hesap verebilirlik yok; dışa açık bir ortamda bu hâliyle kullanılamaz. README'de açıkça yazılır.
+- **Revizyon (2026-11-29, bağımsız inceleme):** `Idempotency-Key` D10'da tüm veri değiştiren isteklerde, D13'te yalnızca üç istekte zorunluydu; iki karar aynı tanıma bağlandı (B11).
 - **İlgili:** R36, R60, Y1.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D11 — Seed'deki kullanıcı alanları
 
@@ -348,8 +396,8 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (c) `sent` = teslim edildi (teslim raporu, R58).
 - **Karar:** (a).
   - `sent`: sağlayıcı bu anahtarın sorumluluğunu aldı; 2xx ya da önceki kabulün tekrarı. Sağlayıcı kimliği saklanır.
-  - Belirsiz sonuç, bir tekrar onaylayana kadar bitmemiş sayılır.
-  - Başarısızlık nedenleri: `rejected`, `exhausted`, `outcome_unknown` (arayüzde "belirsiz"), `render_limit`.
+  - Belirsiz sonuç, bir tekrar ya da anahtar sorgusu çözene kadar bitmemiş sayılır (D4).
+  - Başarısızlık nedenleri: `rejected`, `exhausted`, `outcome_unknown` (arayüzde "belirsiz"), `render_limit`, `payload_mismatch` (aynı anahtara farklı içerik; alıcının değil bizim hatamız, metrikle izlenir).
   - Atlanma nedenleri: `no_consent`, `invalid_contact`.
   - Metrikler yalnızca korunan yazım başarılı olunca artar.
   - Arayüzde her durum Türkçe etiket ve açıklamayla gösterilir.
@@ -357,8 +405,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) zaman aşımında belirsiz kalır.
   - (c) teslim raporu gerektirir (bonus).
 - **Bedel:** Sayılar kısa süre geride kalabilir; teslim edilmeyen mesajlar görünmez.
+- **Revizyon (2026-11-29, bağımsız inceleme):** `payload_mismatch` nedeni eklendi (B7); belirsiz sonuç D4'teki tek kurala bağlandı (B11).
 - **İlgili:** R20, R22, R58, Y19.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D13 — Tekrarlanan istekler ve eşzamanlı düzenleme
 
@@ -373,23 +422,29 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) son yazan kazanır.
 - **Karar:** (a).
   - **Idempotency kaydı:**
-    - `Idempotency-Key` oluşturma, onay ve gönderde zorunlu.
+    - `Idempotency-Key` veri değiştiren her istekte zorunludur; CSRF koruması da buna dayanır (D10). Kayıtlı yanıtın tekrarı yalnızca oluşturma, onay ve gönderde yapılır. Düzenlemelerde tekrarlanan istek eski `If-Match` ile gelir ve 409 alır; ikinci bir etki oluşmaz.
     - (kapsam, anahtar) birincil anahtarlı satır, istek özeti ve yanıtla birlikte, etkiyle aynı transaction'da yazılır.
     - Aynı anahtarla eşzamanlı gelen ikinci istek, ilki commit edene kadar bekler ve onun yanıtını tekrarlar; ilki geri alındıysa kendisi devam eder.
     - Aynı anahtar, farklı gövde → 422.
   - **Geçişler** her durumda CAS ile yapılır: 20 paralel gönder → bir 202, on dokuz 409.
   - **Düzenleme ve onay:**
-    - Düzenlemeler değişmez sürüm oluşturur ve `If-Match` ister.
-    - Onay, kullanıcının gördüğü sürümleri belirtir. B sekmesinde düzenleme yapılmışken A sekmesinden onay verilemez.
+    - Segment ve içerik düzenlemeleri değişmez sürüm oluşturur; brief ve kanal seti kampanya satırındadır. Hepsi `If-Match: <kampanya sürümü>` ister ve `campaigns.version`'ı artırır (D8).
+    - Segment koşullarının değerleri `PUT /api/campaigns/{id}/segment` ile düzeltilir; sonuç aynı doğrulayıcılardan geçer (R5c).
+    - Onay ve gönder, kullanıcının gördüğü kampanya sürümünü taşır ve CAS bu sürümle yapılır. B sekmesinde düzenleme ya da yeniden onay yapılmışsa A sekmesinin eski onay ya da gönder isteği 409 alır (S5, S6).
+    - Gönderde kitle oluşturma 0 satır üretirse transaction geri alınır ve 409 döner (R4e).
   - **Üretim:** Kira doluysa ikinci üretim isteği 409 alır.
   - **Arayüz:** Butonlar istek süresince pasif kalır.
 - **Gerekçe:** Etkiyle anahtar kaydı arasında çökme olsa da anlam kesin kalır.
   - (b) birden çok API örneğinde çalışmaz.
   - (c) DB etkisiyle atomik değil.
   - (d) veri kaybettirir.
-- **Bedel:** İstek başına bir satır ve 24 saatlik temizlik.
-- **İlgili:** R33, R39.
-- **Durum:** Kabul (2026-11-28).
+- **Bedel:** İstek başına bir satır ve 24 saatlik temizlik. Tek kampanya sürümü kullanıldığı için farklı bölümlerdeki eşzamanlı düzenlemeler de çakışır; bu bilinçli, çünkü onay tutarlı bir bütünü kilitler.
+- **Revizyon (2026-11-29, bağımsız inceleme):**
+  - `Idempotency-Key` tanımı D10 ile birleştirildi (B11).
+  - Onay ve gönder kampanya sürümüyle CAS yapar; S5'teki ABA durumu kapandı (B5).
+  - Segment düzenleme ucu ve boş kitle reddi eklendi (B9, B10).
+- **İlgili:** R4, R5, R33, R39.
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D14 — Teknoloji yığını
 
@@ -431,15 +486,17 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 
 | Nokta | Karar | Alternatif |
 |---|---|---|
-| Abonelikten çıkma bağlantısı (R9e) | Mesaj başına rastgele token'lı `{PUBLIC_BASE_URL}/abonelik-iptal/{token}`; token mesaj satırında. Bağlantının izni kapatan bir endpoint'e gitmesi bonus. | Sabit bağlantı; HMAC token |
+| Abonelikten çıkma bağlantısı (R9e) | Mesaj başına `{PUBLIC_BASE_URL}/abonelik-iptal/{token}`; token = HMAC(gizli anahtar, mesaj kimliği), anahtar env'den gelir. Yeniden oluşturulan satır aynı baytları üretir (D3, S39). Bağlantının izni kapatan bir endpoint'e gitmesi bonus. | Rastgele token (satır yeniden oluşturulunca içerik değişir); sabit bağlantı |
+| CTA bağlantısı (Y16) | İsteğe bağlı `campaigns.cta_url`; yalnızca `https` kabul edilir. Yalnızca e-postada kullanılır: sistem bağlantıyı abonelikten çıkma satırından önce ekler. Bu adres R12b'de uyarı üretmez. SMS'te bağlantı yoktur, karakter bütçesi değişmez. | Bağlantıyı LLM'e yazdırmak (uydurma URL riski, R12b) |
 | Seed zamanı (R19c) | Her açılışta `now − anchor_at` kadar kaydırma (D11) | Her açılışta yeniden seed (kampanyaları siler) |
 | Canlı akış biçimi (R21b) | SSE (D7) | WebSocket |
 | Model (R28c) | Varsayılan `claude-opus-5-5`, env ile değiştirilebilir (D6) | — |
 | Metin normalleştirme | Tüm metin girdileri NFC'ye; sayım kod noktasıyla (R8b) | Normalleştirmesiz (NFD'de "ş" iki karakter sayılır) |
-| Eşikler | R satırlarındaki öneriler aynen kabul (zaman aşımları, retry, kira, limitler); hız sınırı 95/sn (D2) | — |
+| Eşikler | R satırlarındaki öneriler aynen kabul (zaman aşımları, retry, kira, limitler); hız sınırı 90/sn (D2); adım başına ≤ 5 LLM çağrısı (D6); çökme sınırı 5 (D1) | — |
 
-- **İlgili:** R8, R9, R19, R21, R28.
-- **Durum:** Kabul (2026-11-28).
+- **Revizyon (2026-11-29, bağımsız inceleme):** Abonelikten çıkma token'ı deterministik oldu (B7); hız 90/sn'ye indi (B4); CTA bağlantısı eklendi (B15).
+- **İlgili:** R8, R9, R12, R15, R19, R21, R28, Y16.
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ---
 
@@ -477,3 +534,35 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
    - Retry'dan önce istemci referansıyla durum sorgulanır.
    - Bu da yoksa belirsiz sonuçlarda retry yapılmaz (at-most-once): mesaj `failed(outcome_unknown)` olur ve mutabakata bırakılır.
    - Bu, bir mesajı kaybetme riskini iki kez göndermeye tercih etmektir; izin ve itibar açısından doğru taraf budur.
+
+---
+
+## Bağımsız tasarım incelemesi (2026-11-29)
+
+- **Nasıl yapıldı:** Bu sohbeti görmeyen bir ajan yalnızca `docs/requirements.md`, `DECISIONS.md` ve `docs/architecture.md`'yi okudu. Görevi, tasarımın karşılamadığı gereksinimleri ve en zayıf noktasını bulmaktı.
+- **İzolasyon kontrolü:** Ajanın kayıtlarında yalnızca bu üç dosyaya `Read` var; başka dosya, kabuk komutu ya da web erişimi yok.
+- **Sonuç:** 15 bulgunun hepsi geçerli bulundu ve düzeltildi. En ciddisi (B1), bir önceki revizyonda (K4) eklenen bir hataydı. Ajanın "uygulamaya bırakılabilir" dediği noktalar (R1, R3c, R19, R22, R23, R46–R51, bonuslar) kod fazına kaldı.
+
+| ID | Bulgu | Ciddiyet | Düzeltme | Nerede |
+|---|---|---|---|---|
+| B1 | Bağlantı reddi ve DNS hatası deneme sayılmıyordu, her retry ise kiralama sayacını artırıyordu. Sağlayıcı 30 sn kapalıyken backoff 2 sn'de kalıyor, mesajlar yaklaşık 20 sn'de `failed` oluyordu (R35d, R17f). Temiz bırakmalar da sayaca ekleniyordu (S38). | Yüksek (en zayıf nokta) | `attempts` her sınıflandırılmış sonuçta artar. Kiralama sayacının yerini `crash_count` aldı: yalnızca kirası dolan mesaj yeniden kiralanınca artar, sınır 5. | D1, D4, D8; mimari §4–§6, §10 (S26, S38, K4, K7); R17f |
+| B2 | Zaman kararları SQL'deydi; Go'daki sahte saat Postgres'in saatini ilerletemezdi. Kira, backoff ve kesinti testleri gerçek zamanda koşar, R43e–f risk altında kalırdı. | Orta-yüksek | Tek zaman kaynağı `app_now()` (`now()` + test ofseti); testler zamanı ileri sarar | D9; D1–D4; mimari §4, §10 (S34) |
+| B3 | Yorumlanamayan brief için çıktı yoktu. Boş olmama kuralı ve onarım döngüsü modeli koşul uydurmaya itiyordu; mock "yorumlayamadım" diyemiyordu (R2d, R29e). | Orta-yüksek | `segment.v1`'e `status` ve `reason`; `uninterpretable` nihai sonuçtur, onarılmaz | D5, D6; mimari §3 |
+| B4 | Slotlar ayırtıldıktan sonra mesaj başına DB işi yapılıyordu; havuz boyutu tanımsızdı. "En fazla 96" sınırı sıfır gecikme dalgalanması varsayıyordu (R15a, R15c). | Orta | İzin ve render slottan önce ve toplu; slot ile HTTP arasında DB işi yok. Hız 90/sn; sınırın formülü ve varsayımı açık. Havuz boyutu ve slot kaçırma metriği | D2, D15; mimari §2, §3, §6, §10 (S25) |
+| B5 | Onay; kanal setini, brief'i ve güncel kitleye karşı render'ı kilitlemiyordu. S5'te ABA vardı: B düzenleyip yeniden onaylarsa A'nın eski "Gönder"i geçiyordu. S6 isteğe bağlı sürüm CAS'ına dayanıyordu (R4c, R4f, Y6). | Orta | Her değişiklik `campaigns.version`'ı artırır; onay ve gönder bu sürümle CAS yapar; kanal seti onaya yazılır | D8, D13; mimari §3, §4, §10 (S5, S6) |
+| B6 | Süresi dolan rezervasyonun geç kabulü mock'ta korunmuyordu. Takılan ilk istek, retry anahtarı yeniden ayırttıktan sonra kabul yazabilir ve iki kabul oluşurdu (S30, R16c). | Orta | Kabul yazımı rezervasyon token'ıyla korunur; geç kabul atılır ve 409 döner | D3; mimari §2, §4, §10 (S30, K2) |
+| B7 | Abonelikten çıkma token'ı rastgeleydi. Yeniden oluşturulan satır farklı bayt üretiyor, mock 422 dönüyor ve bu bizim hatamız alıcının reddiyle (`failed(rejected)`) karışıyordu (S39). | Düşük-orta | Token = HMAC(gizli anahtar, mesaj kimliği); aynı anahtara farklı içerik `failed(payload_mismatch)` olur ve metrikle izlenir | D3, D4, D12, D15; mimari §4, §10 (S21, S39) |
+| B8 | Y4'teki render geri dönüş adımı (önce değişkenin geri dönüş metni) §6'da yoktu. Kitlenin en uzun değerleriyle render kontrolü onay koşullarında yazmıyordu. | Orta | Geri dönüş sırası §6'da; render kontrolü onay koşulunda | D8; mimari §3, §6 |
+| B9 | Gönderimde kitle oluşturma 0 satır üretirse istek reddedilmiyor, kampanya mesajsız `completed` oluyordu (R4e). | Düşük | Transaction geri alınır ve 409 döner | D13; mimari §3 |
+| B10 | Segment değerlerini düzenleme akışı (uç, `If-Match`) yoktu; brief sürümlenmiyor ve onaya bağlı değildi (R5b, R5c). | Düşük | `PUT /api/campaigns/{id}/segment` (`If-Match`); brief değişikliği kampanya sürümünü artırır | D8, D13; mimari §3 |
+| B11 | `Idempotency-Key` D10'da tüm veri değiştiren isteklerde, D13'te yalnızca üç istekte zorunluydu. Belirsiz sonucun son durumu D4, S28 ve K2'de üç farklı biçimde yazılmıştı. | Düşük | Tek tanım (D10 ve D13); tek belirsiz sonuç kuralı (D4) | D4, D10, D12, D13; mimari §10 (S28, K2) |
+| B12 | §5 mesaj diyagramında temiz bırakma (SIGTERM, S37) ve zehirli mesaj geçişleri yoktu (R34a). | Düşük | Geçişler diyagrama ve D8'e eklendi | D8; mimari §5 |
+| B13 | S13, S14, S16, S18, S23 ve S31'de çift gönderimi yalnızca sağlayıcının idempotency'si önlüyordu. Bu sağlayıcı bizim yazdığımız ve sistemle aynı Postgres'i paylaşan mock; satırlar bunu söylemiyordu (K8). | Düşük | Satırlara "yalnızca idempotent sağlayıcıyla" notu; aynı durumdaki S39 da işaretlendi | D3; mimari §10 |
+| B14 | Adım başına toplam LLM çağrısı için üst sınır yoktu; en kötü durumda 9 çağrı yapılabiliyordu (R26b). | Düşük | Adım başına en fazla 5 çağrı; retry ve onarım aynı bütçeden | D6, D15; mimari §3, §6 |
+| B15 | CTA bağlantısı için alan yoktu; R12b'deki URL uyarısına ve SMS bütçesine etkisi tanımsızdı (Y16). | Düşük | `campaigns.cta_url`: isteğe bağlı, yalnızca `https`, yalnızca e-postada; R12b uyarısı üretmez | D15; mimari §4 |
+
+**Düzeltme sırasında netleşenler:**
+
+- **Çökme sayacı:** İlk düşünülen "gönderim başladı" işareti yerine kira dolumu sayılır. İşaret ya slot ile HTTP arasına DB işi sokuyor ya da render sırasında çöken mesajı kaçırıyordu (gerekçe D1).
+- **Zaman kaynağı:** `app_now()`, `clock_timestamp()` yerine `now()` üzerine kurulur. `VOLATILE` bir fonksiyon indeks koşulunda kullanılamaz (D9).
+- **Hız payı:** 90/sn'de "en fazla 91" yalnızca gecikme dalgalanması yokken geçerlidir; 100 ms dalgalanmada sınır tam 100'dür (D2).
