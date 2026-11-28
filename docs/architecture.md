@@ -1,6 +1,6 @@
 # Mimari — Smart Campaign Composer
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda.
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar.
 
 - Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D15).
 - Gereksinimler: [requirements.md](requirements.md) (R1–R61, Y1–Y25).
@@ -16,46 +16,68 @@ Seçilen: **A** (D0). API ve worker aynı Go binary'sinden ayrı konteynerler ol
 
 ## 2. Bileşenler
 
-| Bileşen | Sorumluluk |
-|---|---|
-| `web` (nginx + Vue SPA) | Arayüzü sunar; `/api` isteklerini aynı origin'den, SSE'yi tamponlamadan API'ye iletir. |
-| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama/derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum. |
-| `worker` (Go, aynı imaj, N replika) | Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. |
-| `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları. |
-| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. |
-| `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. |
-| `migrate-seed` (tek seferlik iş) | Şemayı kurar, deterministik seed'i yükler ve her açılışta zaman damgalarını bugüne kaydırır. api ve worker bunun bitmesini bekler. |
-| Claude API (dış) | Key varsa segment ve içerik üretir. |
+Her bileşenin tek bir sorumluluğu ve dar bir sınırı var. Diyagramdaki oklar izin verilen bağlantıların tamamıdır; diyagramda olmayan bir bağlantı ağ, veritabanı rolü ya da yapılandırma düzeyinde kapalıdır. Ağ, rol ve secret ayrıntıları §7'de.
 
 ```mermaid
-flowchart LR
-  browser["Tarayıcı"] -->|"HTTP ve SSE"| web["web: nginx + Vue SPA"]
-  web -->|"/api"| api["api: Go"]
-  api --> pg[("postgres")]
-  worker["worker: Go, N replika"] --> pg
-  worker -->|"HTTP + Idempotency-Key"| mp["mock-provider"]
-  mp --> pg
-  api -->|"Messages API"| sel{"LLM_PROVIDER"}
-  sel -->|"key var"| claude["Claude API"]
-  sel -->|"key yok"| mockllm["mock-llm"]
-  seed["migrate-seed"] --> pg
+flowchart TB
+  browser["Tarayıcı<br/>Vue SPA<br/>güvenilmeyen istemci"]
+  subgraph compose["docker compose projesi"]
+    subgraph entry["Giriş"]
+      web["web: nginx<br/>SPA ve /api proxy<br/>iş mantığı ve secret yok"]
+    end
+    subgraph app["Uygulama: aynı Go imajı"]
+      api["api, durumsuz<br/>yaşam döngüsü, LLM,<br/>doğrulama, onay,<br/>kuyruğa alma, SSE"]
+      worker["worker, N replika<br/>kiralama, render,<br/>hız slotu, gönderim,<br/>finalizer"]
+    end
+    subgraph data["Veri"]
+      pg[("postgres<br/>public ve<br/>mock_provider şemaları")]
+      seed["migrate-seed<br/>migration ve seed<br/>tek seferlik"]
+    end
+    subgraph fakes["Taklit dış servisler"]
+      mp["mock-provider<br/>idempotent kabul,<br/>hata enjeksiyonu,<br/>inceleme API'si"]
+      mllm["mock-llm<br/>Messages API taklidi<br/>durumsuz"]
+    end
+  end
+  claude["Claude API<br/>internet"]
+
+  browser -->|"HTTP + SSE<br/>yalnızca 127.0.0.1"| web
+  web -->|"/api<br/>aynı origin"| api
+  api -->|"uygulama rolü"| pg
+  worker -->|"uygulama rolü"| pg
+  seed -->|"migration rolü<br/>DDL"| pg
+  mp -->|"mock rolü<br/>yalnızca kendi şeması"| pg
+  worker -->|"HTTP +<br/>Idempotency-Key"| mp
+  api -->|"key yok ya da<br/>LLM_PROVIDER=mock"| mllm
+  api -->|"key var<br/>tek internet çıkışı"| claude
 ```
+
+| Bileşen | Sorumluluk | Sınır | Ağ ve port |
+|---|---|---|---|
+| `web` (nginx + Vue SPA) | Arayüzü sunar; `/api` isteklerini aynı origin'den, SSE'yi tamponlamadan API'ye iletir. | İş mantığı ve secret yok; yalnızca `api`'ye proxy yapar. | `edge` ve `core`; host'a açık tek port, yalnızca `127.0.0.1` (port env ile değişir, R42f) |
+| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve internete çıkan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
+| `worker` (Go, aynı imaj, N replika) | Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. | LLM'e erişmez, içerik üretmez; yalnızca onaylanan sürümü render eder. Yalnızca yapılandırılmış sağlayıcı adresine gider; ağında internet yok (R14d). | Yalnızca `core` |
+| `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları; ayrı şemada mock-provider kayıtları. | Port yayını yok. Her bileşen kendi rolüyle bağlanır (§7.4). | Yalnızca `core` |
+| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama tablolarını göremez. Hata ayarı ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
+| `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. | Durumsuz; veritabanına ve internete erişmez. | Yalnızca `core` |
+| `migrate-seed` (tek seferlik iş) | Şemayı kurar, deterministik seed'i yükler ve her açılışta zaman damgalarını bugüne kaydırır. api ve worker bunun bitmesini bekler. | DDL yetkisi olan tek bileşen; işi bitince kapanır. | Yalnızca `core` |
+| Claude API (dış) | Key varsa segment ve içerik üretir. | Yalnızca `api` çağırır; kişisel veri gönderilmez (R30d); testlerde erişilemez (D9). | İnternet |
 
 ## 3. Çekirdek akış
 
 1. **Brief:** `POST /api/campaigns` (`Idempotency-Key` ile) → API doğrular, kampanyayı `draft` olarak kaydeder.
-2. **Segment:** `POST /api/campaigns/{id}/segment` → API, LLM'den stream'siz yapılandırılmış çıktı ister. Çıktı şu sırayla işlenir:
+2. **Segment:** `POST /api/campaigns/{id}/segment` (`If-Match`) → API, LLM'den stream'siz yapılandırılmış çıktı ister. Çıktı şu sırayla işlenir:
    - Ham bayt JSON şemaya göre, ardından anlamsal olarak doğrulanır; gerekirse onarılır.
    - `status = uninterpretable` ise onarım denenmez, sürüm yazılmaz; arayüz nedeni gösterir (R2d).
    - Değerler kanonikleştirilir, kural derlenir.
    - Kanal bazında sayılır; yeni bir segment sürümü yazılır.
-3. **İçerik:** `POST /api/campaigns/{id}/content` (yanıt SSE, `fetch` ile okunur). Kampanya başına üretim kirası alınır; ardından:
+3. **İçerik:** `POST /api/campaigns/{id}/content` (`If-Match`; yanıt SSE, `fetch` ile okunur). Kampanya başına üretim kirası alınır; ardından:
    - LLM stream ile çağrılır. Akan JSON artımlı ayrıştırılır ve alan parçaları `field_delta` olayı olarak iletilir.
    - Stream bitince doğrulama yapılır: render edilmiş limitler, değişkenler, doğruluk uyarıları. Gerekirse en fazla 2 onarım; adım başına toplam en fazla 5 LLM çağrısı (D6).
    - Sonuç `result` ya da `error` olarak gönderilir; geçerliyse yeni bir içerik sürümü yazılır.
 4. **Düzenleme:** `PUT /api/campaigns/{id}/content` ve `PUT /api/campaigns/{id}/segment` (`If-Match: <kampanya sürümü>`) → aynı doğrulayıcılar → yeni ve değişmez bir sürüm.
    - Brief ve kanal seti değişiklikleri de aynı kuralla yapılır.
    - Her değişiklik `campaigns.version`'ı artırır; onaylı kampanya `draft`'a döner (D8).
+   - LLM üretimleri de birer değişikliktir: sonuç yazılırken sürüm yeniden kontrol edilir; arada başka bir değişiklik olduysa sonuç atılır ve 409 döner.
 5. **Onay:** `POST /api/campaigns/{id}/approve {version, acks}` → istek, kullanıcının gördüğü kampanya sürümünü taşır.
    - Koşullar: sürüm güncel; segment ve içerik geçerli; kitle > 0; kitlenin en uzun değerleri ve altbilgiyle render limiti aşmıyor (Y4); yumuşak uyarılar güncel brief'e göre hesaplanmış ve kabul edilmiş.
    - Koşullar sağlanırsa durum `WHERE status = 'draft' AND version = $v` ile `approved` olur. Segment ve içerik sürümleri, özetleri ve kanal seti kilitlenir.
@@ -73,86 +95,288 @@ flowchart LR
 9. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir.
 10. **Gözlem:** api ve worker'da `/metrics`, `/healthz`, `/readyz`.
 
+**Hazırlık: brief'ten onaya**
+
 ```mermaid
 sequenceDiagram
   autonumber
   actor P as Pazarlamacı
-  participant W as web
+  participant W as web (SPA)
   participant A as api
   participant L as LLM (Claude ya da mock-llm)
   participant D as postgres
-  participant K as worker
-  participant S as mock-provider
   P->>W: Brief yazar
-  W->>A: POST /api/campaigns
-  A->>D: draft kampanya
-  W->>A: POST /segment
-  A->>L: Segment isteği (JSON şema)
+  W->>A: POST /api/campaigns (Idempotency-Key)
+  A->>A: Brief kontrolü<br/>10–2.000 karakter, NFC
+  A->>D: draft kampanya ve idempotency kaydı<br/>tek transaction
+  A-->>W: 201, kampanya ve version
+  W->>A: POST /segment (If-Match)
+  A->>L: Brief, şema, izinli değer listeleri<br/>kişisel veri yok
   L-->>A: segment.v1 JSON
-  A->>A: Doğrula, kanonikleştir, derle
-  A->>D: Segment sürümü ve kanal bazında sayım
-  W->>A: POST /content
-  A->>L: İçerik isteği (stream)
-  L-->>A: Metin parçaları
-  A-->>W: field_delta olayları
-  A->>A: Doğrula (limit, değişken, uyarı)
-  A->>D: İçerik sürümü
-  A-->>W: result
-  P->>W: Önizler, düzenler, onaylar
-  W->>A: POST /approve (sürüm ve kabuller)
-  A->>D: CAS draft → approved (sürümle)
-  W->>A: POST /send (sürüm)
-  A->>D: CAS approved → sending ve mesaj satırları
-  A-->>W: 202
-  loop Zamanı gelen mesajlar
-    K->>D: Kirala
-    K->>D: İzin kontrolü, toplu render ve saklama
-    K->>D: Slot ayırt
-    K->>S: POST mesaj (Idempotency-Key)
-    S-->>K: 200, 409, 429 ya da 5xx
-    K->>D: Kira token'ıyla korunan sonuç
+  A->>A: Ham bayt, JSON Schema,<br/>anlamsal kurallar
+  break status = uninterpretable
+    A-->>W: Neden metni, sürüm yazılmaz
   end
-  W->>A: GET /events (EventSource)
-  A-->>W: Anlık görüntü (500 ms)
+  opt Şema ya da kural ihlali
+    A->>L: Onarım isteği, hata yollarıyla
+    L-->>A: Düzeltilmiş JSON
+  end
+  Note over A,L: Retry ve onarım dahil<br/>adım başına en fazla 5 çağrı
+  A->>A: Kanonikleştir, derle<br/>parametreli SQL
+  A->>D: Kanal bazında sayım<br/>segment sürümü, version artar
+  A-->>W: Türkçe kural metni ve sayılar
+  W->>A: POST /content (If-Match)
+  A->>D: Üretim kirası (sürüm eşitse)
+  A->>L: İçerik isteği, stream<br/>kanal karakter bütçesiyle
+  loop Metin parçaları
+    L-->>A: content_block_delta
+    A-->>W: field_delta (SSE)
+  end
+  A->>A: Render limitleri, değişkenler,<br/>doğruluk uyarıları
+  A->>D: İçerik sürümü, version artar<br/>kira bırakılır
+  A-->>W: result ve uyarılar
+  opt Pazarlamacı düzenler
+    W->>A: PUT /segment ya da /content (If-Match)
+    A->>D: Yeni sürüm, version artar
+    Note over A,D: Eski If-Match ile gelen kayıt 409 alır
+  end
+  P->>W: Önizler, uyarıları kabul eder, onaylar
+  W->>A: POST /approve<br/>version, acks, Idempotency-Key
+  A->>D: Kitle sayımı ve en uzun<br/>değerlerle render kontrolü
+  A->>D: CAS draft → approved<br/>sürümler ve kanal seti kilitlenir
+  A-->>W: 200, onaylı version
+```
+
+**Gönderim: onaydan sağlayıcıya ve dashboard'a**
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W as web (SPA)
+  participant A as api
+  participant D as postgres
+  participant K as worker (N replika)
+  participant S as mock-provider
+  Note over W: Pazarlamacı Gönder'e basar
+  W->>A: POST /send (version, Idempotency-Key)
+  A->>D: CAS approved → sending<br/>INSERT … SELECT mesajlar<br/>idempotency kaydı
+  alt Mesaj satırı oluşmadı
+    A->>D: ROLLBACK
+    A-->>W: 409, erişilebilir kitle yok
+  else Satırlar oluştu
+    A->>D: COMMIT
+    A-->>W: 202
+  end
+  par Canlı durum
+    W->>A: GET /events (EventSource)
+    loop Her 500 ms
+      A->>D: Tek toplu sayım sorgusu
+      A-->>W: Tam anlık görüntü<br/>sıra numaralı, değiştiyse
+    end
+  and Dağıtım
+    loop Her worker döngüsü
+      K->>D: Kirala (SKIP LOCKED, kira 30 sn)
+      K->>D: İzin kontrolü<br/>toplu render ve saklama
+      K->>D: Slot ayırt (GCRA)
+      Note over K,S: Slot ile HTTP arasında DB işi yok
+      K->>S: POST mesaj<br/>Idempotency-Key, aynı baytlar
+      alt Kabul ya da önceki kabulün tekrarı
+        S-->>K: 200 ve sağlayıcı kimliği
+        K->>D: sent, kira token'ıyla
+      else Geçici ya da belirsiz sonuç
+        S-->>K: 5xx, 429, 409, bağlantı hatası<br/>ya da zaman aşımı
+        K->>D: retry<br/>next_attempt_at = app_now() + backoff
+      else Kalıcı hata
+        S-->>K: 400 ya da 422
+        K->>D: failed<br/>rejected ya da payload_mismatch
+      end
+      opt Denemeler bitti ve en az biri belirsizdi
+        K->>S: Anahtar sorgusu
+        S-->>K: Kabul edildi, kayıt yok<br/>ya da işleniyor
+        K->>D: sent, failed(exhausted)<br/>ya da failed(outcome_unknown)
+      end
+    end
+  and Tamamlama
+    loop Finalizer, her saniye
+      K->>D: Bitmemiş mesajı kalmayan<br/>kampanyayı CAS ile tamamla
+    end
+  end
 ```
 
 ## 4. Veri modeli taslağı
 
-- **Seed tabloları:** `users`, `user_events`, `cities` ve `seed_meta` (D11).
-- **`campaigns`:**
-  - brief, durum ve `version` (brief, kanal seti, segment ya da içerik değişince artar; D8);
-  - kanallar; isteğe bağlı `cta_url` (yalnızca `https`, yalnızca e-postada; D15);
-  - onaylanan segment/içerik sürümleri, özetleri, kanal seti ve kabul edilen uyarılar;
-  - onaylayan ve onay zamanı;
-  - üretim kirası (token + bitiş zamanı).
-- **`segment_versions`, `content_versions`:** Değişmez sürümler; kaynak `llm` ya da `human`; uyarılar.
-- **`messages`:**
-  - Kimlik ve sahiplik: id ((kampanya, kanal, alıcı) üzerinden UUIDv5; aynı zamanda idempotency anahtarı), kampanya, alıcı, kanal, normalize adres.
-  - Gönderim içeriği: değişken anlık görüntüsü, render edilmiş içerik.
-  - Kuyruk alanları:
-    - durum, `next_attempt_at` (kiralanan mesajda kiranın bitişi), `lease_token`;
-    - sağlayıcı deneme sayısı (`attempts`; bağlantı hataları dahil her sınıflandırılmış sonuçta artar);
-    - çökme sayısı (`crash_count`; yalnızca kirası dolan mesaj yeniden kiralanınca artar, sınır 5);
-    - ilk deneme zamanı (5 dk'lık toplam bekleme sınırı için) ve belirsiz deneme işareti (belirsiz sonuç kuralı için; D4).
-  - Sonuç: sağlayıcı mesaj kimliği, son hata, neden kodu, abonelikten çıkma token'ı (mesaj kimliğinden HMAC; D15).
-  - Tekil kısıtlar: (kampanya, kanal, alıcı) ve (kampanya, kanal, normalize adres).
-  - Kısmi indeks: bitmemiş durumlar için (kanal, `next_attempt_at`).
-- **Diğer tablolar:**
-  - `rate_limits`: kanal başına GCRA, yani TAT (teorik varış zamanı) tutan satır.
-  - `idempotency_keys`: (kapsam, anahtar) birincil anahtar; istek özeti, yanıt.
-  - `llm_calls`: adım, prompt sürümü, model, gecikme, token, deneme, sonuç sınıfı, ham çıktı.
-- **mock-provider'ın kendi kayıtları:** Aynı Postgres'te ayrı bir şemada (`mock_provider`). Rezervasyon satırı anahtarı, rezervasyon token'ını ve zamanını tutar; kabul bu token'la korunur (D3).
-- **Zaman:** Zamana bağlı her sütun `app_now()` ile yazılır ve karşılaştırılır; testler bu fonksiyonun ofsetini ileri sarar (D9).
+Bu bir taslaktır; ad ve tipler kod fazında migration'larla kesinleşir. Kimlikler `uuid` (seed tablolarında `bigint`), zaman damgaları `timestamptz`. Zamana bağlı her yazım ve karşılaştırma `app_now()` ile yapılır (D9).
+
+### 4.1 İlişkiler
+
+Diyagram `public` şemasındaki tabloları ve anahtar alanları gösterir; alanların tamamı 4.2'de.
+
+```mermaid
+erDiagram
+  cities ||--o{ users : "şehir"
+  users ||--o{ user_events : "olay"
+  users ||--o{ messages : "alıcı"
+  campaigns ||--o{ segment_versions : "segment sürümü"
+  campaigns ||--o{ content_versions : "içerik sürümü"
+  campaigns ||--o{ messages : "mesaj"
+  campaigns ||--o{ llm_calls : "LLM kaydı"
+  campaigns {
+    uuid id PK
+    text status
+    int version "her değişiklikte artar"
+    uuid segment_version_id FK "güncel"
+    uuid content_version_id FK "güncel"
+    int approved_version "onaylanan sürüm"
+    text approved_digest
+    uuid gen_lease_token "üretim kirası"
+  }
+  segment_versions {
+    uuid id PK
+    uuid campaign_id FK
+    int seq "kampanya içinde sıra"
+    jsonb rule "segment.v1"
+    text source "llm ya da human"
+  }
+  content_versions {
+    uuid id PK
+    uuid campaign_id FK
+    int seq "kampanya içinde sıra"
+    text sms_text
+    text email_subject
+    text email_body
+    text digest
+  }
+  messages {
+    uuid id PK "UUIDv5, Idempotency-Key"
+    uuid campaign_id FK
+    bigint user_id FK
+    text channel
+    text address_norm
+    text status
+    timestamptz next_attempt_at
+    uuid lease_token "kira token'ı"
+    smallint attempts
+    smallint crash_count
+  }
+  users {
+    bigint id PK
+    text city_code FK
+    text email_norm
+    text phone_e164
+    bool sms_consent "NULL izin yok demek"
+    bool email_consent
+  }
+  user_events {
+    bigint id PK
+    bigint user_id FK
+    text type "cart_add ya da purchase"
+    timestamptz occurred_at
+  }
+  cities {
+    text code PK
+    text display
+  }
+  llm_calls {
+    uuid id PK
+    uuid campaign_id FK
+    text step
+    text prompt_version
+    text outcome
+  }
+  rate_limits {
+    text channel PK
+    timestamptz tat "GCRA"
+  }
+  idempotency_keys {
+    text scope PK
+    text key PK
+    bytea request_hash
+    jsonb response_body
+  }
+```
+
+### 4.2 Tablolar
+
+| Tablo | Amaç | Alanlar (taslak) |
+|---|---|---|
+| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `created_at`, `updated_at` |
+| `segment_versions` | Değişmez segment sürümleri | `id`, `campaign_id`, `seq`, `rule` (`segment.v1`), `source` (`llm` ya da `human`), `llm_call_id`, `counts` (kanal bazında erişilebilir ve hariç sayılar), `warnings`, `created_at` |
+| `content_versions` | Değişmez içerik sürümleri | `id`, `campaign_id`, `seq`, `sms_text`, `email_subject`, `email_body`, `source`, `llm_call_id`, `warnings`, `digest` (SHA-256), `created_at` |
+| `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `vars` (kişiselleştirme anlık görüntüsü), `rendered`, `unsubscribe_token` (HMAC). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
+| `rate_limits` | Kanal başına GCRA durumu (D2) | `channel`, `tat` (teorik varış zamanı); hız env'den |
+| `idempotency_keys` | Tekrarlanan isteğin kayıtlı yanıtı (D13) | `scope`, `key`, `request_hash`, `response_status`, `response_body`, `created_at` |
+| `llm_calls` | Her LLM çağrısının kaydı (R32) | `id`, `campaign_id`, `step`, `attempt` (adım içinde 1–5), `prompt_version`, `model`, `latency_ms`, `input_tokens`, `output_tokens`, `stop_reason`, `outcome`, `raw_output` (boyutu sınırlı), `created_at`. Key ve istek başlıkları saklanmaz |
+| `users` | Seed alıcıları (D11) | `id`, `first_name`, `last_name`, `email`, `email_norm`, `phone_raw`, `phone_e164`, `city_code`, `language`, `sms_consent`, `email_consent`, `created_at` |
+| `user_events` | Sepete ekleme ve satın alma olayları | `id`, `user_id`, `type` (`cart_add` ya da `purchase`), `occurred_at` |
+| `cities` | Kanonik şehir listesi | `code`, `display`, `aliases` |
+| `seed_meta` | Seed sürümü ve zaman kaydırma çapası | Tek satır: `version`, `seed`, `anchor_at` |
+| `app_clock` | Test saati (D9) | Tek satır: `skew` (üretimde 0). `app_now()` = `now()` + `skew` |
+| `mock_provider.reservations` | Sağlayıcının anahtar kaydı (D3) | `key`, `reservation_token`, `reserved_at`, `status` (`processing` ya da `accepted`), `payload_hash`, `provider_message_id`, `accepted_at` |
+| `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `received_at`, `outcome` |
+
+**CHECK kısıtları** (değişmezlerin veritabanındaki karşılığı):
+
+- `campaigns`:
+  - `status` yalnızca tanımlı beş durumdan biri; `version > 0`.
+  - `channels` boş değil ve yalnızca `sms`, `email` içerir; `cta_url` NULL ya da `https://` ile başlar.
+  - `(status = 'draft') = (approved_at IS NULL)`: onay kaydı olmayan kampanya gönderime geçemez (R13).
+- `messages`:
+  - `status` ve `reason` tanımlı listelerden; `(status IN ('failed', 'skipped')) = (reason IS NOT NULL)`.
+  - `(status = 'in_flight') = (lease_token IS NOT NULL)`: kira token'ı yalnızca kiralı mesajda bulunur.
+  - `attempts` 0–6, `crash_count` 0–5; `address_norm` NOT NULL (NULL adres kuyruğa girmez, §6).
+- `segment_versions`: `rule->>'status' = 'ok'`; yorumlanamayan sonuç sürüm olmaz (D5).
+- `content_versions`: `email_body` en fazla 5.000 karakter (R9b). 160 ve 80 limitleri kişiselleştirmeye bağlı olduğu için Go'da, render edilmiş metne uygulanır.
+- `users`: `language IN ('tr', 'en')`.
+
+### 4.3 Tekil kısıtlar ve indeksler
+
+| Tablo | Kısıt ya da indeks | Tür | Neden |
+|---|---|---|---|
+| `messages` | `id` = UUIDv5(kampanya, kanal, alıcı) | Birincil anahtar | Satır yeniden oluşturulsa da idempotency anahtarı aynı kalır (S39) |
+| `messages` | (`campaign_id`, `channel`, `user_id`) | Tekil | Kampanya ve kanal başına kişiye tek mesaj (R16a, S3) |
+| `messages` | (`campaign_id`, `channel`, `address_norm`) | Tekil | Aynı adrese tek mesaj; ortak telefon ve e-posta (Y8, S11) |
+| `messages` | (`channel`, `next_attempt_at`) WHERE `status` IN (`pending`, `retry`, `in_flight`) | Kısmi indeks | Kiralama sorgusu. `app_now()` `STABLE` olduğu için indeks koşulunda kullanılabilir (D1, D9) |
+| `messages` | (`campaign_id`) WHERE `status` IN (`pending`, `retry`, `in_flight`) | Kısmi indeks | Finalizer'ın "bitmemiş mesaj kaldı mı" kontrolü |
+| `segment_versions`, `content_versions` | (`campaign_id`, `seq`) | Tekil | Sürüm numarası kampanya içinde tekil |
+| `idempotency_keys` | (`scope`, `key`) | Birincil anahtar | Tekrarlanan istek aynı yanıtı alır; eşzamanlı ikinci istek ilkinin commit'ini bekler (D13, S1) |
+| `idempotency_keys` | `created_at` | İndeks | 24 saatlik temizlik |
+| `rate_limits` | `channel` | Birincil anahtar | Kanal başına tek GCRA satırı (D2) |
+| `user_events` | (`user_id`, `type`, `occurred_at`) | İndeks | "Son N günde" koşulları (D5) |
+| `users` | `city_code` | İndeks | Şehir koşulu |
+| `llm_calls` | (`campaign_id`, `created_at`) | İndeks | Kampanya detayındaki LLM kayıtları (R32) |
+| `mock_provider.reservations` | `key` | Birincil anahtar | Sağlayıcıda anahtar başına tek kabul (D3) |
+| `mock_provider.request_log` | (`channel`, `received_at`) | İndeks | Saniyelik histogram ve hız çapraz kontrolü (R15a, R18e) |
+
+- Postgres yabancı anahtarlar için kendiliğinden indeks açmaz; burada yalnızca bir sorgunun ya da garantinin gerektirdiği indeksler var.
+- Dashboard sayımı (R20c) `messages` tekil indeksinin `campaign_id` önekini kullanır; büyük ölçekte `campaign_stats` sayaçlarına geçilir (§9).
+- `users` tablosunda e-posta ve telefon tekil değildir: seed bilerek ortak telefon ve yalnızca harf büyüklüğü farklı e-postalar içerir (D11). Tekilleştirme mesaj düzeyinde yapılır.
+
+### 4.4 Sürüm ve eşzamanlılık alanları
+
+| Alan | Tablo | Ne zaman değişir | Kim kontrol eder | Neyi önler |
+|---|---|---|---|---|
+| `version` | `campaigns` | Brief, kanal seti, segment ya da içerik değişince (LLM üretimi dahil) artar; onay artırmaz | `If-Match`; onay ve gönder CAS'ı (`WHERE version = $v`) | Sessiz ezilme; onaylanmamış içeriğin gitmesi (S5–S7) |
+| `approved_version`, `approved_digest` | `campaigns` | Onayda yazılır, düzenlemede silinir | Gönder; render edilen içeriğin özet eşitliği (R13d) | Onaylanandan farklı içeriğin gitmesi |
+| `seq` | `segment_versions`, `content_versions` | Her yeni sürümde, kampanya içinde | Arayüz ve onay kaydı | Hangi sürümün onaylandığının belirsiz kalması |
+| `gen_lease_token`, `gen_lease_until` | `campaigns` | Üretim başında alınır, bitince bırakılır | İkinci üretim isteği 409 alır (R33d) | Aynı anda iki LLM üretimi |
+| `lease_token`, `next_attempt_at` | `messages` | Her kiralamada yeni token | Sonuç yazımı `WHERE lease_token = $t` | Zombi worker'ın sonucu ezmesi (S15) |
+| `attempts`, `crash_count` | `messages` | Sınıflandırılmış sonuçta ya da kira dolumunda | Worker | Sonsuz retry; zehirli mesaj döngüsü (D1, D4) |
+| `reservation_token` | `mock_provider.reservations` | Her rezervasyonda | Kabul yazımı `WHERE reservation_token = $t` | Geç kabulün ikinci kabul olması (S30) |
+| `tat` | `rate_limits` | Her slot ayırtmada | GCRA ifadesi | Kanal başına 100/sn'nin aşılması (R15) |
+| (`scope`, `key`) | `idempotency_keys` | İstek başına | API | Tekrarlanan isteğin ikinci etkisi (S1) |
+
+**Değişmezlik:** `segment_versions`, `content_versions` ve `llm_calls` yalnızca INSERT alır; uygulama rolünün bu tablolarda UPDATE ve DELETE yetkisi yoktur. `messages.rendered` bir kez yazılır (`WHERE rendered IS NULL`) ve her denemede aynı baytlar gönderilir (D3).
 
 ## 5. Durum makineleri
 
-Ayrıntılar: D8.
+Ayrıntılar: D8. Geçişler tek bir Go tablosunda tanımlıdır; tabloda olmayan her geçiş güncel durumla birlikte 409 döner ve durum değişmez (R34b).
 
 **Kampanya**
 
 ```mermaid
 stateDiagram-v2
-  [*] --> draft
+  [*] --> draft: oluştur
+  draft --> draft: düzenle ya da üret, version artar
   draft --> approved: onayla
   approved --> draft: düzenle
   approved --> sending: gönder
@@ -161,6 +385,16 @@ stateDiagram-v2
   completed --> [*]
   completed_with_failures --> [*]
 ```
+
+| Geçiş | Tetikleyen | Koşul | Etki |
+|---|---|---|---|
+| `[*] → draft` | `POST /api/campaigns` | Brief geçerli (R1) | `version = 1` |
+| `draft → draft` | Brief, kanal seti, segment ya da içerik değişikliği; LLM üretimi | `If-Match` güncel sürümle eşleşir | Yeni sürüm; `version` artar |
+| `draft → approved` | `POST /approve {version, acks}` | Sürüm güncel; segment ve içerik geçerli; kitle > 0; en uzun değerlerle render limiti aşmıyor (Y4); uyarılar kabul edilmiş | Onay alanları yazılır; sürümler ve kanal seti kilitlenir |
+| `approved → draft` | Herhangi bir değişiklik | `If-Match` güncel sürümle eşleşir | Onay alanları silinir; `version` artar |
+| `approved → sending` | `POST /send {version}` | Sürüm güncel; kitle oluşturma en az bir satır üretir (R4e) | Mesaj satırları aynı transaction'da yazılır |
+| `sending → completed` | Finalizer | Bitmemiş mesaj yok, `failed` yok | — |
+| `sending → completed_with_failures` | Finalizer | Bitmemiş mesaj yok, en az bir `failed` | — |
 
 **Mesaj**
 
@@ -180,6 +414,18 @@ stateDiagram-v2
   skipped --> [*]
 ```
 
+| Geçiş | Tetikleyen | Koşul | Etki |
+|---|---|---|---|
+| `[*] → pending` | Gönder transaction'ı | İzinli, geçerli ve tekil adres | `next_attempt_at = app_now()` |
+| `pending → in_flight`, `retry → in_flight` | Kiralama | `next_attempt_at ≤ app_now()` | Yeni `lease_token`; kira 30 sn |
+| `in_flight → in_flight` | Kiralama | Kira dolmuş | Yeni `lease_token`; `crash_count` artar |
+| `in_flight → skipped` | Worker, toplu adım | İzin kalkmış ya da iletişim geçersiz | `reason` yazılır |
+| `in_flight → sent` | Worker | 2xx, önceki kabulün tekrarı ya da anahtar sorgusunda bulundu | Sağlayıcı kimliği yazılır |
+| `in_flight → retry` | Worker | Geçici ya da belirsiz sonuç; 6 deneme dolmadı; toplam bekleme ≤ 5 dk | `attempts` artar; `next_attempt_at = app_now() + backoff` |
+| `in_flight → pending` ya da `retry` | Worker | Temiz bırakma (SIGTERM, S37) | Sayaçlar artmaz; `next_attempt_at = app_now()` |
+| `in_flight → failed` | Worker | Kalıcı hata, azami deneme, zehirli mesajda sorgu sonucu ya da render limiti | `reason` yazılır |
+
+- Worker'ın her yazımı `WHERE id = $id AND lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır (S15).
 - **Temiz bırakma** (SIGTERM, S37) mesajı kiralanmadan önceki durumuna döndürür; sayaçlar artmaz.
 - **Kira dolumu:** Kirası dolan mesaj yeniden kiralanınca `crash_count` artar. Sayaç 5'e ulaşırsa mesaj "zehirli" sayılır ve belirsiz sonuç kuralıyla `sent` ya da `failed` olur (D1, D4).
 
@@ -203,18 +449,85 @@ stateDiagram-v2
 
 ## 7. Güvenlik sınırları
 
-- **Tarayıcı ↔ web/api:** Güvenilmeyen girdi; doğrulanır. Uygulama girişi yok (Y1).
-  - Sınır yerel demo: portlar yalnızca `127.0.0.1`'e açılır.
-  - Veri değiştiren isteklerde `application/json` ve `Idempotency-Key` başlığı zorunlu. Bu, başka sitelerden gelecek istekleri CORS ön kontrolüne (preflight) zorlar ve reddedilmelerini sağlar.
-  - Host başlığı izin listesiyle DNS rebinding engellenir.
-- **Brief → LLM:** Prompt injection'a açıktır, bu yüzden hiçbir garanti prompt'a dayanmaz.
-  - İzin ve iletişim koşulları kanal katmanından gelir, LLM'in kuralından değil.
-  - LLM'e kişisel veri gitmez.
-- **LLM → sistem:** Çıktı yalnızca veridir; hiçbir zaman SQL ya da şablon olarak çalıştırılmaz.
-- **Alıcı verisi → render:** Tek geçişli render; arayüzde yalnızca metin olarak gösterilir.
-- **worker ↔ sağlayıcı:** Yalnızca yapılandırılmış adres; yanıtlar boyutu sınırlı ve katı ayrıştırılır.
-- **Key ve dahili uçlar:** Key yalnızca `api` ortamında ve loglarda maskeli. Mock'ların yönetim uçları iç ağda kalır.
-- **api/worker ↔ Postgres:** Yalnızca iç ağ; tüm SQL parametreli; alan adları kayıt defterinden gelir.
+Güvenilmeyen her girdi bir sınırdan geçerken kontrol edilir; hiçbir garanti prompt'a ya da arayüze dayanmaz. Uygulama girişi yok (Y1); sınır yerel demodur (D10).
+
+```mermaid
+flowchart LR
+  subgraph untrusted["Güvenilmeyen"]
+    u["Kullanıcı girdisi<br/>brief, düzenleme, başlıklar"]
+    l["LLM çıktısı<br/>segment.v1, içerik JSON"]
+    r["Alıcı verisi<br/>ad, şehir, adres"]
+    s["Sağlayıcı yanıtı"]
+  end
+  subgraph checks["Sınır kontrolleri"]
+    k1["İstek kapısı<br/>Host, JSON, Idempotency-Key,<br/>boyut, ham bayt, şema"]
+    k2["Çıktı kapısı<br/>şema, alan kayıt defteri,<br/>kanonikleştirme, limit, uyarı"]
+    k3["Render kapısı<br/>tek geçiş, NFC, limit"]
+    k4["Yanıt kapısı<br/>boyut sınırı, katı ayrıştırma"]
+  end
+  subgraph trusted["Güvenilen"]
+    db[("Doğrulanmış durum<br/>yalnızca parametreli SQL")]
+  end
+  u --> k1 --> db
+  l --> k2 --> db
+  r --> k3 --> db
+  s --> k4 --> db
+```
+
+### 7.1 Kullanıcı girdisi (tarayıcı → web → api)
+
+| Tehdit | Kontrol | Kanıt |
+|---|---|---|
+| Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar. CORS yalnızca SPA origin'ine izin verir. | R36d; her endpoint için olumsuz test (R36b) |
+| DNS rebinding | `Host` başlığı izin listesi | Olumsuz test |
+| Büyük ya da hileli JSON | Gövde boyut sınırı; yinelenen anahtar kontrolü; bilinmeyen alan reddi; JSON Schema; Go'da anlamsal kurallar (D14) | R36b |
+| Geçersiz brief | 10–2.000 karakter, NFC; boş ya da yalnız boşluk reddedilir | R1 |
+| Segment değerleriyle SQL enjeksiyonu | Değerler alan kayıt defterinden geçer ve bağlı parametre olur; SQL parçaları yalnızca kayıt defterinden gelir | R3b |
+| XSS (brief, içerik, alıcı adı) | Her metin arayüzde metin olarak gösterilir, `v-html` yok; e-posta gövdesi düz metin (Y14) | R30b frontend testi |
+| Tekrarlanan ya da eşzamanlı istek | `Idempotency-Key` kaydı, `If-Match`, sürüm CAS'ı (D13) | R33; S1–S7 |
+| Pahalı LLM çağrılarının kötüye kullanımı | Kampanya başına tek üretim kirası; adım başına en fazla 5 çağrı; istemci başına hız sınırı bonus (R36g) | R33d |
+| Hata yanıtından bilgi sızması | Makine kodu ve parametreler döner; stack trace ve iç ayrıntı dönmez (Y24) | Olumsuz test |
+
+### 7.2 LLM sınırı (api ↔ LLM)
+
+| Yön | Tehdit | Kontrol | Kanıt |
+|---|---|---|---|
+| Giden | Kişisel verinin modele gitmesi | İstek yalnızca brief, şema ve izinli değer listelerini içerir; alıcı verisi hiç gitmez | R30d (mock'a giden istekte seed adresleri yok) |
+| Giden | Brief'te prompt injection ("izni yok say, herkese gönder") | Hiçbir garanti prompt'a dayanmaz: izin ve iletişim koşulları kanal katmanından gelir, DSL'de izin alanı yok, boş kural reddedilir | R30c |
+| Gelen | Şemaya uymayan, kesik ya da fazladan metin içeren çıktı | Ham bayt, JSON Schema, anlamsal kurallar; `max_tokens` geçersiz sayılır, `refusal` durdurur; onarım bütçeyle sınırlı | R24b fikstürleri |
+| Gelen | Çıktının kod gibi çalıştırılması | Çıktı yalnızca veridir; SQL, şablon ya da kod olarak çalıştırılmaz. Kural yalnızca kayıt defterindeki parçalarla derlenir | R30a, R3b |
+| Gelen | Uydurma rakam, kupon, URL ya da tarih | Doğruluk kontrolleri uyarı üretir ve onaydan önce açık kabul ister. CTA bağlantısı LLM'den değil kampanya alanından gelir (D15) | R12 |
+| Gelen | Şablon enjeksiyonu, bilinmeyen değişken | Beyaz listedeki değişkenler; bilinmeyen değişken hata; tek geçişli render | R10 |
+| Gelen | Yorumlanamayan brief için uydurma kural | `status = uninterpretable`; neden düz metin olarak ve uzunluğu sınırlı gösterilir | R2d, R29e |
+| İki yön | Çağrının denetlenememesi | Her çağrı `llm_calls`'a yazılır; kayıtta key ve istek başlıkları yok | R32 |
+
+### 7.3 Secret'lar
+
+| Secret | Kaynak | Gören konteyner | Asla gitmediği yer |
+|---|---|---|---|
+| `ANTHROPIC_API_KEY` | `.env`; isteğe bağlı, yoksa mock-llm kullanılır | Yalnızca `api` | Loglar, hata yanıtları, `llm_calls`, frontend, imajlar, repo (R28d) |
+| Abonelikten çıkma HMAC anahtarı (D15) | `.env`; yoksa compose varsayılanı | `api`, `worker` | Loglar ve frontend; dışarıya yalnızca türetilmiş token çıkar |
+| Veritabanı rol parolaları | `.env`; yoksa compose varsayılanı | Yalnızca o rolü kullanan konteyner | Loglar; DB portu yayınlanmaz |
+
+- **`.env`'siz açılış (R42a):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'taki varsayılanlar açıkça "yalnızca yerel demo" diye adlandırılır. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
+  - Alternatif: migrate-seed ilk açılışta rastgele değerler üretip bir volume'de saklar. Repoda varsayılan kalmaz; ama kurulum karmaşıklaşır ve volume silinince abonelikten çıkma token'ları değişir.
+- **Repo:** `.env` git dışında; `.env.example` yalnızca yer tutucu içerir (R28a). Commit'lerden önce gizli bilgi taraması yapılır (R36a).
+- **Konteynerler:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, tüm servislere ortak bir `env_file` verilmez. `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yok.
+- **Loglar:** slog işleyicisi `authorization`, `x-api-key` ve adında `key`, `secret` ya da `password` geçen alanları maskeler; telefon ve e-posta da maskelenir (R36e). SDK'nın istek dökümü kapalıdır. Log redaksiyonu ve frontend derleme çıktısında key deseni taraması test edilir (R28d).
+- **Teslim:** `ai-sessions/` altındaki oturum dışa aktarımları göndermeden önce API key, şifre ve kişisel bilgiden temizlenir.
+
+### 7.4 Ağ, veritabanı ve servis sınırları
+
+| Sınır | Kural |
+|---|---|
+| Host ↔ compose | Yalnızca `web` yayınlanır ve yalnızca `127.0.0.1`'e bağlanır (D10); port env ile değişir (R42f). |
+| Compose ağları | `core` (`internal: true`): bütün servisler, internete çıkış yok. `edge`: yalnızca `web` (host portu için) ve `api` (Claude'a çıkış için). İnternete çıkan tek servis `api`'dir. |
+| Gerçek gönderim | Worker'ın ağında internet yok; yapılandırma hatasında bile gerçek bir sağlayıcıya ulaşamaz (R14d). |
+| Testler | Ayrı compose projesi ve `internal: true` ağ; Anthropic'e çağrı yapılamaz (D9, R27b). |
+| Veritabanı rolleri | Migration rolü: DDL, yalnızca migrate-seed. Uygulama rolü: `public` şemasında DML; sürüm tablolarında ve `llm_calls`'ta yalnızca INSERT. Mock rolü: yalnızca `mock_provider` şeması. |
+| Mock uçları | Hata ayarı ve inceleme uçları iç ağda kalır; testlerden ve `docker compose exec` ile erişilir. |
+| Sağlayıcı yanıtları | Yalnızca yapılandırılmış adrese gidilir; yanıt boyutu sınırlı, ayrıştırma katı. |
+| Konteynerler | Root olmayan kullanıcı, exec biçiminde entrypoint, sürümü sabit temel imajlar (D14). |
 
 ## 8. Seçenek B ve karşılaştırma
 
