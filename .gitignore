@@ -3,5 +3,32 @@
 .env.*
 !.env.example
 
+# Local Claude Code settings (machine-specific permissions)
+.claude/settings.local.json
+
 # OS
 .DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Go
+/bin/
+*.test
+coverage.out
+coverage.html
+
+# Node / Vue (Vite)
+node_modules/
+dist/
+.vite/
+npm-debug.log*
+
+# Logs and test output
+*.log
+coverage/
+playwright-report/
+test-results/
