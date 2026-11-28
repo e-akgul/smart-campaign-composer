@@ -1,6 +1,6 @@
 # Teknik Kararlar
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de.
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10).
 
 - Mimari: [docs/architecture.md](docs/architecture.md)
 - Gereksinimler: [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25)
@@ -12,10 +12,10 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | ID | Konu | Karar | Durum |
 |---|---|---|---|
 | D0 | Mimari | Seçenek A: Postgres merkezli | Kabul |
-| D1 | Kuyruk | `messages` tablosu; `SKIP LOCKED` ile kiralama | Kabul |
+| D1 | Kuyruk | `messages` tablosu; `SKIP LOCKED` ile kiralama; kiralama ve deneme sayısı ayrı | Kabul |
 | D2 | Global 100/sn | Postgres'te kanal başına GCRA satırı, 95/sn | Kabul |
-| D3 | Çift gönderim | Tekil kısıtlar + korunan yazımlar + idempotency anahtarı | Kabul |
-| D4 | Retry | Bekleme satırda (`next_attempt_at`); hata sınıfları | Kabul |
+| D3 | Çift gönderim | Tekil kısıtlar + korunan yazımlar + deterministik idempotency anahtarı | Kabul |
+| D4 | Retry | Bekleme satırda (`next_attempt_at`); hata sınıfları; toplam bekleme ≤ 5 dk | Kabul |
 | D5 | Segment kuralı | Düz, sürümlü, beyaz listeli JSON DSL | Kabul |
 | D6 | LLM akışı | Resmî Go SDK + wire uyumlu mock-llm; base URL ile geçiş | Kabul |
 | D7 | Canlı güncelleme | SSE, 500 ms'lik tam anlık görüntüler | Kabul |
@@ -60,14 +60,15 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (d) RabbitMQ;
   - (e) süreç içi kanal (kalıcı değil, R14c'yi karşılamaz).
 - **Karar:** (a).
-  - Kiralama tek bir ifadedir: `UPDATE … WHERE id IN (SELECT … ORDER BY next_attempt_at LIMIT n FOR UPDATE SKIP LOCKED)`. İfade durumu `in_flight` yapar, yeni bir `lease_token` verir, `attempts`'ı 1 artırır ve `next_attempt_at = now() + 30 sn` yazar.
+  - Kiralama tek bir ifadedir: `UPDATE … WHERE id IN (SELECT … ORDER BY next_attempt_at LIMIT n FOR UPDATE SKIP LOCKED)`. İfade durumu `in_flight` yapar, yeni bir `lease_token` verir, `claim_count`'u 1 artırır ve `next_attempt_at = now() + 30 sn` yazar. Sağlayıcı deneme sayısı (`attempts`) yalnızca HTTP isteği gerçekten gönderildiğinde artar.
   - Böylece kirası dolan mesaj yeniden "zamanı gelmiş" olur: tek koşul, tek kısmi indeks.
   - Kiralama, HTTP çağrısından önce commit edilir.
   - SIGTERM'de yeni kiralama yapılmaz ve gönderilmemiş kiralar bırakılır. Entrypoint exec biçiminde olduğu için sinyal binary'ye ulaşır.
-- **Gerekçe:** Kuyruğa alma durum geçişiyle aynı transaction'da yapılır; ayrı bir kuyruk sistemi ve çift yazma yoktur. Deneme sayısı kiralama anında arttığı için worker'ı sürekli çökerten bir mesaj sonunda `failed` olur.
+- **Gerekçe:** Kuyruğa alma durum geçişiyle aynı transaction'da yapılır; ayrı bir kuyruk sistemi ve çift yazma yoktur. Worker'ı sürekli çökerten ("zehirli") bir mesaj en fazla 10 kiralamada `failed(exhausted)` olur. Mesajla ilgisiz bir çökme döngüsü ise sağlayıcı deneme hakkını (6) tüketmez.
 - **Bedel:** Verim tavanı Postgres'e bağlı; saniyede 200 mesajda önemsiz. Büyük ölçekte Kafka'ya geçiş gerekir.
+- **Revizyon (2026-11-29):** Kiralama sayısı ile sağlayıcı deneme sayısı ayrıldı (K4; senaryo S38, architecture.md §10).
 - **İlgili:** R14, R16, R35.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D2 — Kanal başına global 100/sn (birden çok worker olsa bile)
 
@@ -93,8 +94,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - Yeterdi, ama yalnızca tek worker garanti edilebilirse. Bu garanti kırılgan: `docker compose up --scale worker=2` (R37c), ikinci bir compose projesi ya da eskisi kapanmadan başlayan yeni konteyner sınırı sessizce ikiye katlar. Yerel sayaç da yeniden başlatmada sıfırlanır.
   - Kullanılsaydı burst 1 olmak zorundaydı (`rate.NewLimiter(95, 1)`). Burst 100 ile sistem boşta kaldıktan sonra 100 mesajı birden gönderir; bir saniyelik pencerede yaklaşık 200 mesaj olur ve R15a bozulur.
   - Sonuç: "birden çok worker olsa bile" koşulu için veritabanı satırı tutuldu.
+- **Revizyon (2026-11-29):** Ayırtılan slotun zamanı kiranın bitişinden sonraysa worker mesajı bırakır; slot boşa gider ama mesaj iki worker'da işlenmez (K3; senaryo S37).
 - **İlgili:** R15, R37, Y10.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D3 — Çift gönderimin önlenmesi
 
@@ -105,16 +107,18 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (c) yalnızca sağlayıcı tarafında tekilleştirme.
 - **Karar:** (a). Koruma katmanları:
   - **DB:** Tekil kısıtlar (kampanya, kanal, alıcı) ve (kampanya, kanal, normalize adres). Gönder CAS'ı ve `INSERT … ON CONFLICT DO NOTHING` aynı transaction'da.
-  - **Worker:** Sonuç yazımları kira token'ıyla korunur. `Idempotency-Key` mesaj UUID'sidir. İçerik bir kez render edilip saklanır; her denemede bayt olarak aynı içerik gönderilir.
+  - **Worker:** Sonuç yazımları kira token'ıyla korunur. Mesaj kimliği (kampanya, kanal, alıcı) üzerinden UUIDv5 ile deterministik üretilir ve `Idempotency-Key` olarak kullanılır; satır yeniden oluşturulsa da anahtar aynı kalır. İçerik bir kez render edilip saklanır; her denemede bayt olarak aynı içerik gönderilir.
   - **mock-provider:** Anahtarı alır almaz atomik olarak ayırtır ve kalıcı saklar (Postgres'te `mock_provider` şeması). Yanıtları:
     - önceden kabul edilmişse ilk kimlikle 200 (tekrar);
     - hâlâ işleniyorsa 409 (retry edilebilir);
-    - içerik farklıysa 422.
+    - içerik farklıysa 422;
+    - 30 sn içinde tamamlanmayan "işleniyor" rezervasyonu düşer; mesaj kabul edilmemiş sayılır ve aynı anahtarla yeniden denenebilir (K2).
   - **Belirsiz sonuç** (kabul edildi, yanıt kayboldu): retry → tekrar yanıtı → `sent`.
 - **Gerekçe:** Retry ile "iki kez gitmez" kuralını birlikte sağlayan yol budur: at-least-once teslim + idempotent alıcı = etkin olarak bir kez. (b) mesaj kaybettirir; (c) tek başına kırılgandır.
 - **Bedel:** Sağlayıcının idempotency desteğine dayanır. Desteklemeyen sağlayıcıda retry'dan önce istemci referansıyla durum sorgulanır; mock bunun için anahtarla bir durum endpoint'i sunar. Testler yinelenenleri anahtarla değil (kampanya, kanal, adres) ile sayar.
+- **Revizyon (2026-11-29):** Rezervasyon zaman aşımı (K2) ve deterministik mesaj kimliği (K5) eklendi; senaryolar architecture.md §10'da (S30, S39).
 - **İlgili:** R16, R18, R33, Y8, Y9.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D4 — Retry'ın uygulanması
 
@@ -124,7 +128,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - (b) worker belleğinde uyuma ya da zamanlayıcı;
   - (c) RabbitMQ DLX ya da Redis ZSET ile gecikme kuyruğu.
 - **Karar:** (a).
-  - Geçici hatada durum `retry` olur: `next_attempt_at = DB now() + backoff`. Backoff 2 sn × 2ⁿ, tavan 60 sn, ±%20 jitter, en fazla 6 deneme. 429'da max(`Retry-After`, backoff).
+  - Geçici hatada durum `retry` olur: `next_attempt_at = DB now() + backoff`. Backoff 2 sn × 2ⁿ, tavan 60 sn, ±%20 jitter, en fazla 6 deneme. 429'da max(`Retry-After`, backoff). `Retry-After`'a her zaman uyulur; ama ilk denemeden itibaren toplam bekleme 5 dk'yı aşacaksa mesaj beklemez, `failed(exhausted)` olur (K1).
   - Kiralama sorgusu, zamanı gelen mesajı yeniden alır.
   - Hata sınıfları:
 
@@ -138,8 +142,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - Denemeler belirsiz hatalarla biterse anahtar sağlayıcıda sorgulanır. Sonuç ya `sent` ya da `failed(outcome_unknown)` olur.
 - **Gerekçe:** Kimse uyumaz, yeniden başlatmada bir şey kaybolmaz, bekleyen mesaj arkadakileri durdurmaz (head-of-line blocking yok). Ek bileşen gerekmez. (b) çökmede kaybolur ve kuyruğu tıkar; (c) yeni bir bileşen getirir.
 - **Bedel:** Yaklaşık 250 ms'lik yoklama ayrıntısı. Zamanı gelenleri seçen sorgu için kısmi indeks şart.
+- **Revizyon (2026-11-29):** Toplam bekleme sınırı eklendi (K1); önceki metinde büyük bir `Retry-After` mesajı sınırsız bekletebiliyordu. `Retry-After`'ı 60 sn'ye kırpmak da düşünüldü, ama R17b'yle (`Retry-After` dolmadan retry yok) çeliştiği için alınmadı.
 - **İlgili:** R17, R35.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
 ## D5 — Segment kuralının temsili
 

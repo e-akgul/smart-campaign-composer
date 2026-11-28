@@ -1,6 +1,6 @@
 # Mimari — Smart Campaign Composer
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0).
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi.
 
 - Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D15).
 - Gereksinimler: [requirements.md](requirements.md) (R1–R61, Y1–Y25).
@@ -22,7 +22,7 @@ Seçilen: **A** (D0). API ve worker aynı Go binary'sinden ayrı konteynerler ol
 | `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama/derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum. |
 | `worker` (Go, aynı imaj, N replika) | Mesajı kiralar, izni yeniden kontrol eder, hız slotu alır, sağlayıcıyı çağırır, sonucu kira token'ıyla korunan bir yazımla kaydeder; kampanyaları tamamlayan süpürmeyi (finalizer) yürütür. |
 | `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları. |
-| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. |
+| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür; kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. |
 | `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. |
 | `migrate-seed` (tek seferlik iş) | Şemayı kurar, deterministik seed'i yükler ve her açılışta zaman damgalarını bugüne kaydırır. api ve worker bunun bitmesini bekler. |
 | Claude API (dış) | Key varsa segment ve içerik üretir. |
@@ -119,9 +119,9 @@ sequenceDiagram
   - üretim kirası (token + bitiş zamanı).
 - **`segment_versions`, `content_versions`:** Değişmez sürümler; kaynak `llm` ya da `human`; uyarılar.
 - **`messages`:**
-  - Kimlik ve sahiplik: id (UUID; aynı zamanda idempotency anahtarı), kampanya, alıcı, kanal, normalize adres.
+  - Kimlik ve sahiplik: id ((kampanya, kanal, alıcı) üzerinden UUIDv5; aynı zamanda idempotency anahtarı), kampanya, alıcı, kanal, normalize adres.
   - Gönderim içeriği: değişken anlık görüntüsü, render edilmiş içerik.
-  - Kuyruk alanları: durum, deneme sayısı, `next_attempt_at` (kiralanan mesajda kiranın bitişi), `lease_token`.
+  - Kuyruk alanları: durum, kiralama sayısı (`claim_count`), sağlayıcı deneme sayısı (`attempts`), `next_attempt_at` (kiralanan mesajda kiranın bitişi), `lease_token`.
   - Sonuç: sağlayıcı mesaj kimliği, son hata, neden kodu, abonelikten çıkma token'ı.
   - Tekil kısıtlar: (kampanya, kanal, alıcı) ve (kampanya, kanal, normalize adres).
   - Kısmi indeks: bitmemiş durumlar için (kanal, `next_attempt_at`).
@@ -174,12 +174,12 @@ stateDiagram-v2
 | İçerik stream'i | Sekme kapanır; proxy tamponlar; düşünme ilk metni geciktirir | İstek bağlamı iptali LLM çağrısını durdurur, hiçbir şey kaydedilmez. nginx tamponlaması kapalı. İlk parça zamanlayıcısı metni değil, herhangi bir SSE olayını sayar (R7e, Y13). |
 | Postgres | Erişilemez | `/readyz` 503; worker'lar bekler. Sonuç yazımı kira bitene kadar yeniden denenir; bitince mesaj geri alınıp idempotent biçimde yeniden gönderilir (R35e). |
 | Takılan (zombi) worker | Kirası dolan worker uyanıp daha yeni bir sonucu ezer | Her sonuç yazımı `WHERE lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır. Metrikler commit'ten sonra artar. |
-| Worker çökmesi | Kiralı mesajlar sahipsiz kalır | Kira 30 sn'de dolar ve mesaj yeniden "zamanı gelmiş" sayılır; deneme sayısı kiralama anında arttığı için sürekli çökerten bir mesaj sonunda `failed` olur (R35b–c). |
+| Worker çökmesi | Kiralı mesajlar sahipsiz kalır | Kira 30 sn'de dolar ve mesaj yeniden "zamanı gelmiş" sayılır. Kiralama sayısı ayrı tutulur: sürekli çökerten bir mesaj en fazla 10 kiralamada `failed` olur; sağlayıcı deneme hakkı yalnızca istek gönderilince azalır (R35b–c). |
 | Hız sınırı ile hat | Slotlar düzgün aralıklı ama gönderimler kümelenir (GC, yeni bağlantı) | Slot zamanı DB saatinden ve göreli; slotunu 5 ms'den fazla kaçıran gönderim yeni slot alır. Retry'lar da slot alır. Hız 95/sn'ye ayarlanır. Bağlantı havuzu kanal başına 64 eşzamanlı istek kaldıracak boyutta. |
 | Sayı ile oluşan mesaj farkı | Sayım ve kuyruğa alma farklı SQL kullanır; NULL adres ve izinler farklı işlenir; zaman penceresi kayar | Sayım ve kuyruğa alma tek koşul üreticisinden çıkar. NULL adres tekilleştirmeden önce elenir. İzin koşulu `IS TRUE`; ayrı bir "izin bilinmiyor" sepeti tutulur. Test: eşleşen = erişilebilir + Σ hariç. |
 | Kampanyanın bitmemesi | Son iki mesaj aynı anda biter, iki worker da diğerini bitmemiş görür | Ayrı, idempotent finalizer süpürmesi (CAS); kitle `sending` transaction'ı içinde oluşturulur. |
 | Limitin hatta aşılması | NFD karakterler, altbilgi ya da uzun ad doğrulamadan sonra eklenir | Girdi NFC'ye normalize edilir; kod noktası sayılır. Ortak test vektörleri kullanılır. Kitledeki en uzun değerler ve altbilgiyle render edilmiş hâl doğrulanır. Mesaj başına son kontrol yapılır, aşarsa `failed(render_limit)`. |
-| Sağlayıcı | 5xx, gecikme, 429, kabulden sonra zaman aşımı | Hata sınıfları ayrılır. Backoff + jitter; 429'da max(`Retry-After`, backoff). Retry'larda aynı anahtar ve aynı baytlar gönderilir (R17, Y9). |
+| Sağlayıcı | 5xx, gecikme, 429, kabulden sonra zaman aşımı | Hata sınıfları ayrılır. Backoff + jitter; 429'da max(`Retry-After`, backoff), toplam bekleme en fazla 5 dk. Retry'larda aynı anahtar ve aynı baytlar gönderilir (R17, Y9). |
 | Sağlayıcı tamamen kapalı | Uzun kesinti | Yaklaşık 1 dk'lık retry ufku; sonra `failed`, kampanya `completed_with_failures` (R35d, R35f). |
 | Canlı akış kopması | Backend yeniden başlarken proxy 502 döner; tarayıcının EventSource'u 200 dışı yanıtta yeniden bağlanmayı bırakır | Küçük bir sarmalayıcı backoff ile yeniden bağlanır; ilk olay tam anlık görüntüdür (R20d). |
 | Başlatma sırası | Şema yokken servis başlar | compose'ta `service_completed_successfully` bağımlılığı. |
@@ -249,3 +249,89 @@ stateDiagram-v2
    - Teslim raporları webhook ile alınır.
 
 **Hep aynı kalanlar:** idempotency anahtarı, korunan (fenced) geçişler, DSL derleyicisi, LLM doğrulaması, anlık görüntü tabanlı durum. Bugün yalnızca dağıtıcı arayüzü ve limitleyici anahtarı bu geçişi engellemeyecek biçimde tutulur.
+
+## 10. Teslim garantileri: kayıp ve çift gönderim senaryoları
+
+Bir kampanya içinde mesajın kaybolmasına ya da iki kez gitmesine karşı dört katman var:
+
+1. Veritabanındaki tekil kısıtlar.
+2. Durum geçişlerinin yalnızca beklenen durumdan yapılması (CAS).
+3. Worker'ın sonucu yalnızca kirası hâlâ kendisindeyse yazabilmesi (kira token'ı).
+4. Sağlayıcının aynı anahtar ve aynı içerikle gelen mesajı ikinci kez kabul etmemesi.
+
+Her senaryo R45 kapsamında en az bir testle doğrulanır; test adları S kimliğini taşır.
+
+**Onay ve gönderim**
+
+| ID | Senaryo | Risk | Neyle karşılanıyor | Sonuç |
+|---|---|---|---|---|
+| S1 | "Gönder" çift tıklanır ya da istek ağda tekrarlanır (aynı `Idempotency-Key`) | Çift | İkinci istek ilkinin commit'ini bekler, aynı 202'yi döner (D13) | Tek gönderim |
+| S2 | Gönder farklı anahtarla ya da iki sekmeden aynı anda gelir | Çift | `approved → sending` geçişi yalnızca bir kez başarılı olur, diğeri 409 alır (D8) | Tek gönderim |
+| S3 | Kitle oluşturma iki kez çalışır (varsayımsal) | Çift | Tekil kısıtlar + `ON CONFLICT DO NOTHING` (D3) | Satır çoğalmaz |
+| S4 | Aynı kampanya iki kez ya da aynı anda onaylanır | — (onay mesaj göndermez) | `draft → approved` bir kez olur; ikinci istek 409 alır ya da ilk yanıt tekrarlanır | Tek onay |
+| S5 | A sekmesi onaylar, B sekmesi düzenler, A gönderir | Onaylanmamış içerik gider | Düzenleme kampanyayı `draft`'a döndürür; A'nın gönder isteği 409 alır (D8) | Gönderim olmaz, yeniden onay gerekir |
+| S6 | B düzenlerken A eski sürümü onaylar | Onaylanmamış içerik gider | Onay isteği görülen sürümleri taşır; uyuşmazsa 409 (D13) | Onay olmaz |
+| S7 | İki sekmede aynı içerik düzenlenir | Bir düzenleme sessizce ezilir | `If-Match`: eski sürümle kayıt 409 alır (D13) | Ezilme olmaz |
+| S8 | Gönderim başladıktan sonra düzenleme | Mesajlarda karışık içerik | Düzenleme 409 alır; mesajlar değişmez sürümden render edilir (R13b) | İçerik sabit |
+| S9 | API gönder transaction'ının ortasında çöker | Kayıp / çift | Durum geçişi, mesaj satırları ve idempotency kaydı aynı transaction'da; istemci aynı anahtarla tekrar dener | Tutarlı |
+| S10 | Tamamlanmış kampanya yeniden gönderilmek istenir | Çift | `completed` durumundan çıkış yok; 409 | Gönderim olmaz |
+| S11 | İki kullanıcı kaydı aynı telefonu ya da e-postayı paylaşır | Çift | (kampanya, kanal, normalize adres) tekil kısıtı (D3, Y8) | Adrese tek mesaj |
+
+**Worker ve dağıtım**
+
+| ID | Senaryo | Risk | Neyle karşılanıyor | Sonuç |
+|---|---|---|---|---|
+| S12 | Worker mesajı kiralar, HTTP isteğini göndermeden ölür | Kayıp | Kira 30 sn'de dolar, mesaj yeniden kiralanır (D1) | Gecikmeyle gider |
+| S13 | Worker isteği gönderir, yanıt gelmeden ölür | Çift | Mesaj yeniden kiralanır; aynı anahtar ve aynı baytlarla gönderilir; mock ilk kabulü tekrarlar (D3) | Tek kabul, `sent` |
+| S14 | Worker yanıtı alır, sonucu yazmadan ölür | Çift | S13 ile aynı | Tek kabul |
+| S15 | Takılan ("zombi") worker uyanıp eski sonucu yazar | Yanlış durum / çift sayım | Yazım kira token'ına bağlı: eski token hiçbir satırı güncellemez, sonuç atılır; metrik commit'ten sonra artar (D1, D12) | Durum bozulmaz |
+| S16 | Zombi worker ile yeni worker aynı mesajı aynı anda gönderir | Çift | Mock anahtarı alır almaz ayırtır; ikinci istek 409 ("işleniyor") ya da ilk kabulün tekrarını alır (D3) | Tek kabul |
+| S17 | İki worker aynı mesajı kiralamaya çalışır | Çift | Tek `UPDATE … FOR UPDATE SKIP LOCKED` (D1) | Yalnızca biri alır |
+| S18 | Sağlayıcı 30 sn'lik kiradan uzun süre yanıt vermez | Çift | HTTP zaman aşımı (5 sn) kiradan kısa; kira dolup başka bir worker mesajı alsa bile aynı anahtarı kullanır | Tek kabul |
+| S19 | SIGTERM (deploy, `docker compose restart`) | Kayıp | Yeni kiralama durur, gönderilmemiş kiralar bırakılır, uçuştaki istekler en fazla 10 sn içinde biter; bitmezse kira dolar (R35a) | Kayıp olmaz |
+| S20 | Kiralama transaction'ı commit'ten önce ölür | Kayıp | Transaction geri alınır, mesaj `pending` kalır | Kayıp olmaz |
+| S21 | Retry'da içerik farklı render edilir (ör. abonelikten çıkma token'ı yeniden üretilir) | Kayıp (mock 422 döner) | Render değişmez sürüm ve anlık görüntüden yapılır; token kitle oluşturulurken satıra yazılır (D3, D15) | Aynı baytlar |
+| S22 | Worker slot ayırtıp çöker | — | Slot boşa gider; mesaj kira dolunca yeniden kiralanır (D2) | Yalnızca verim düşer |
+| S37 | Slot beklemesi kiradan uzun sürer (çok worker, büyük parti) | Çift | Slotun zamanı kiranın bitişinden sonraysa worker mesajı bırakır (D2) | Mesaj tek worker'da işlenir |
+| S38 | Mesajla ilgisiz bir çökme döngüsü (OOM, yanlış ayar) | Kayıp | Kiralama sayısı ayrı tutulur; sağlayıcı deneme sayısı yalnızca istek gönderilince artar (D1) | Retry hakkı korunur |
+| S39 | Mesaj satırı yeniden oluşturulur (ör. ileride eklenecek bir "yeniden gönder" özelliği) | Çift | Mesaj kimliği (kampanya, kanal, alıcı) üzerinden UUIDv5; anahtar değişmez (D3) | Sağlayıcı tekilleştirir |
+
+**Sağlayıcı ve 429**
+
+| ID | Senaryo | Risk | Neyle karşılanıyor | Sonuç |
+|---|---|---|---|---|
+| S23 | Sağlayıcı mesajı kabul eder ama yanıt zaman aşımına uğrar | Çift | Aynı anahtarla retry → ilk kabulün tekrarı → `sent` (D3) | Tek kabul |
+| S24 | Kabulden önce 5xx | Kayıp | Geçici hata sayılır, backoff ile yeniden denenir (D4) | Gider |
+| S25 | 429 | Kayıp | `Retry-After`'a uyulur, retry de slot alır; toplam bekleme en fazla 5 dk. Kendi hızımız 95/sn olduğu için sağlayıcının 100/sn sınırından gelen 429 beklenmez (D2, D4). | Gider |
+| S26 | Bağlantı reddedilir (sağlayıcı kapalı) | Kayıp | İstek hiç gitmediği için güvenle tekrar denenir; retry süresi toplamda yaklaşık 1 dk (D4) | 30 sn'lik kesintide gider |
+| S27 | 400/422 kalıcı hata | — | `failed(rejected)`; tekrar denenmez | Gönderilmez, dashboard'da görünür |
+| S28 | Denemeler belirsiz hatalarla tükenir | Kayıp / çift | Anahtar sağlayıcıda sorgulanır: bulunursa `sent`; bulunmazsa `failed(exhausted)`; sorgu da başarısızsa `failed(outcome_unknown)` (D4) | Belirsizlik görünür |
+| S29 | mock-provider yeniden başlar | Çift | Anahtar deposu Postgres'te, kalıcı (D3) | Tekilleştirme sürer |
+| S30 | mock-provider anahtarı ayırttıktan sonra, kabulü yazmadan çöker | Kayıp | "İşleniyor" rezervasyonu 30 sn'de düşer; mesaj kabul edilmemiş sayılır ve aynı anahtarla yeniden denenir (D3) | Gider |
+
+**Servisler, veritabanı ve izin**
+
+| ID | Senaryo | Risk | Neyle karşılanıyor | Sonuç |
+|---|---|---|---|---|
+| S31 | Postgres kısa süre erişilemez | Kayıp / çift | API `/readyz`'de 503 döner; worker sonucu kira bitene kadar yazmayı dener; olmazsa mesaj yeniden kiralanır ve aynı anahtarla gönderilir (R35e) | Tutarlı |
+| S32 | API, gönderim sürerken yeniden başlar | — | Dağıtım worker'da yapılır, API'ye bağlı değil | Etkisiz |
+| S33 | `migrate-seed` her `up`'ta yeniden çalışır | Çift | Seed idempotent; zaman kaydırma yalnızca olay tablosunu değiştirir, mesajlara dokunmaz (D11) | Etkisiz |
+| S34 | Host saatleri birbirinden farklı | Kayıp / çift | Zamanlama, kira ve slotlar DB saatiyle hesaplanır | Etkisiz |
+| S35 | Tarayıcı yenilenir ya da SSE bağlantısı kopar | — | Gönderim sunucu tarafında sürer; SSE yeniden bağlanır (D7) | Etkisiz |
+| S36 | İzin onaydan sonra kaldırılır | Yanlış alıcı | İzin gönderim anında yeniden kontrol edilir → `skipped(no_consent)` (R6c) | Gitmez |
+
+### Karşılanmayan ve açık noktalar
+
+| ID | Nokta | Etki | Durum |
+|---|---|---|---|
+| K1 | Sağlayıcı 429'da çok büyük bir `Retry-After` dönerse mesaj sınırsız bekler | Kampanya saatlerce bitmez | Düzeltildi (D4): `Retry-After`'a uyulur; ilk denemeden itibaren toplam bekleme 5 dk'yı aşacaksa mesaj `failed(exhausted)` olur |
+| K2 | mock-provider anahtarı ayırtıp kabulü yazmadan çökerse anahtar her denemede 409 alır | Mesaj önce `exhausted`, sorgudan sonra `outcome_unknown` olur | Düzeltildi (D3): rezervasyon 30 sn'de düşer (S30) |
+| K3 | Slot beklemesi kiradan uzun sürerse mesaj iki worker'da işlenir | Çift gönderimi yalnızca sağlayıcının tekilleştirmesi önler | Düzeltildi (D2): slot kiranın bitişinden sonraya düşerse mesaj bırakılır (S37) |
+| K4 | Deneme sayısı kiralamada artıyor; mesajla ilgisiz bir çökme döngüsü masum mesajları `failed` yapar | Görünür kayıp | Düzeltildi (D1): kiralama sayısı ile sağlayıcı deneme sayısı ayrı (S38) |
+| K5 | Mesaj UUID'si rastgele; satır yeniden oluşturulursa yeni anahtar doğar | İleride eklenecek bir "yeniden gönder" özelliğinde çift gönderim | Düzeltildi (D3): mesaj kimliği deterministik, UUIDv5 (S39) |
+| K6 | Kampanyalar arası tekrar yok (Y8); farklı anahtarla iki kez oluşturulan kampanya da buna dahil | Aynı içerik aynı kişiye iki kez gidebilir | Bilinçli kapsam; README'ye |
+| K7 | Yaklaşık 1 dakikayı aşan sağlayıcı kesintisi | Mesajlar `failed(exhausted)` olur, kendiliğinden yeniden kuyruğa girmez | Bilinçli sınır; README'ye |
+| K8 | Gerçek sağlayıcı idempotency desteklemezse | Zaman aşımından sonra yapılan retry çift gönderebilir | Bilinçli kapsam (gerçek sağlayıcı yok; yol D3/D4'te yazılı); README'ye |
+| K9 | Ortam varsayımları: izin kontrolü ile gönderim arasındaki milisaniyelik yarış; Postgres'te `fsync` ve `synchronous_commit` açık; operatör tarafında çift teslim; aynı kişinin farklı adresleri | Kontrol dışı ya da varsayıma bağlı | README'ye |
+
+K6–K9, README yazıldığında "Bilinen sınırlamalar" bölümüne taşınacak; README henüz yok.
