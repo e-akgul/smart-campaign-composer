@@ -142,3 +142,42 @@ func TestServeDrainsInFlightRequests(t *testing.T) {
 		t.Fatalf("Serve: %v", err)
 	}
 }
+
+// An open stream must not hold the drain for the whole grace period (otherwise
+// Serve returns "context deadline exceeded" and the process exits 1).
+func TestShutdownEndsOpenStreams(t *testing.T) {
+	streaming := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := StreamContext(r)
+		defer cancel()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(streaming)
+		<-ctx.Done()
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, NewServer(handler), ln, quietLog(), 5*time.Second) }()
+
+	go func() {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+ln.Addr().String(), nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+	<-streaming
+	start := time.Now()
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("shutdown took %v with an open stream", took)
+	}
+}

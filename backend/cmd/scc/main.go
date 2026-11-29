@@ -78,7 +78,7 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer pool.Close()
 
-	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool}), log); err != nil {
+	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: llm}), log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}

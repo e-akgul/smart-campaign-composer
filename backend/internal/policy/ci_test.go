@@ -56,7 +56,7 @@ func TestCIWorkflow(t *testing.T) {
 	want := map[string][]string{
 		"lint":    {"make lint"},
 		"test":    {"make test"},
-		"smoke":   {"make up", "make smoke"},
+		"smoke":   {"make up", "make smoke", "make api-smoke"},
 		"secrets": {"make secrets-scan"},
 	}
 	for name, runs := range want {

@@ -72,6 +72,8 @@ COPY scripts/ /src/scripts/
 COPY web/nginx/ /src/web/nginx/
 # Text vectors shared with the web tests (textx, R8b).
 COPY web/src/shared/ /src/web/src/shared/
+# Turkish error texts, checked against the error registry (Y24).
+COPY web/src/i18n/ /src/web/src/i18n/
 CMD ["go", "test", "-race", "-count=1", "-timeout=5m", "./..."]
 
 FROM test AS lint

@@ -30,9 +30,20 @@ func NewServer(h http.Handler) *http.Server {
 	}
 }
 
+type shutdownKey struct{}
+
 // Serve accepts connections on ln until ctx is done, then drains in-flight
-// requests for at most grace.
+// requests for at most grace. Long-lived responses (SSE) end as soon as the
+// shutdown starts (StreamContext), so they do not hold the drain for the whole
+// grace period.
 func Serve(ctx context.Context, srv *http.Server, ln net.Listener, log *slog.Logger, grace time.Duration) error {
+	streams, stopStreams := context.WithCancel(context.Background())
+	defer stopStreams()
+	srv.BaseContext = func(net.Listener) context.Context {
+		return context.WithValue(context.Background(), shutdownKey{}, streams)
+	}
+	srv.RegisterOnShutdown(stopStreams)
+
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 	log.Info("http server started", "addr", ln.Addr().String())
@@ -66,6 +77,22 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler, log *slog.
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
 	return Serve(ctx, NewServer(h), ln, log, ShutdownGrace)
+}
+
+// StreamContext returns a context that ends when the request ends or when the
+// server starts shutting down. Streaming handlers use it; ordinary requests
+// keep r.Context() and finish normally during the drain.
+func StreamContext(r *http.Request) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	streams, ok := r.Context().Value(shutdownKey{}).(context.Context)
+	if !ok {
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(streams, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 // Check reports whether a dependency is usable.
@@ -118,11 +145,20 @@ type ErrorBody struct {
 	Error ErrorDetail `json:"error"`
 }
 
-// ErrorDetail is the content of ErrorBody.
+// ErrorDetail is the content of ErrorBody. Errors lists field-level problems
+// (JSON pointer path, machine code, parameters) when there are any.
 type ErrorDetail struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
 	Params  map[string]any `json:"params,omitempty"`
+	Errors  []FieldError   `json:"errors,omitempty"`
+}
+
+// FieldError is one field-level validation problem.
+type FieldError struct {
+	Path   string         `json:"path"`
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // WriteError writes the error envelope.

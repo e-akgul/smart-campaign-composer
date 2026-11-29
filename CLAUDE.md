@@ -42,7 +42,13 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/db            bağlantı bilgisi ve havuz; PG* ortam ayarları sıfırlanır
   internal/httpx         sunucu, health, graceful shutdown, hata zarfı
   internal/logx          slog kurulumu; kimlik bilgisi ve kişisel veri maskeleme (R36e)
-  internal/api, internal/worker  HTTP yüzeyleri (şimdilik health uçları)
+  internal/api           istek kapısı (Host, Origin, JSON, Idempotency-Key, gövde sınırı), kampanya uçları, SSE
+  internal/worker        worker'ın HTTP yüzeyi
+  internal/apperr        hata kodu kayıt defteri ve HTTP durumları (Y24)
+  internal/jsonx         ham bayt kontrolleri, JSON Schema doğrulaması, Claude'a giden şemanın ayıklanması
+  internal/segment       segment.v1: alan kayıt defteri, doğrulayıcı, derleyici (parametreli SQL), sayım
+  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis
+  internal/idem, live, ids  Idempotency-Key kayıtları; durum anlık görüntüleri ve SSE hub'ı; UUID üretimi
   internal/mockprovider, internal/mockllm  mock servislerin handler'ları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
   internal/llm           Claude Messages API istemcisi (Go SDK v2); ortamdan hiçbir şey okumaz
@@ -58,6 +64,9 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/skeleton      süreç içi uçtan uca iskelet testi
 web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
   src/text               karakter sayacı ve SMS bilgisi (backend'deki textx ile aynı kurallar)
+  src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı) ve yanıt tipleri
+  src/i18n               Türkçe hata metinleri ve etiketler; kural metni kuraldan üretilir
+  src/stores, src/views, src/components  Pinia store'ları, ekranlar, bileşenler
   src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
 scripts/                 smoke.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
@@ -80,6 +89,7 @@ Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
 | `make test` | Backend (race, gerçek Postgres) ve frontend testleri; internetsiz test projesi |
 | `make lint` | golangci-lint, ESLint, vue-tsc ve workflow'lar için actionlint (`make actionlint`) |
 | `make smoke` | Çalışan yığını host'tan kontrol eder |
+| `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar; sayıları referans SQL'le karşılaştırır |
 | `make verify` | Faz sonu doğrulaması (`/verify`): lint, test, yığın sağlığı, API smoke; ilk hatada durur |
 | `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |
 | `make hooks` | Klona git pre-commit hook'unu kurar (gitleaks, Docker'da) |
@@ -94,8 +104,8 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
 **Veri ve akış**
 
 - **LLM çıktısı doğrulanmadan kullanılmaz (R30, D5, D6).** Her yanıt önce şema doğrulamasından, sonra içerik doğrulayıcılarından geçer. Geçemeyen çıktı onarım döngüsüne (R25) ya da "yorumlanamadı" sonucuna gider; tahminle tamamlanmaz. Çıktı yalnızca veridir: hiçbir alanı SQL, şablon ya da kod olarak çalıştırılmaz. Kullanıcının elle yaptığı düzenlemeler de aynı doğrulayıcılardan geçer.
-- **Segment yalnızca derleyiciyle SQL'e çevrilir (D5, R36c).** Derleyici kayıt defterindeki SQL parçalarını üretir; her değer bağlı parametredir (`$1`, `$2`; `as_of` dahil). LLM'den ya da kullanıcıdan gelen bir değer SQL metnine `fmt.Sprintf` ya da birleştirmeyle girmez; tablo ve sütun adları beyaz listeden gelir. Sayım ve kuyruğa alma aynı koşul üreticisini kullanır. Bunun dışındaki bütün SQL de parametrelidir.
-- **Kampanya ve mesaj durumları yalnızca durum makinesiyle değişir (D8).** Her geçiş, geçiş tablosundaki bir satıra karşılık gelir ve tek bir koşullu (CAS) `UPDATE` ile yapılır. Kullanıcı eylemlerinde koşul kampanya sürümüdür (`If-Match`); sistem geçişlerinde kira token'ı ya da durum koşuludur. `status` sütununa makinenin dışından `UPDATE` yazılmaz. Önce okuyup sonra ayrı bir sorguyla yazmak yarış koşuludur.
+- **Segment yalnızca derleyiciyle SQL'e çevrilir (D5, R36c).** Derleyici kayıt defterindeki SQL parçalarını üretir; her değer bağlı parametredir (`$1`, `$2`; `as_of` dahil). LLM'den ya da kullanıcıdan gelen bir değer SQL metnine `fmt.Sprintf` ya da birleştirmeyle girmez (SQL kuran paketlerde `fmt.Sprint*` lint hatasıdır); tablo ve sütun adları beyaz listeden gelir. Sayım ve kuyruğa alma aynı koşul üreticisini kullanır. Bunun dışındaki bütün SQL de parametrelidir.
+- **Kampanya ve mesaj durumları yalnızca durum makinesiyle değişir (D8).** Her geçiş, geçiş tablosundaki bir satıra karşılık gelir ve tek bir koşullu (CAS) `UPDATE` ile yapılır. Kullanıcı eylemlerinde koşul kampanya sürümüdür (`If-Match`); sistem geçişlerinde kira token'ı ya da durum koşuludur. `status` sütununa makinenin dışından `UPDATE` yazılmaz (`TestStatusWritesOnlyInStateMachines`: yalnızca `internal/campaign` ve `internal/dispatch`). Önce okuyup sonra ayrı bir sorguyla yazmak yarış koşuludur.
 - **LLM metni ve alıcı verisi arayüzde escape edilmeden basılmaz (R30b).** Vue'da yalnızca metin interpolasyonu kullanılır; `v-html`, `innerHTML` ya da `insertAdjacentHTML` yoktur. ESLint'in `vue/no-v-html` kuralı hata verir.
 
 **Karakter limitleri ve Türkçe metin (R8, R9, Y4, D5, D15)**
@@ -136,6 +146,16 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
 1. `backend/internal/migrations/0000N_ad.sql`, `-- +goose Up` ile; yalnızca ileri. Fonksiyon gövdelerini `StatementBegin/End` ile sar.
 2. Yetkileri açıkça ver (varsayılan yetki yok). `backend/internal/dbadmin/dbadmin_test.go` içindeki yetki matrisine yeni tabloyu ekle; eklenmezse test kırılır.
 3. Seed verisini değiştiriyorsan `seed.Version`'ı artır, altın digest'i güncelle; mevcut volume için `make reset` gerekir.
+
+**Yeni segment alanı**
+1. `backend/internal/segment/registry.go`'ya alanı, tipini ve operatörlerini ekle; `schema.go`'ya şema dalını, `compile.go`'ya SQL parçasını (değerler yalnızca `b.Arg`) yaz.
+2. Doğrulama, derleme ("SQL'de değer yok") ve gerekiyorsa referans sayım testlerini genişlet.
+3. Arayüzde `web/src/i18n/tr.ts`'teki `conditionText`'e Türkçe satırı ekle.
+4. `docs/api.md` (PUT /segment) ve DECISIONS D5'i güncelle.
+
+**Yeni API hata kodu**
+1. `backend/internal/apperr` kayıt defterine kodu ve HTTP durumunu ekle (alan kodu ise `FieldCodes`'a).
+2. `docs/api.md` hata tablosuna ve `web/src/i18n/errors.ts`'e Türkçe metni ekle; `TestErrorCodesDocumented` üçünü karşılaştırır.
 
 **Yeni make hedefi**
 1. Makefile'a `hedef: ## İngilizce açıklama` biçiminde ekle (GNU Make 3.81 uyumlu: `.ONESHELL`, `$(file)`, `!=` yok).

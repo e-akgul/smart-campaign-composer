@@ -64,6 +64,8 @@ flowchart TB
 
 ## 3. Çekirdek akış
 
+Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olayları) [api.md](api.md)'de; kararları D19'da.
+
 1. **Brief:** `POST /api/campaigns` (`Idempotency-Key` ile) → API doğrular, kampanyayı `draft` olarak kaydeder.
 2. **Segment:** `POST /api/campaigns/{id}/segment` (`If-Match`) → API, LLM'den stream'siz yapılandırılmış çıktı ister. Çıktı şu sırayla işlenir:
    - Ham bayt JSON şemaya göre, ardından anlamsal olarak doğrulanır; gerekirse onarılır.
@@ -481,7 +483,7 @@ flowchart LR
 
 | Tehdit | Kontrol | Kanıt |
 |---|---|---|
-| Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar. CORS yalnızca SPA origin'ine izin verir. | R36d; her endpoint için olumsuz test (R36b) |
+| Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar ve API hiçbir ön kontrole izin vermez. `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` olmalı (nginx `Host`'u portuyla iletir). | R36d; `TestGateRefusesForeignAndMalformedRequests`, api-smoke |
 | DNS rebinding | `Host` başlığı izin listesi | Olumsuz test |
 | Büyük ya da hileli JSON | Gövde boyut sınırı; yinelenen anahtar kontrolü; bilinmeyen alan reddi; JSON Schema; Go'da anlamsal kurallar (D14) | R36b |
 | Geçersiz brief | 10–2.000 karakter, NFC; boş ya da yalnız boşluk reddedilir | R1 |

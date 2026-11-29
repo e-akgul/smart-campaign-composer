@@ -50,6 +50,8 @@ jobs:
         run: make up
       - name: smoke checks
         run: make smoke
+      - name: sample brief through the API
+        run: make api-smoke
       - name: service logs
         if: failure()
         run: docker compose logs --no-color --timestamps

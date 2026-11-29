@@ -1,27 +1,123 @@
-// Package api is the HTTP surface of the api service. In Phase 3 it only
-// serves health endpoints and a JSON 404 for every /api/ route.
+// Package api is the HTTP surface of the api service (docs/api.md): the
+// request gate, the campaign endpoints and the live status streams.
 package api
 
 import (
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"scc/internal/apperr"
+	"scc/internal/campaign"
 	"scc/internal/httpx"
+	"scc/internal/live"
+	"scc/internal/llmprovider"
+	"scc/internal/segment"
 )
 
 // Deps are the api's dependencies.
 type Deps struct {
 	Log *slog.Logger
 	DB  *pgxpool.Pool
+	LLM llmprovider.Resolution
+	// LiveInterval is the dashboard poll interval; 500 ms when zero (D7).
+	LiveInterval time.Duration
+}
+
+// API holds the handlers' shared state.
+type API struct {
+	log       *slog.Logger
+	db        *pgxpool.Pool
+	llm       llmprovider.Resolution
+	catalog   *segment.Catalog
+	campaigns *campaign.Service
+	hub       *live.Hub
+}
+
+type route struct {
+	method  string
+	pattern string
+	handler http.HandlerFunc
 }
 
 // NewHandler returns the api router.
 func NewHandler(d Deps) http.Handler {
+	interval := d.LiveInterval
+	if interval == 0 {
+		interval = 500 * time.Millisecond
+	}
+	catalog := segment.NewCatalog(d.DB)
+	a := &API{
+		log:       d.Log,
+		db:        d.DB,
+		llm:       d.LLM,
+		catalog:   catalog,
+		campaigns: campaign.NewService(d.DB, catalog),
+		hub:       live.NewHub(d.DB, interval, d.Log),
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", httpx.Liveness("api"))
 	mux.HandleFunc("GET /readyz", httpx.Readiness("api", httpx.ReadyTimeout, map[string]httpx.Check{"database": d.DB.Ping}, d.Log))
-	mux.HandleFunc("/api/", httpx.NotFound)
+	routes := a.routes()
+	for _, rt := range routes {
+		mux.Handle(rt.method+" "+rt.pattern, a.gate(rt.handler))
+	}
+	// Every other /api/ path: 405 on a known path, JSON 404 otherwise. The
+	// 404 also proves the web proxy reaches Go (smoke test).
+	mux.Handle("/api/", a.gate(a.unmatched(routes)))
 	return mux
+}
+
+func (a *API) routes() []route {
+	return []route{
+		{http.MethodGet, "/api/meta", a.meta},
+		{http.MethodGet, "/api/campaigns", a.listCampaigns},
+		{http.MethodPost, "/api/campaigns", a.createCampaign},
+		{http.MethodGet, "/api/campaigns/{id}", a.getCampaign},
+		{http.MethodPatch, "/api/campaigns/{id}", a.patchCampaign},
+		{http.MethodPut, "/api/campaigns/{id}/segment", a.putSegment},
+		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},
+		{http.MethodGet, "/api/campaigns/{id}/events", a.events},
+	}
+}
+
+func (a *API) unmatched(routes []route) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var allow []string
+		for _, rt := range routes {
+			if pathMatches(rt.pattern, r.URL.Path) {
+				allow = append(allow, rt.method)
+			}
+		}
+		if len(allow) > 0 {
+			w.Header().Set("Allow", strings.Join(allow, ", "))
+			a.fail(w, r, apperr.New(apperr.MethodNotAllowed, "method not allowed on this route"))
+			return
+		}
+		a.fail(w, r, apperr.New(apperr.NotFound, "route not found"))
+	}
+}
+
+// pathMatches compares a mux pattern ("/api/campaigns/{id}") with a path.
+func pathMatches(pattern, path string) bool {
+	ps, xs := strings.Split(pattern, "/"), strings.Split(path, "/")
+	if len(ps) != len(xs) {
+		return false
+	}
+	for i := range ps {
+		if strings.HasPrefix(ps[i], "{") {
+			if xs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if ps[i] != xs[i] {
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,239 @@
+// Package live produces the campaign status snapshots behind /stats and the
+// SSE dashboard (D7, R20, R21). A snapshot comes from one statement, so it is
+// one MVCC view: sent + failed + skipped + unfinished = total, always (R20c).
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"scc/internal/apperr"
+)
+
+// Counters are message counts by status.
+type Counters struct {
+	Total    int `json:"total"`
+	Pending  int `json:"pending"`
+	InFlight int `json:"in_flight"`
+	Retry    int `json:"retry"`
+	Sent     int `json:"sent"`
+	Failed   int `json:"failed"`
+	Skipped  int `json:"skipped"`
+}
+
+func (c *Counters) add(status string, n int) {
+	c.Total += n
+	switch status {
+	case "pending":
+		c.Pending += n
+	case "in_flight":
+		c.InFlight += n
+	case "retry":
+		c.Retry += n
+	case "sent":
+		c.Sent += n
+	case "failed":
+		c.Failed += n
+	case "skipped":
+		c.Skipped += n
+	}
+}
+
+// Channel is one channel's counters and its current send rate.
+type Channel struct {
+	Counters
+	RatePerSecond float64 `json:"rate_per_s"`
+}
+
+// Snapshot is the full campaign status. Seq numbers the distinct snapshots
+// of one stream; a reconnect starts with a full snapshot (D7).
+type Snapshot struct {
+	Seq            int64              `json:"seq"`
+	CampaignID     string             `json:"campaign_id"`
+	Status         string             `json:"status"`
+	Version        int                `json:"version"`
+	Totals         Counters           `json:"totals"`
+	Channels       map[string]Channel `json:"channels"`
+	FailureReasons map[string]int     `json:"failure_reasons"`
+	SkipReasons    map[string]int     `json:"skip_reasons"`
+	Progress       float64            `json:"progress"`
+	AsOf           time.Time          `json:"as_of"`
+}
+
+// key identifies the content of a snapshot apart from Seq and AsOf, which
+// change on every poll.
+func (s Snapshot) key() string {
+	s.Seq, s.AsOf = 0, time.Time{}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// Querier is satisfied by pgxpool.Pool and pgx.Tx.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// rateWindow is the window of the per-channel send rate.
+const rateWindow = 5
+
+const snapshotSQL = `SELECT c.status, c.version, clock.app_now(), g.channel, g.status, g.reason, g.n, g.recent
+FROM campaigns c
+LEFT JOIN LATERAL (
+    SELECT m.channel, m.status, m.reason, count(*) AS n,
+           count(*) FILTER (WHERE m.sent_at > clock.app_now() - make_interval(secs => $2)) AS recent
+    FROM messages m WHERE m.campaign_id = c.id GROUP BY 1, 2, 3
+) g ON true
+WHERE c.id = $1`
+
+// Read returns the current snapshot of a campaign (Seq 0).
+func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
+	rows, err := q.Query(ctx, snapshotSQL, campaignID, float64(rateWindow))
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
+	}
+	defer rows.Close()
+	s := Snapshot{
+		CampaignID:     campaignID,
+		Channels:       map[string]Channel{},
+		FailureReasons: map[string]int{},
+		SkipReasons:    map[string]int{},
+	}
+	found := false
+	for rows.Next() {
+		var (
+			channel, mstatus, reason *string
+			n, recent                *int
+		)
+		if err := rows.Scan(&s.Status, &s.Version, &s.AsOf, &channel, &mstatus, &reason, &n, &recent); err != nil {
+			return Snapshot{}, fmt.Errorf("scan snapshot: %w", err)
+		}
+		found = true
+		if channel == nil {
+			continue
+		}
+		ch := s.Channels[*channel]
+		ch.add(*mstatus, *n)
+		ch.RatePerSecond += float64(*recent) / rateWindow
+		s.Channels[*channel] = ch
+		s.Totals.add(*mstatus, *n)
+		if reason != nil {
+			switch *mstatus {
+			case "failed":
+				s.FailureReasons[*reason] += *n
+			case "skipped":
+				s.SkipReasons[*reason] += *n
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
+	}
+	if !found {
+		return Snapshot{}, apperr.New(apperr.NotFound, "campaign not found")
+	}
+	if s.Totals.Total > 0 {
+		done := s.Totals.Sent + s.Totals.Failed + s.Totals.Skipped
+		s.Progress = float64(done) / float64(s.Totals.Total)
+	}
+	return s, nil
+}
+
+// Hub runs one poller per watched campaign and fans its snapshots out to the
+// subscribers (D7): N viewers cost one query per interval, not N.
+type Hub struct {
+	db       Querier
+	interval time.Duration
+	log      *slog.Logger
+
+	mu    sync.Mutex
+	feeds map[string]*feed
+}
+
+type feed struct {
+	subs map[chan Snapshot]struct{}
+	last *Snapshot
+	key  string
+	seq  int64
+	stop context.CancelFunc
+}
+
+// NewHub returns a hub polling every interval (500 ms in production).
+func NewHub(db Querier, interval time.Duration, log *slog.Logger) *Hub {
+	return &Hub{db: db, interval: interval, log: log, feeds: map[string]*feed{}}
+}
+
+// Subscribe returns a channel that receives the campaign's snapshots: the
+// latest one at once (if known), then each change. A slow subscriber only
+// ever misses intermediate snapshots, never the latest. Call cancel to stop.
+func (h *Hub) Subscribe(campaignID string) (<-chan Snapshot, func()) {
+	ch := make(chan Snapshot, 1)
+	h.mu.Lock()
+	f, ok := h.feeds[campaignID]
+	if !ok {
+		ctx, stop := context.WithCancel(context.Background())
+		f = &feed{subs: map[chan Snapshot]struct{}{}, stop: stop}
+		h.feeds[campaignID] = f
+		go h.poll(ctx, campaignID, f)
+	}
+	f.subs[ch] = struct{}{}
+	if f.last != nil {
+		ch <- *f.last
+	}
+	h.mu.Unlock()
+
+	return ch, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(f.subs, ch)
+		if len(f.subs) == 0 && h.feeds[campaignID] == f {
+			f.stop()
+			delete(h.feeds, campaignID)
+		}
+	}
+}
+
+func (h *Hub) poll(ctx context.Context, campaignID string, f *feed) {
+	t := time.NewTicker(h.interval)
+	defer t.Stop()
+	for {
+		h.once(ctx, campaignID, f)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (h *Hub) once(ctx context.Context, campaignID string, f *feed) {
+	s, err := Read(ctx, h.db, campaignID)
+	if err != nil {
+		var ae *apperr.Error
+		if !errors.As(err, &ae) && ctx.Err() == nil {
+			h.log.Warn("snapshot poll failed", "campaign_id", campaignID, "error", err.Error())
+		}
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if k := s.key(); k != f.key {
+		f.seq++
+		s.Seq = f.seq
+		f.key = k
+		f.last = &s
+		for sub := range f.subs {
+			select { // keep only the latest snapshot in the buffer
+			case <-sub:
+			default:
+			}
+			sub <- s
+		}
+	}
+}

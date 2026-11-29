@@ -20,6 +20,7 @@
 !scripts/
 !web/nginx/
 !web/src/shared/
+!web/src/i18n/
 .env
 **/.env
 ai-sessions/.raw/

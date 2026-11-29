@@ -69,7 +69,7 @@ func TestUnknownAPIRouteIsJSON404(t *testing.T) {
 	srv := httptest.NewServer(api.NewHandler(api.Deps{Log: quiet(), DB: d.App}))
 	defer srv.Close()
 
-	code, body := get(t, srv, "/api/campaigns")
+	code, body := get(t, srv, "/api/__unknown__")
 	errBody, _ := body["error"].(map[string]any)
 	if code != http.StatusNotFound || errBody["code"] != "NOT_FOUND" {
 		t.Fatalf("got %d %v", code, body)

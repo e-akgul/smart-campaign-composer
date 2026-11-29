@@ -1,10 +1,14 @@
 import { createRouter, createWebHistory, type Router, type RouterHistory } from 'vue-router'
 
-import HomeView from '../views/HomeView.vue'
+import CampaignListView from '../views/CampaignListView.vue'
+import CampaignView from '../views/CampaignView.vue'
+import NewCampaignView from '../views/NewCampaignView.vue'
 import NotFoundView from '../views/NotFoundView.vue'
 
 export const routes = [
-  { path: '/', name: 'home', component: HomeView },
+  { path: '/', name: 'campaigns', component: CampaignListView },
+  { path: '/kampanyalar/yeni', name: 'new-campaign', component: NewCampaignView },
+  { path: '/kampanyalar/:id', name: 'campaign', component: CampaignView, props: true },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
 ]
 
