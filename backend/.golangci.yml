@@ -21,9 +21,26 @@ linters:
       forbid:
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
           msg: read environment variables only through internal/config (R49d)
+        # The standard case rules are not Turkish (ToUpper("i") is "I",
+        # EqualFold("İ", "i") is false); matching needs the explicit rules in
+        # internal/textx (CLAUDE.md invariants, R31).
+        - pattern: ^(strings|bytes)\.(ToLower|ToUpper|ToTitle|Title|EqualFold)$
+          msg: Turkish text needs explicit case rules; use internal/textx (FoldKey, LowerASCII)
+        # SQL text comes only from constant fragments; values are $n parameters
+        # (D5, R36c). Enforced in the packages that build SQL.
+        - pattern: ^fmt\.(Sprint|Sprintf|Sprintln)$
+          msg: build SQL only from constant fragments and $n parameters
   exclusions:
     rules:
       - path: internal/config/
+        linters:
+          - forbidigo
+      - path: internal/textx/
+        text: use internal/textx
+        linters:
+          - forbidigo
+      - path-except: internal/(segment|campaign|dispatch|idem|live|mockprovider)/
+        text: build SQL only
         linters:
           - forbidigo
       - path: _test\.go

@@ -1,0 +1,54 @@
+{
+  "description": "Shared text vectors: the Go validators (backend/internal/textx) and the web counters (web/src/text) must agree on every case. Unit: Unicode code points after NFC (Y4, R8b).",
+  "count": [
+    { "name": "ascii", "input": "Merhaba", "runes": 7 },
+    { "name": "turkish_letters", "input": "şğıİçöüŞĞÇÖÜ", "runes": 12 },
+    { "name": "nfd_s_cedilla_composes", "input": "ş", "runes": 1 },
+    { "name": "nfd_dotted_capital_i_composes", "input": "İ", "runes": 1 },
+    { "name": "emoji", "input": "🌸", "runes": 1 },
+    { "name": "flag_is_two_code_points", "input": "🇹🇷", "runes": 2 },
+    { "name": "zwj_family_is_five_code_points", "input": "👨‍👩‍👧", "runes": 5 },
+    { "name": "gsm_extension_characters", "input": "€[]{}", "runes": 5 },
+    { "name": "empty", "input": "", "runes": 0 }
+  ],
+  "limits": [
+    { "name": "sms_160_s_cedilla_fits", "repeat": "ş", "times": 160, "limit": 160, "fits": true },
+    { "name": "sms_161_s_cedilla_overflows", "repeat": "ş", "times": 161, "limit": 160, "fits": false },
+    { "name": "sms_160_nfd_s_cedilla_fits", "repeat": "ş", "times": 160, "limit": 160, "fits": true },
+    { "name": "sms_80_emoji_fits", "repeat": "🌸", "times": 80, "limit": 160, "fits": true },
+    { "name": "subject_80_ascii_fits", "repeat": "a", "times": 80, "limit": 80, "fits": true },
+    { "name": "subject_81_ascii_overflows", "repeat": "a", "times": 81, "limit": 80, "fits": false }
+  ],
+  "truncate": [
+    { "name": "cuts_on_rune_boundary", "input": "şğıİç", "max": 3, "output": "şğı" },
+    { "name": "keeps_short_text", "input": "abc", "max": 10, "output": "abc" },
+    { "name": "never_splits_an_emoji", "input": "a🌸b", "max": 2, "output": "a🌸" }
+  ],
+  "sms": [
+    { "name": "plain_ascii", "input": "Merhaba", "encoding": "gsm7", "units": 7, "parts": 1 },
+    { "name": "extension_characters_count_twice", "input": "€[]", "encoding": "gsm7", "units": 6, "parts": 1 },
+    { "name": "gsm7_capital_c_cedilla_and_umlauts", "input": "ÇÖÜöü", "encoding": "gsm7", "units": 5, "parts": 1 },
+    { "name": "lowercase_c_cedilla_needs_ucs2", "input": "ç", "encoding": "ucs2", "units": 1, "parts": 1 },
+    { "name": "turkish_s_needs_ucs2", "input": "Şimdi %30 indirim", "encoding": "ucs2", "units": 17, "parts": 1 },
+    { "name": "emoji_is_two_ucs2_units", "input": "🌸", "encoding": "ucs2", "units": 2, "parts": 1 },
+    { "name": "gsm7_160_is_one_part", "repeat": "a", "times": 160, "encoding": "gsm7", "units": 160, "parts": 1 },
+    { "name": "gsm7_161_is_two_parts", "repeat": "a", "times": 161, "encoding": "gsm7", "units": 161, "parts": 2 },
+    { "name": "ucs2_70_is_one_part", "repeat": "ş", "times": 70, "encoding": "ucs2", "units": 70, "parts": 1 },
+    { "name": "ucs2_71_is_two_parts", "repeat": "ş", "times": 71, "encoding": "ucs2", "units": 71, "parts": 2 },
+    { "name": "ucs2_160_is_three_parts", "repeat": "ş", "times": 160, "encoding": "ucs2", "units": 160, "parts": 3 }
+  ],
+  "fold": [
+    { "input": "İstanbul", "key": "istanbul" },
+    { "input": "istanbul", "key": "istanbul" },
+    { "input": "ISTANBUL", "key": "istanbul" },
+    { "input": "İSTANBUL", "key": "istanbul" },
+    { "input": "Istanbull", "key": "istanbull" },
+    { "input": "  Eskişehir ", "key": "eskisehir" },
+    { "input": "DİYARBAKIR", "key": "diyarbakir" },
+    { "input": "Çanakkale", "key": "canakkale" },
+    { "input": "Muğla", "key": "mugla" },
+    { "input": "Gümüşhane", "key": "gumushane" },
+    { "input": "İzmir", "key": "izmir" },
+    { "input": "Sepete  ekleyip", "key": "sepete ekleyip" }
+  ]
+}

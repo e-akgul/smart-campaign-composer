@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"scc/internal/textx"
 )
 
 // Finding is one match.
@@ -77,7 +79,7 @@ var reservedDomains = []string{"example.com", "example.org", "example.net", "ant
 
 func reservedEmail(v string) bool {
 	at := strings.LastIndexByte(v, '@')
-	domain := strings.ToLower(v[at+1:])
+	domain := textx.LowerASCII(v[at+1:])
 	for _, d := range reservedDomains {
 		if domain == d || strings.HasSuffix(domain, "."+d) {
 			return true

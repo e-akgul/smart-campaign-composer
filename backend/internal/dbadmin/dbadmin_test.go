@@ -22,6 +22,16 @@ var expectedGrants = map[string]map[string][]string{
 	"public.seed_meta":        {"scc_app": {"SELECT"}},
 	"public.goose_db_version": {},
 	"clock.app_clock":         {"scc_app": {"SELECT"}, "scc_mock": {"SELECT"}},
+	"public.campaigns":        {"scc_app": {"SELECT", "INSERT", "UPDATE"}},
+	"public.messages":         {"scc_app": {"SELECT", "INSERT", "UPDATE"}},
+	// Versions and LLM records are append-only for the application (D16).
+	"public.segment_versions":    {"scc_app": {"SELECT", "INSERT"}},
+	"public.content_versions":    {"scc_app": {"SELECT", "INSERT"}},
+	"public.llm_calls":           {"scc_app": {"SELECT", "INSERT"}},
+	"public.rate_limits":         {"scc_app": {"SELECT", "UPDATE"}},
+	"public.idempotency_keys":    {"scc_app": {"SELECT", "INSERT", "UPDATE", "DELETE"}},
+	"mock_provider.reservations": {"scc_mock": {"SELECT", "INSERT", "UPDATE"}},
+	"mock_provider.request_log":  {"scc_mock": {"SELECT", "INSERT"}},
 }
 
 var privileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -99,21 +109,60 @@ func TestRoleBoundaries(t *testing.T) {
 		"UPDATE clock.app_clock SET skew = interval '1 day'",
 		"SELECT * FROM goose_db_version",
 		"CREATE TABLE mock_provider.x (i int)",
+		// Immutable versions and LLM records (D16).
+		"UPDATE segment_versions SET seq = seq",
+		"DELETE FROM segment_versions",
+		"UPDATE content_versions SET seq = seq",
+		"DELETE FROM content_versions",
+		"UPDATE llm_calls SET attempt = attempt",
+		"DELETE FROM llm_calls",
+		"DELETE FROM messages",
+		"DELETE FROM campaigns",
+		"INSERT INTO rate_limits (channel) VALUES ('sms')",
+		"SELECT * FROM mock_provider.reservations",
 	} {
 		expectDenied(t, d.App, "scc_app", sql)
 	}
 	expectAllowed(t, d.App, "scc_app", "SELECT count(*) FROM users")
 	expectAllowed(t, d.App, "scc_app", "SELECT app_now()")
+	expectAllowed(t, d.App, "scc_app", "SELECT message_id('00000000-0000-0000-0000-000000000001', 'sms', 1)")
 
 	for _, sql := range []string{
 		"SELECT * FROM public.users",
+		"SELECT * FROM public.messages",
+		"SELECT * FROM public.campaigns",
 		"CREATE TABLE mock_provider.x (i int)",
 		"CREATE TABLE public.x (i int)",
+		"DELETE FROM mock_provider.reservations",
 	} {
 		expectDenied(t, d.Mock, "scc_mock", sql)
 	}
 	expectAllowed(t, d.Mock, "scc_mock", "SELECT clock.app_now()")
 	expectAllowed(t, d.Mock, "scc_mock", "SELECT app_now()")
+	expectAllowed(t, d.Mock, "scc_mock",
+		"INSERT INTO mock_provider.request_log (key, channel, attempt, outcome) VALUES ('k', 'sms', 1, 'accepted')")
+}
+
+// D3: the message id is deterministic over (campaign, channel, recipient), so
+// a re-created row keeps its provider Idempotency-Key (S39).
+func TestMessageIDIsDeterministic(t *testing.T) {
+	d := testdb.New(t)
+	const q = "SELECT message_id($1, $2, $3)::text"
+	campaign := "4b0f7a1e-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+	var a, b, other string
+	ctx := context.Background()
+	if err := d.App.QueryRow(ctx, q, campaign, "sms", int64(42)).Scan(&a); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.App.QueryRow(ctx, q, campaign, "sms", int64(42)).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.App.QueryRow(ctx, q, campaign, "email", int64(42)).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if a != b || a == other || a[14] != '5' {
+		t.Fatalf("message_id: %s, %s, %s (want equal, different per channel, version 5)", a, b, other)
+	}
 }
 
 func TestApplicationRolesHaveNoAdminAttributes(t *testing.T) {

@@ -299,20 +299,20 @@ erDiagram
 
 | Tablo | Amaç | Alanlar (taslak) |
 |---|---|---|
-| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `created_at`, `updated_at` |
+| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_sms_footer` (altbilgi onayda dondurulur; worker onaylananı render eder), `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`, `approval_note`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `send_started_at`, `completed_at`, `created_at`, `updated_at` |
 | `segment_versions` | Değişmez segment sürümleri | `id`, `campaign_id`, `seq`, `rule` (`segment.v1`), `source` (`llm` ya da `human`), `llm_call_id`, `counts` (kanal bazında erişilebilir ve hariç sayılar), `warnings`, `created_at` |
 | `content_versions` | Değişmez içerik sürümleri | `id`, `campaign_id`, `seq`, `sms_text`, `email_subject`, `email_body`, `source`, `llm_call_id`, `warnings`, `digest` (SHA-256), `created_at` |
-| `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `vars` (kişiselleştirme anlık görüntüsü), `rendered`, `unsubscribe_token` (HMAC). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
+| `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (SQL'deki `message_id()` ile UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `content_version_id`, `vars` (kişiselleştirme anlık görüntüsü), `rendered` (abonelikten çıkma bağlantısı dahil; token mesaj kimliğinden HMAC ile türetilir, ayrı saklanmaz). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
 | `rate_limits` | Kanal başına GCRA durumu (D2) | `channel`, `tat` (teorik varış zamanı); hız env'den |
-| `idempotency_keys` | Tekrarlanan isteğin kayıtlı yanıtı (D13) | `scope`, `key`, `request_hash`, `response_status`, `response_body`, `created_at` |
-| `llm_calls` | Her LLM çağrısının kaydı (R32) | `id`, `campaign_id`, `step`, `attempt` (adım içinde 1–5), `prompt_version`, `model`, `latency_ms`, `input_tokens`, `output_tokens`, `stop_reason`, `outcome`, `raw_output` (boyutu sınırlı), `created_at`. Key ve istek başlıkları saklanmaz |
+| `idempotency_keys` | Tekrarlanan isteğin kayıtlı yanıtı (D13) | `scope`, `key`, `request_hash`, `response_status` (yalnızca 2xx), `response_headers`, `response_body` (bayt olarak), `created_at` |
+| `llm_calls` | Her LLM çağrısının kaydı (R32) | `id`, `campaign_id`, `step`, `run_id`, `attempt` (adım içinde 1–5), `kind` (`initial`, `retry`, `repair`), `provider`, `prompt_version`, `model`, `served_model` ve `fallback_used` (refusal fallback), `effort`, `stream`, `latency_ms`, `first_event_ms`, `http_status`, `input_tokens`, `output_tokens`, `stop_reason`, `refusal_category`, `outcome`, `error_code`, `validation_errors`, `raw_output` (64 KiB ile sınırlı), `created_at`. Key ve istek başlıkları saklanmaz |
 | `users` | Seed alıcıları (D11) | `id`, `first_name`, `last_name`, `email`, `email_norm`, `phone_raw`, `phone_e164`, `city_code`, `language`, `sms_consent`, `email_consent`, `created_at` |
 | `user_events` | Sepete ekleme ve satın alma olayları | `id`, `user_id`, `type` (`cart_add` ya da `purchase`), `occurred_at` |
 | `cities` | Kanonik şehir listesi | `code`, `display`, `aliases` |
 | `seed_meta` | Seed sürümü ve zaman kaydırma çapası | Tek satır: `version`, `seed`, `user_count`, `anchor_at`, `loaded_at` |
 | `clock.app_clock` | Test saati (D9); ayrı `clock` şemasında, uygulama ve mock rolü okuyabilir | Tek satır: `skew` (üretimde 0). `clock.app_now()` = `now()` + `skew` |
-| `mock_provider.reservations` | Sağlayıcının anahtar kaydı (D3) | `key`, `reservation_token`, `reserved_at`, `status` (`processing` ya da `accepted`), `payload_hash`, `provider_message_id`, `accepted_at` |
-| `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `received_at`, `outcome` |
+| `mock_provider.reservations` | Sağlayıcının anahtar kaydı (D3) | `key`, `channel`, `reservation_token`, `reserved_at`, `status` (`processing` ya da `accepted`), `payload_hash`, `to_address`, `payload`, `provider_message_id`, `accepted_at` |
+| `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `attempt` (anahtarın kaçıncı isteği), `received_at`, `outcome` |
 
 **CHECK kısıtları** (değişmezlerin veritabanındaki karşılığı):
 
@@ -320,10 +320,13 @@ erDiagram
   - `status` yalnızca tanımlı beş durumdan biri; `version > 0`.
   - `channels` boş değil ve yalnızca `sms`, `email` içerir; `cta_url` NULL ya da `https://` ile başlar.
   - `(status = 'draft') = (approved_at IS NULL)`: onay kaydı olmayan kampanya gönderime geçemez (R13).
+  - Onay alanları ya hep birlikte dolu ya hep boş; üretim kirasının token'ı ile süresi birlikte; `send_started_at` yalnızca gönderim başlamışsa, `completed_at` yalnızca bitmişse dolu.
+  - Kampanya yalnızca kendi sürümlerine işaret eder: `(id, sürüm kimliği)` yabancı anahtarları `DEFERRABLE`, böylece CAS ile sürüm eklemesi aynı transaction'da her sırayla yapılabilir.
 - `messages`:
   - `status` ve `reason` tanımlı listelerden; `(status IN ('failed', 'skipped')) = (reason IS NOT NULL)`.
   - `(status = 'in_flight') = (lease_token IS NOT NULL)`: kira token'ı yalnızca kiralı mesajda bulunur.
   - `attempts` 0–6, `crash_count` 0–5; `address_norm` NOT NULL (NULL adres kuyruğa girmez, §6).
+  - `sent` ⇔ `sent_at` ve sağlayıcı kimliği dolu; `rendered` doluysa kanalın alanlarını içerir.
 - `segment_versions`: `rule->>'status' = 'ok'`; yorumlanamayan sonuç sürüm olmaz (D5).
 - `content_versions`: `email_body` en fazla 5.000 karakter (R9b). 160 ve 80 limitleri kişiselleştirmeye bağlı olduğu için Go'da, render edilmiş metne uygulanır.
 - `users`: `language IN ('tr', 'en')`.

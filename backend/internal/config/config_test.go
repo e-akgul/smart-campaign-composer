@@ -20,7 +20,7 @@ func TestRegistryIsWellFormed(t *testing.T) {
 			t.Errorf("%s registered twice", v.Name)
 		}
 		seen[v.Name] = true
-		if v.Name != strings.ToUpper(v.Name) {
+		if strings.ContainsFunc(v.Name, func(r rune) bool { return r >= 'a' && r <= 'z' }) {
 			t.Errorf("%s: names are upper case", v.Name)
 		}
 		if v.ComposeOnly == (len(v.Services) > 0) {

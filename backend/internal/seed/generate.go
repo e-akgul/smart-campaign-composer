@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"scc/internal/textx"
 )
 
 // Dataset identity, stored in seed_meta. Bump Version whenever the generator
@@ -135,7 +137,7 @@ func regularUser(r *rng, id int64) User {
 		u.Email = ptr(local + "-at-" + domain)
 	default:
 		u.Email = ptr(local + "@" + domain)
-		u.EmailNorm = ptr(strings.ToLower(*u.Email))
+		u.EmailNorm = ptr(textx.LowerASCII(*u.Email))
 	}
 
 	e164 := PhoneE164(id)
@@ -203,7 +205,7 @@ func edgeCases() []User {
 			local = "edge.case" + strconv.FormatInt(id, 10)
 		}
 		u.Email = ptr(local + "@example.com")
-		u.EmailNorm = ptr(strings.ToLower(*u.Email))
+		u.EmailNorm = ptr(textx.LowerASCII(*u.Email))
 		e164 := PhoneE164(id)
 		u.PhoneRaw = ptr(phoneRaw(e164, 0))
 		u.PhoneE164 = ptr(e164)
@@ -335,7 +337,7 @@ func fold(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	return strings.ToLower(strings.ReplaceAll(b.String(), " ", ""))
+	return textx.LowerASCII(strings.ReplaceAll(b.String(), " ", ""))
 }
 
 func ptr[T any](v T) *T { return &v }

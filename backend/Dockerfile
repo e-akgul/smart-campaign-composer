@@ -52,7 +52,9 @@ COPY backend/go.mod backend/go.sum ./
 # hundreds of megabytes of build cache per rebuild; our own packages compile
 # when the tests run.
 RUN go build -race std && \
-    go build -race github.com/jackc/pgx/v5/... github.com/pressly/goose/v3 go.yaml.in/yaml/v3
+    go build -race github.com/jackc/pgx/v5/... github.com/pressly/goose/v3 go.yaml.in/yaml/v3 \
+        github.com/anthropics/anthropic-sdk-go/v2 github.com/anthropics/anthropic-sdk-go/v2/option \
+        golang.org/x/text/unicode/norm
 COPY backend/ ./
 # Proves at build time that everything compiles offline. The cache mount keeps
 # this build output out of the image.
@@ -68,6 +70,8 @@ COPY .github/ /src/.github/
 COPY .githooks/ /src/.githooks/
 COPY scripts/ /src/scripts/
 COPY web/nginx/ /src/web/nginx/
+# Text vectors shared with the web tests (textx, R8b).
+COPY web/src/shared/ /src/web/src/shared/
 CMD ["go", "test", "-race", "-count=1", "-timeout=5m", "./..."]
 
 FROM test AS lint

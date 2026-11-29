@@ -29,6 +29,7 @@ import (
 	"scc/internal/db"
 	"scc/internal/dbadmin"
 	"scc/internal/migrations"
+	"scc/internal/seed"
 )
 
 // Fixed test-only passwords of the application roles in the test cluster.
@@ -37,6 +38,13 @@ const (
 	MockPassword = "test-only-mock-password"
 	templateName = "scc_template"
 	buildName    = "scc_template_build"
+
+	seededTemplateName = "scc_template_seeded"
+	seededBuildName    = "scc_template_seeded_build"
+
+	// SeededUsers is the seed size of Seeded databases: the compose default,
+	// so reference numbers (SMS 192, e-mail 215) match the running stack.
+	SeededUsers = 5000
 )
 
 // DB is one cloned test database with a pool per role.
@@ -53,6 +61,8 @@ type DB struct {
 var (
 	templateOnce sync.Once
 	templateErr  error
+	seededOnce   sync.Once
+	seededErr    error
 )
 
 // Sandbox reports whether the tests run inside the offline test sandbox.
@@ -82,16 +92,52 @@ func MaintenanceInfo(t testing.TB) db.ConnInfo {
 func New(t testing.TB) *DB {
 	t.Helper()
 	maint := MaintenanceInfo(t)
-	ctx := context.Background()
+	templateOnce.Do(func() { templateErr = ensureTemplate(context.Background(), maint) })
+	if templateErr != nil {
+		t.Fatalf("test template: %v", templateErr)
+	}
+	return clone(t, maint, templateName)
+}
 
+// Seeded returns a fresh database cloned from a template that also holds the
+// deterministic seed (SeededUsers users), with the seed timestamps shifted to
+// the current time so that "last N days" windows behave as on a fresh stack.
+func Seeded(t testing.TB) *DB {
+	t.Helper()
+	maint := MaintenanceInfo(t)
+	ctx := context.Background()
 	templateOnce.Do(func() { templateErr = ensureTemplate(ctx, maint) })
 	if templateErr != nil {
 		t.Fatalf("test template: %v", templateErr)
 	}
+	seededOnce.Do(func() { seededErr = ensureSeededTemplate(ctx, maint) })
+	if seededErr != nil {
+		t.Fatalf("seeded test template: %v", seededErr)
+	}
+	d := clone(t, maint, seededTemplateName)
+	if _, err := seed.Shift(ctx, d.Admin); err != nil {
+		t.Fatalf("shift seed: %v", err)
+	}
+	return d
+}
 
+// Advance moves the shared clock (clock.app_now) forward by d. Every time
+// decision is taken in SQL against that clock, so leases, backoffs and
+// Retry-After windows pass without real waiting (D9).
+func (d *DB) Advance(t testing.TB, by time.Duration) {
+	t.Helper()
+	if _, err := d.Admin.Exec(context.Background(),
+		"UPDATE clock.app_clock SET skew = skew + $1::bigint * interval '1 microsecond'", by.Microseconds()); err != nil {
+		t.Fatalf("advance clock: %v", err)
+	}
+}
+
+func clone(t testing.TB, maint db.ConnInfo, template string) *DB {
+	t.Helper()
+	ctx := context.Background()
 	name := uniqueName()
 	admin := connect(t, maint, 2)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+templateName); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+template); err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
 	t.Cleanup(func() { dropDatabase(t, admin, name) })
@@ -179,6 +225,67 @@ func ensureTemplate(ctx context.Context, maint db.ConnInfo) error {
 			"ALTER DATABASE " + buildName + " RENAME TO " + templateName,
 			"ALTER DATABASE " + templateName + " WITH IS_TEMPLATE true ALLOW_CONNECTIONS false",
 			"COMMENT ON DATABASE " + templateName + " IS '" + digest + "'",
+		} {
+			if _, err := pool.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		return nil
+	})
+}
+
+// ensureSeededTemplate clones the migrated template, loads the seed into it
+// and turns it into a second template. It is rebuilt when the migrations or
+// the seed version change.
+func ensureSeededTemplate(ctx context.Context, maint db.ConnInfo) error {
+	digest, err := migrations.Digest()
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf("%s seed-v%d users-%d", digest, seed.Version, SeededUsers)
+	pool, err := db.NewPool(ctx, maint, 2)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	return dbadmin.WithAdvisoryLock(ctx, pool, dbadmin.TestTemplateLock, func(ctx context.Context) error {
+		var comment *string
+		err := pool.QueryRow(ctx,
+			"SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1", seededTemplateName).Scan(&comment)
+		switch {
+		case err == nil && comment != nil && *comment == want:
+			return nil
+		case err == nil:
+			if _, err := pool.Exec(ctx, "ALTER DATABASE "+seededTemplateName+" WITH IS_TEMPLATE false"); err != nil {
+				return err
+			}
+			if _, err := pool.Exec(ctx, "DROP DATABASE "+seededTemplateName+" WITH (FORCE)"); err != nil {
+				return err
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+
+		if _, err := pool.Exec(ctx, "DROP DATABASE IF EXISTS "+seededBuildName+" WITH (FORCE)"); err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, "CREATE DATABASE "+seededBuildName+" TEMPLATE "+templateName); err != nil {
+			return err
+		}
+		build, err := db.NewPool(ctx, maint.WithDatabase(seededBuildName), 2)
+		if err != nil {
+			return err
+		}
+		_, loadErr := seed.EnsureLoaded(ctx, build, SeededUsers)
+		build.Close()
+		if loadErr != nil {
+			return loadErr
+		}
+		for _, stmt := range []string{
+			"ALTER DATABASE " + seededBuildName + " RENAME TO " + seededTemplateName,
+			"ALTER DATABASE " + seededTemplateName + " WITH IS_TEMPLATE true ALLOW_CONNECTIONS false",
+			"COMMENT ON DATABASE " + seededTemplateName + " IS '" + want + "'",
 		} {
 			if _, err := pool.Exec(ctx, stmt); err != nil {
 				return fmt.Errorf("%s: %w", stmt, err)

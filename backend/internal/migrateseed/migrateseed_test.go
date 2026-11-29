@@ -8,11 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"scc/internal/migrateseed"
 	"scc/internal/seed"
 	"scc/internal/testdb"
+	"scc/internal/testkit"
 )
 
 const users = 5000
@@ -103,7 +102,7 @@ func TestTimeShiftKeepsTheSampleBriefWorking(t *testing.T) {
 		return events, users
 	}
 	eventsBefore, usersBefore := offsets()
-	smsBefore, emailBefore := sampleBrief(t, d.App)
+	smsBefore, emailBefore := testkit.SampleBriefReach(t, d.App)
 
 	// Three weeks pass.
 	if _, err := d.Admin.Exec(ctx, "UPDATE clock.app_clock SET skew = interval '21 days'"); err != nil {
@@ -111,7 +110,7 @@ func TestTimeShiftKeepsTheSampleBriefWorking(t *testing.T) {
 	}
 	// Without the shift the brief sees older data. If the audience did not
 	// change here, the checks below would prove nothing.
-	if sms, email := sampleBrief(t, d.App); sms == smsBefore && email == emailBefore {
+	if sms, email := testkit.SampleBriefReach(t, d.App); sms == smsBefore && email == emailBefore {
 		t.Fatalf("moving the clock did not change the audience (sms=%d email=%d)", sms, email)
 	}
 
@@ -129,37 +128,16 @@ func TestTimeShiftKeepsTheSampleBriefWorking(t *testing.T) {
 	if drift > 5 {
 		t.Fatalf("anchor is %.1fs away from app_now()", drift)
 	}
-	if sms, email := sampleBrief(t, d.App); sms != smsBefore || email != emailBefore {
+	if sms, email := testkit.SampleBriefReach(t, d.App); sms != smsBefore || email != emailBefore {
 		t.Fatalf("audience changed after the shift: sms %d -> %d, email %d -> %d", smsBefore, sms, emailBefore, email)
 	}
-}
-
-// sampleBrief counts the reachable audience of the sample brief ("İstanbul,
-// sepete ekleyip son 30 günde satın almayan") per channel. This hand-written
-// SQL is the reference the segment compiler will be compared with later (R4b).
-func sampleBrief(t *testing.T, pool *pgxpool.Pool) (sms, email int) {
-	t.Helper()
-	const base = `
-		FROM users u
-		WHERE u.city_code = 'istanbul'
-		  AND EXISTS (SELECT 1 FROM user_events e WHERE e.user_id = u.id AND e.type = 'cart_add'
-		              AND e.occurred_at >= clock.app_now() - interval '30 days')
-		  AND NOT EXISTS (SELECT 1 FROM user_events e WHERE e.user_id = u.id AND e.type = 'purchase'
-		              AND e.occurred_at >= clock.app_now() - interval '30 days')`
-	err := pool.QueryRow(context.Background(),
-		"SELECT (SELECT count(DISTINCT u.phone_e164) "+base+" AND u.sms_consent IS TRUE AND u.phone_e164 IS NOT NULL),"+
-			" (SELECT count(DISTINCT u.email_norm) "+base+" AND u.email_consent IS TRUE AND u.email_norm IS NOT NULL)").Scan(&sms, &email)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sms, email
 }
 
 // R19d: the sample brief reaches a realistic audience on every channel.
 func TestSampleBriefAudience(t *testing.T) {
 	d := testdb.New(t)
 	run(t, d, users)
-	sms, email := sampleBrief(t, d.App)
+	sms, email := testkit.SampleBriefReach(t, d.App)
 	t.Logf("sample brief reachable audience: sms=%d email=%d", sms, email)
 	for channel, n := range map[string]int{"sms": sms, "email": email} {
 		if n < 150 || n > 400 {

@@ -10,6 +10,14 @@ export default defineConfigWithVueTs(
       // LLM output and recipient data are always rendered as text (R30b).
       'vue/no-v-html': 'error',
       'vue/multi-word-component-names': ['error', { ignores: ['App'] }],
+      // The standard case rules are not Turkish: "İ".toLowerCase() is "i" plus
+      // a combining dot (two code points). Casing and matching live in the
+      // backend (internal/textx); the UI never changes case (CLAUDE.md).
+      'no-restricted-properties': [
+        'error',
+        { property: 'toLowerCase', message: 'Not Turkish-safe; see CLAUDE.md (Büyük/küçük harf).' },
+        { property: 'toUpperCase', message: 'Not Turkish-safe; see CLAUDE.md (Büyük/küçük harf).' },
+      ],
     },
   },
 )

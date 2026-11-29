@@ -138,8 +138,12 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - S13, S14, S16, S18, S23, S31 ve S39'da çift gönderimi yalnızca bu katman önler. Bu katman, bizim yazdığımız ve sistemle aynı Postgres'i paylaşan mock'tur. Bu yüzden o satırlar "yalnızca idempotent sağlayıcıyla" notunu taşır (K8).
 - **Revizyon (2026-11-29):** Rezervasyon zaman aşımı (K2) ve deterministik mesaj kimliği (K5) eklendi; senaryolar architecture.md §10'da (S30, S39).
 - **Revizyon (2026-11-29, bağımsız inceleme):** Süresi dolan rezervasyonun geç kabulü iki kabul üretebiliyordu; kabul yazımı rezervasyon token'ıyla korundu (B6). Rastgele abonelikten çıkma token'ı yeniden oluşturulan satırda farklı bayt üretiyordu; token deterministik oldu (B7). Yalnızca sağlayıcıya dayanan senaryolar işaretlendi (B13).
+- **Revizyon (2026-11-30, Faz 4):** Mesaj kimliği SQL'de üretilir: `message_id(kampanya, kanal, alıcı)`, `uuid-ossp` uzantısının `uuid_generate_v5`'iyle, sabit bir ad alanı üzerinden `kampanya/kanal/alıcı` metninden. Gönder transaction'ındaki `INSERT … SELECT` kimliği veritabanında üretmek zorunda.
+  - Alternatif: kimliği Go'da üretmek. Alıcıların uygulama belleğine yüklenmesini gerektirir (R37a).
+  - Alternatif: `pgcrypto` ile v5'i elle kurmak. Daha çok kod, aynı sonuç.
+  - `TestMessageIDIsDeterministic` aynı girdinin aynı kimliği, farklı kanalın farklı kimliği verdiğini sınar.
 - **İlgili:** R16, R18, R33, Y8, Y9.
-- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
+- **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi; 2026-11-30'da Faz 4 uygulamasıyla).
 
 ## D4 — Retry'ın uygulanması
 
@@ -484,8 +488,13 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - Yalnızca Go struct doğrulaması: bağımlılık yok, ama Claude'a giden şema ayrıca elle yazılır ve iki kaynak zamanla birbirinden kayar.
 - Kütüphanenin güncel sürümü ve API'si kod fazında kontrol edilecek.
 
+- **Revizyon (2026-11-30, Faz 4):** Sürümler ve uygulamada netleşenler:
+  - `anthropic-sdk-go/v2` v2.15.0 (API sürümü `2026-10-21`). Key'i `Authorization: Bearer` başlığıyla gönderir. İstemci `option.WithoutEnvironmentDefaults()` ile kurulur: SDK ortamdan hiçbir şey okumaz (`ANTHROPIC_*`, profil dosyası); ayarlar yalnızca `internal/config`'ten gelir. Testi: `TestClientWireContract`.
+  - `golang.org/x/text` v0.44.0 (NFC). Türkçe harf katlama `internal/textx`'te açık kurallarla yapılır.
+  - Pinia 4.1.0.
+  - Lint: `strings.ToLower`/`ToUpper`/`EqualFold` `textx` dışında, SQL kuran paketlerde `fmt.Sprint*`, web'de `toLowerCase`/`toUpperCase` yasak. Standart kurallar Türkçe değil: Go'da `ToUpper("i")` "I", `EqualFold("İ", "i")` false; JS'te `"İ".toLowerCase()` iki kod noktası.
 - **İlgili:** R24, R36, R40, R42, R61.
-- **Durum:** Kabul (2026-11-28).
+- **Durum:** Kabul (2026-11-28; 2026-11-30'da Faz 4 uygulamasıyla revize edildi).
 
 ## D15 — Faz 1'den kalan noktalar
 

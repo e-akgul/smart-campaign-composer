@@ -45,15 +45,20 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/api, internal/worker  HTTP yüzeyleri (şimdilik health uçları)
   internal/mockprovider, internal/mockllm  mock servislerin handler'ları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
+  internal/llm           Claude Messages API istemcisi (Go SDK v2); ortamdan hiçbir şey okumaz
+  internal/textx         NFC, rune sayımı, Türkçe harf katlama (FoldKey), SMS kodlama bilgisi
   internal/dbadmin       advisory lock, roller, DB yetkileri
   internal/migrations    goose SQL migration'ları (embed)
   internal/seed          deterministik seed (yalnızca tamsayı) ve zaman kaydırma
   internal/migrateseed   tek seferlik kurulum işi
   internal/devtools      scrub ve docscheck paketleri
-  internal/testdb        test başına şablondan klon veritabanı
+  internal/testdb        test başına şablondan klon veritabanı; seed'li şablon (Seeded), saat ileri sarma (Advance)
+  internal/testkit       yalnızca testler: örnek brief'in elle yazılmış referans SQL'i ve ortak yardımcılar
   internal/policy        repo politika testleri (compose, Dockerfile, env, dokümanlar, hook'lar, CI)
   internal/skeleton      süreç içi uçtan uca iskelet testi
-web/                     Vue 3 + TS + Vite; nginx yapılandırması web/nginx/
+web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
+  src/text               karakter sayacı ve SMS bilgisi (backend'deki textx ile aynı kurallar)
+  src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
 scripts/                 smoke.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
@@ -99,7 +104,12 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
 - **Neden NFC:** "ş" NFC'de tek kod noktasıdır (U+015F), NFD'de iki (`s` + U+0327). Normalleştirilmeden sayılırsa aynı metin farklı uzunluk verir. Bu yüzden bütün metin girdileri girişte NFC'ye çevrilir.
 - **Neden rune:** Go'da `len("ş")` 2 döner (bayt), JS'te `"🌸".length` 2 döner (UTF-16 birimi); ikisi de sayım için kullanılmaz. Go'da `utf8.RuneCountInString`, JS'te `[...s].length` kullanılır; kırpma da rune sınırında yapılır. Frontend sayacı ile backend doğrulayıcı aynı test vektörlerini kullanır.
 - **Kod noktası her zaman ekranda görülen tek "harf" değildir:** 🇹🇷 iki kod noktası, birleşik emojiler (ZWJ dizileri) daha fazlası sayılır. Bu bilinçli: case'teki "karakter"in karşılığı kod noktasıdır (Y4).
-- **Büyük/küçük harf:** Dönüşüm Türkçe kurallarla, açık eşlemeyle yapılır (İ↔i, I↔ı); `strings.ToLower` ya da `toLowerCase()` kullanılmaz. Örneğin `strings.ToLower("İ")` "i̇" üretir (`i` + birleşik nokta, iki kod noktası); bu hem eşleşmeyi hem sayımı bozar.
+- **Büyük/küçük harf:** Dönüşüm Türkçe kurallarla, açık eşlemeyle yapılır (İ↔i, I↔ı); eşleştirme anahtarı `textx.FoldKey`'dir. Go'da `strings.ToLower`, `ToUpper` ve `EqualFold`, JS'te `toLowerCase()` ve `toUpperCase()` kullanılmaz; ikisi de lint hatasıdır. Nedeni: standart kurallar Türkçe değil.
+  - Go'da `strings.ToUpper("i")` "İ" yerine "I", `strings.ToLower("I")` "ı" yerine "i" üretir.
+  - Go'da `strings.EqualFold("İ", "i")` false döner.
+  - JS'te `"İ".toLowerCase()` "i̇" üretir (`i` + birleşik nokta, iki kod noktası).
+
+  Bunlar hem eşleşmeyi hem sayımı bozar.
 - **GSM-7/UCS-2:** Kodlama ve SMS parça sayısı yalnızca bilgidir. ş, ğ ya da ı içeren bir SMS gerçek operatörde UCS-2'ye düşer (parça başına 70 karakter). Bu, 160 sınırını değiştirmez; arayüzde parça sayısı olarak gösterilir (R8e).
 
 **Testler**

@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"scc/internal/textx"
 )
 
 // Redacted replaces the value of a sensitive attribute.
@@ -45,7 +47,7 @@ func New(w io.Writer, level, service string) (*slog.Logger, error) {
 
 // ParseLevel parses debug, info, warn or error (case-insensitive).
 func ParseLevel(s string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
+	switch textx.LowerASCII(strings.TrimSpace(s)) {
 	case "debug":
 		return slog.LevelDebug, nil
 	case "", "info":

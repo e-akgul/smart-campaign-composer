@@ -19,6 +19,7 @@
 !.githooks/
 !scripts/
 !web/nginx/
+!web/src/shared/
 .env
 **/.env
 ai-sessions/.raw/
