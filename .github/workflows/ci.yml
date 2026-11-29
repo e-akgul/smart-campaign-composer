@@ -1,0 +1,70 @@
+# CI (R55, D18): the make targets a developer runs, so the runner needs only
+# Docker and make (Y22). GitHub-hosted runners are linux/amd64, so this is also
+# the native amd64 run of the race tests and of the stack (R42a). No secrets
+# are used: the stack starts without a .env file and with the mock LLM.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: make lint (golangci-lint, ESLint, vue-tsc, actionlint)
+        run: make lint
+
+  test:
+    name: make test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: make test (offline sandbox, race detector, real Postgres)
+        run: make test
+
+  smoke:
+    name: compose smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker compose up without a .env file
+        run: make up
+      - name: smoke checks
+        run: make smoke
+      - name: service logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps
+      - name: stop the stack
+        if: always()
+        run: make down
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks on the history and the files (ai-sessions/ included)
+        run: make secrets-scan

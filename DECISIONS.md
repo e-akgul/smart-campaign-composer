@@ -1,6 +1,6 @@
 # Teknik Kararlar
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)). Mimari genişletmenin ardından D16 (çalışma zamanı sınırları) eklendi ve D13 revize edildi.
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)). Mimari genişletmenin ardından D16 (çalışma zamanı sınırları) eklendi ve D13 revize edildi. Faz 3'te D17 (iskelet) ve D18 (gizli bilgi korumaları ve CI) eklendi; D16 uygulamadaki ölçümlerle düzeltildi.
 
 - Mimari: [docs/architecture.md](docs/architecture.md)
 - Gereksinimler: [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25)
@@ -27,7 +27,9 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | D13 | Tekrarlanan istek ve eşzamanlı düzenleme | `Idempotency-Key`, kampanya sürümüyle CAS, `If-Match`, üretim kirası | Kabul |
 | D14 | Teknoloji yığını | PostgreSQL 16, `net/http`, pgx, goose, `jsonschema/v6`, Vue 3 + Vite, nginx | Kabul |
 | D15 | Faz 1'den kalan noktalar | Abonelikten çıkma bağlantısı, CTA bağlantısı, NFC, eşikler | Kabul |
-| D16 | Çalışma zamanı sınırları | Host'a tek açık port; internete yalnızca api çıkar; bileşen başına DB rolü; servis başına secret | Kabul |
+| D16 | Çalışma zamanı sınırları | Host'a tek açık port; worker, mock'lar ve postgres internetsiz; bileşen başına DB rolü; servis başına secret | Kabul |
+| D17 | Faz 3 iskeleti | Tek backend Dockerfile, distroless + probe, digest'le sabit imajlar, deterministik seed, politika testleri | Kabul |
+| D18 | Gizli bilgi korumaları ve CI | `.env` deny kuralları, bash-guard hook'u, gitleaks pre-commit, GitHub Actions CI | Kabul |
 
 ---
 
@@ -325,7 +327,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - **Frontend:** Vitest + `vue-tsc`.
   - **Ortak test vektörleri:** Karakter sayımı ve render için tek bir JSON dosyasını Go ve Vitest birlikte kullanır.
   - **Deterministik hatalar:** Mock hataları paylaşılan bir rastgele akıştan değil `H(seed, anahtar, deneme)`'den türetilir; goroutine sırası sonucu değiştirmez.
-  - **Bonus:** `make e2e` compose yığınına karşı Playwright koşar.
+  - **Bonus:** Playwright, compose yığınına karşı tarayıcı E2E koşar (R57); hedefi eklendiğinde Makefile'a `e2e` adıyla girer.
 - **Gerekçe:** Değerlendiricide yalnızca Docker ve make yeter; dış ağ yasağı ağ düzeyinde garanti edilir; sonuçlar tekrarlanabilir.
   - (b) değerlendiriciye ek kurulum yükler.
   - (c) konteyner içinden Docker soketi ister.
@@ -515,20 +517,21 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - **Portlar:** Host'a yalnızca `web` yayınlanır, yalnızca `127.0.0.1`'e; port env ile değişir (R42f). `api`, `worker`, mock'lar ve `postgres` yayınlanmaz. `/metrics`, `/healthz` ve mock inceleme uçlarına iç ağdan erişilir: testlerden ve `docker compose exec` ile.
   - **Ağlar:**
     - `core` (`internal: true`): bütün servisler; internete çıkış yok.
-    - `edge`: yalnızca `web` ve `api`. `web` host portunu bu ağ üzerinden yayınlar; `api` Claude API'ye bu ağdan çıkar. İnternete çıkan tek servis `api`'dir.
+    - `edge`: yalnızca `web` ve `api`. `web` host portunu bu ağ üzerinden yayınlar; `api` Claude API'ye bu ağdan çıkar. İkisinin de internete çıkışı var; dışarıya istek atan kod yolu ise yalnızca `api`'de (Claude). nginx yalnızca `api`'ye proxy yapar.
     - Worker'ın ağında internet olmadığı için yanlış girilmiş bir sağlayıcı adresi bile gerçek bir servise ulaşamaz (R14d).
   - **Veritabanı rolleri:**
-    - Migration rolü: DDL; yalnızca migrate-seed kullanır.
-    - Uygulama rolü (api, worker): `public` şemasında DML; `segment_versions`, `content_versions` ve `llm_calls`'ta yalnızca INSERT.
-    - Mock rolü: yalnızca `mock_provider` şeması; uygulama tablolarını göremez.
+    - Migration rolü (`scc_migrator`): Postgres imajının kurduğu yönetici rol; DDL ve rol yönetimi. Yalnızca postgres ve migrate-seed bilir.
+    - Uygulama rolü (`scc_app`; api, worker): `public` şemasında DML; `segment_versions`, `content_versions` ve `llm_calls`'ta yalnızca INSERT. Seed tablolarını yalnızca okur.
+    - Mock rolü (`scc_mock`): yalnızca `mock_provider` şeması; uygulama tablolarının verisini okuyamaz ve yazamaz. Tablo adları `pg_catalog`'da her role açıktır.
+    - İki rol de `clock.app_now()`'ı kullanır (`clock` şeması, D9).
   - **Secret'lar:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, ortak `env_file` kullanılmaz.
     - `ANTHROPIC_API_KEY` yalnızca `api`'de.
     - Abonelikten çıkma HMAC anahtarı (D15) `api` ve `worker`'da.
-    - DB parolaları yalnızca o rolü kullanan serviste.
+    - DB parolaları yalnızca o rolü kullanan serviste. Tek istisna migrate-seed: rolleri kurup parolalarını her çalışmada yeniden uyguladığı için uygulama ve mock parolalarını da bilir.
   - **`.env`'siz açılış (R42a):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'ta açıkça "yalnızca yerel demo" diye adlandırılmış varsayılanlar bulunur. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
   - **Loglar ve imajlar:** slog işleyicisi `authorization`, `x-api-key` ve adında `key`, `secret` ya da `password` geçen alanları maskeler; telefon ve e-posta da maskelenir (R36e). `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yoktur.
 - **Gerekçe:** Her sınır, bir yanlış yapılandırmanın ya da hatanın etkisini daraltır.
-  - Worker'a gerçek bir adres girilse bile ağ çıkışı yoktur; mock-provider uygulama tablolarını göremez; uygulama rolü değişmez sürümleri değiştiremez.
+  - Worker'a gerçek bir adres girilse bile ağ çıkışı yoktur; mock-provider uygulama verisine erişemez; uygulama rolü değişmez sürümleri değiştiremez.
   - Tek açık port, kurulumdaki port çakışması riskini de (requirements.md §6) azaltır.
   - (b) daha basittir, ama bu korumaları yalnızca kod disiplinine bırakır.
   - (c) repoda hiç varsayılan bırakmaz; ama ilk açılışa bir adım ekler ve volume silinince abonelikten çıkma token'ları değişir.
@@ -536,8 +539,85 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - Compose dosyası iki ağ ve servis başına ortam değişkenleriyle uzar; migration'lar rolleri ve yetkileri de kurar.
   - Değerlendirici iç uçlara `docker compose exec` ile ulaşır; bu komutlar README'de yazılır.
   - Compose'taki demo varsayılanları gizli değildir; gizli bilgi taramasında (R36a) bilinçli istisna olarak kaydedilir.
+- **Revizyon (2026-11-29, Faz 3 uygulaması):** Bağımsız plan incelemesi dört noktayı düzeltti; çıkış durumu ölçüldü.
+  - "İnternete yalnızca api çıkar" yanlıştı: `web` de NAT'lı `edge` ağında. Ölçüm: worker ve mock-provider'dan çıkış yok; api ve web'den var. Web için masquerade'i kapalı ayrı bir ağ denendi; Docker Desktop'ta çıkışı engellemedi, bu yüzden alınmadı.
+  - migrate-seed'in uygulama ve mock parolalarını bilmesi açık istisna olarak yazıldı.
+  - Migration rolü adlandırıldı: `scc_migrator`, imajın yönetici rolü. Alternatif: init betiğiyle süper kullanıcı olmayan bir sahip rol.
+  - Mock rolü için "göremez" yerine "verisini okuyamaz ve yazamaz" yazıldı.
 - **İlgili:** R14, R28, R36, R42, Y1.
-- **Durum:** Kabul (2026-11-29).
+- **Durum:** Kabul (2026-11-29; aynı gün Faz 3 uygulamasıyla revize edildi).
+
+## D17 — Faz 3 iskeleti: imajlar, araçlar, seed ve test düzeni
+
+- **Bağlam:** Faz 3'ün hedefi iş mantığı olmadan çalışan bir iskelet ve geliştirme araçları.
+  - `docker compose up` `.env` olmadan çalışmalı (R42a); servisler healthcheck'lerle doğru sırada kalkmalı.
+  - Seed tekrar çalıştırılabilir olmalı (R19b); Postgres host'ta 5432'yi işgal etmemeli.
+  - İmajlar arm64 ve amd64'te çalışmalı; `make test` container içinde koşmalı (R43).
+  - Plan, bu sohbeti görmeyen bir plan ajanının tasarımıyla karşılaştırılarak hazırlandı; uygulamada her madde ölçüldü.
+- **Karar ve alternatifler:**
+
+| Konu | Karar | Alternatif | Neden |
+|---|---|---|---|
+| Backend imajları | Tek Dockerfile, birden çok hedef: `app` (`scc api`, `worker`, `migrate-seed`), `mock-provider`, `mock-llm`, `tools`, `test`, `lint` | Her servise ayrı Dockerfile | Tek Go derlemesi; mock kodu uygulama imajına girmez |
+| Runtime imajı | distroless static, uid 65532; healthcheck'ler exec biçiminde `probe` binary'siyle | alpine + wget | Kabuk yok, saldırı yüzeyi küçük; `probe` iç kontroller için de kullanılır |
+| Taban imajlar | Index digest'iyle sabit: golang 1.27.4-trixie, postgres 16.16-alpine3.24, node 26.13.1 (LTS), nginx 1.30.8-alpine3.24, golangci-lint v2.15.0 (binary'si kopyalanır) | Etiketle sabitleme | Index digest iki mimariyi de kapsar; `platform:` yok |
+| Race testleri | Test aşaması glibc'li trixie üzerinde, hedef platformda; std ve bağımlılıklar `-race` ile imaja önceden derlenir | alpine (musl) | musl'de race detector sorunlu; bağımlılık katmanı yalnızca go.mod ile değişir, her kod değişikliğinde disk dolmaz |
+| Çapraz derleme | Build aşaması `$BUILDPLATFORM`'da, CGO kapalı | Emülasyonla derleme | amd64 imajı arm64'te yerel hızla derlenir |
+| TypeScript | 6.0.3 | 7.0 (Go ile yazılan yeni derleyici) | typescript-eslint yalnızca `< 6.1` destekliyor |
+| nginx | Resmî imaj + kendi non-root yapılandırması; `resolver 127.0.0.11` ve değişkenli `proxy_pass` | `nginx-unprivileged` imajı; sabit upstream | unprivileged imaj geride (1.30.6). Ölçüm: api'nin IP'si değişince web yeniden başlatılmadan 1 sn içinde yeni api'ye ulaştı |
+| Postgres yerel ayarı | `--locale=C` | Varsayılan | musl ile glibc arasında collation farkı olmaz; Türkçe harf katlama zaten Go'da (D5) |
+| Zaman | `clock` şeması: `clock.app_clock` ve `clock.app_now()` | `public` şeması | Mock rolü `public`'e erişmeden saati kullanabilir |
+| Seed kapsamı | Tam R19: 5.000 kullanıcı, 20 sabit uç durum, örnek brief kitlesi kanal başına 150–400 (ölçüm: SMS 192, e-posta 215) | Temel veri şimdi, uç durumlar Faz 4'te | Sonradan değişiklik seed sürümünü ve `make reset`'i gerektirir |
+| Seed üreteci | Repodaki splitmix64; yalnızca tamsayı aritmetiği (olasılıklar tamsayı yüzde); altın SHA-256 testi; deterministik birincil anahtarlar | `math/rand`, kayan nokta | Kayan nokta arm64'te farklı yuvarlanabilir (FMA); veri iki mimaride aynı olmalı |
+| Seed uyuşmazlığı | Sürüm, tohum ya da kullanıcı sayısı değişirse migrate-seed "`make reset`" hatasıyla durur | Otomatik yeniden yükleme | Kampanya verisini sessizce silmemek |
+| Zaman kaydırma | Olaylar, `users.created_at` ve `anchor_at` birlikte kaydırılır; 1 sn altı fark yok sayılır | Yalnızca olaylar (D11) | Her satırın çapaya uzaklığı korunur |
+| Seed telefonları | `+90 500 0xx xx xx` bloğu | Gerçek operatör blokları | Resmî kurgusal blok bulunamadı. Abone kısmı 0 ile başladığı için kullanımda olmadığı varsayılır; bu bir varsayım, doğrulama değil. Hiçbir mesaj gerçek numaraya gitmez |
+| Env değişkenleri | Tek kayıt defteri (`internal/config`); başka paketlerde `os.Getenv` lint ile yasak | Her pakette doğrudan okuma | R49d makineyle denetlenir |
+| R49d yorumu | `.env.example` = compose'un `${…}` ile okuduğu kullanıcı değişkenleri = kayıt defteri. Her Go servisinin `environment:` anahtarları = kayıt defterinde o servise ait olanlar | Kodun okuduğu her değişkeni `.env.example`'a yazmak | Compose'un kurduğu iç değerleri `.env`'de ayarlamak etkisiz olurdu |
+| Test düzeni | Ayrı compose projesi, internetsiz `sandbox` ağı, tmpfs Postgres, testlere özel sabit parolalar; paket başına şablon veritabanı; rol yarışları için kısa yeniden deneme | Host'ta Go, testcontainers | Değerlendiricide yalnızca Docker ve make gerekir (Y22) |
+| Politika testleri | compose, Dockerfile, Makefile, `.env.example`, dokümanlar ve `ai-sessions/` testle denetlenir | Yalnızca inceleme | D16 kuralları (tek port, ağlar, servis başına secret) kod incelemesine kalmaz |
+| docs-check kapsamı | README, CLAUDE.md, DECISIONS.md, `ai-sessions/README.md`, `docs/` ve `.claude/`; gereksinim matrisi ve case metni hariç. Zorunlu bir doküman eksikse kontrol hata verir | Bütün markdown | Gereksinim matrisi ileri faz hedeflerini (ör. bonus E2E) planlar; talimat değildir |
+| Web portu | `WEB_PORT` varsayılanı 8088 | 8080 | 8080, 3000 ve 5173 geliştirme makinelerinde sık dolu |
+| Proxy kanıtı | `/api/` altındaki her bilinmeyen yol Go'dan JSON 404 döner; ek uç yok | `/api/status` | "Yalnızca health endpoint" kapsamı korunur |
+
+- **Bedel:**
+  - Test imajı ilk derlemede büyüktür; Docker diski dar makinelerde temizlik gerekebilir.
+  - Kendi paketlerimiz her `make test`'te yeniden derlenir.
+  - Seed değişikliği `make reset` ister.
+- **İlgili:** R19, R23, R27, R36, R42, R43, R49, R50, Y22; D9, D11, D14, D16.
+- **Revizyon (2026-11-29, Faz 3 denetimi):** `requirements-auditor`'ın ilk koşusu kodun bu karardan saptığı yerleri buldu; kod karara uyduruldu.
+  - Seed olasılıkları kayan noktalıydı; tamsayı yüzdeye çevrildi (seed sürümü 2). Altın digest darwin/arm64, linux/arm64 ve emülasyonlu linux/amd64'te aynı çıktı.
+  - docs-check, `make test` içinde DECISIONS.md'yi görmüyordu: dosya test imajında yoktu ve eksik dosya sessizce atlanıyordu. Artık imajda; zorunlu doküman eksikse kontrol hata verir. Çok hedefli `make` satırlarında her hedef denetlenir.
+  - commit-gate, zaman aşımında ve JSON ayrıştırıcı yokken commit'i geçiriyordu. Artık yavaş adımlar 1.100 sn'lik tek bir bütçeyi paylaşır; süre dolarsa ya da girdi okunamazsa commit engellenir. Karar yolları `TestCommitGate` ile sınanır.
+  - pgx, URL'de olmayan ayarları `PG*` ortam değişkenlerinden okuyordu; bu ayarlar artık sıfırlanır (`TestConfigIgnoresPGEnvironment`).
+  - Yeni testler: R19c (kaydırmadan sonra örnek brief aynı kitleyi bulur), R23b (DB geri gelince readiness kendiliğinden 200'e döner), `.gitignore`'un `.env` dosyalarını dışarıda tutması.
+- **Durum:** Kabul (2026-11-29; Faz 3 planıyla onaylandı; aynı gün denetim bulgularıyla kod karara uyduruldu).
+
+## D18 — Gizli bilgi korumaları ve CI
+
+- **Bağlam:** `ai-sessions/` altındaki oturum kayıtları paylaşılacak (R50). Claude'un okuduğu ya da ekrana bastığı her şey bu kayıtlara girer; API key ne kayıtlara ne repoya girmeli (R51b). CI her push ve PR'da lint, test ve smoke testi koşmalı (R55). Kullanıcı isteği (2026-11-29): `.env` için Read/Edit deny kuralı; `.env` okuyan ya da `git commit --no-verify` ile pre-commit taramasını atlayan Bash komutlarını durduran bir PreToolUse hook'u; gitleaks pre-commit taraması (`ai-sessions/` dahil); GitHub Actions CI. Sözdizimi Claude Code dokümanından ve yayımlanmış ayar şemasından doğrulandı.
+- **Seçenekler:**
+  - (a) Katmanlı koruma: izin kuralları + bash-guard hook'u + commit-gate + git pre-commit hook'unda gitleaks (sabit Docker imajı) + CI.
+  - (b) İzin kuralları ve pre-commit framework'ünün (pre-commit.com) gitleaks hook'u.
+  - (c) Claude Code sandbox'ı: Bash komutlarında işletim sistemi düzeyinde okuma yasağı.
+- **Karar:** (a).
+  - İzin kuralları `Read(//**/.env)` ve `Edit(//**/.env)`. Dokümana göre `./path` oturumun o anki dizinine göre çözülür; bu oturumda dizin `backend/`'e kaydığında `./.env` kökü kapsamazdı. `Write(path)` kuralları eşleşmez; `Read` deny kuralı Write'ı da kapsar.
+  - Hook'lar exec biçiminde (`command` + `args`) ve `onFailure: block`. Hook çökerse ya da zaman aşımına uğrarsa komut engellenir (Claude Code 2.1.295+; ortamdaki sürüm 2.1.330).
+  - bash-guard her Bash komutunda çalışır; komutu kabuk gibi ayrıştırır (tırnaklar, `;`, `&&`, `$(...)`, `sh -c`) ve dört grup komutu engeller: `.env` okuma, kökten özyinelemeli arama, `.env` değerlerini basma, pre-commit taramasını atlama ya da kapatma.
+  - gitleaks v8.30.1, index digest'iyle sabit; container `--network none` koşar, bulgular maskelenir. Pre-commit staged hâlleri ve her commit'te `ai-sessions/`'ın tamamını tarar. `make secrets-scan` git geçmişini ve commit'lenebilecek bütün dosyaları tarar.
+  - CI: GitHub Actions, `ubuntu-24.04` (amd64). `actions/checkout` commit SHA'sıyla sabit, token salt okunur, gizli bilgi kullanılmaz. Dört iş: lint (actionlint dahil), `make test`, `make up` + `make smoke`, `make secrets-scan`.
+- **Gerekçe:**
+  - Doküman, deny kurallarının dosyayı adlandırmadan okuyan komutları (`grep -r pattern .`) ve dosyayı kendisi açan betikleri kapsamadığını yazıyor; bash-guard bu boşluğu daraltır.
+  - (b)'deki pre-commit framework'ü host'ta Python ister (Y22) ve `SKIP=gitleaks` ile atlanabilir.
+  - (c) en güçlü korumadır, ama her komutun çalışma biçimini değiştirir (Docker soketi, ağ izinleri). Ayrı bir karar olarak öneriliyor.
+  - CI, GitHub runner'ları amd64 olduğu için native amd64 koşusunu da sağlar (R42a).
+- **Bedel:**
+  - bash-guard metinde `.env` geçen her komutu engeller; bunların bir kısmı yanlış alarmdır. `.env.example` ve kaçışlı `\.env` serbesttir.
+  - Her commit Docker ister; Docker kapalıyken commit reddedilir.
+  - CI imajları her koşuda sıfırdan derler (birkaç dakika).
+- **Açık:** (c) sandbox önerisi kullanıcının kararını bekliyor. CI'nın GitHub'daki ilk koşusu push gerektirir.
+- **İlgili:** R27, R28, R41, R48, R50, R51, R55, Y22; D16, D17.
+- **Durum:** Kabul (2026-11-29; kullanıcı isteğiyle, Faz 3 içinde).
 
 ---
 

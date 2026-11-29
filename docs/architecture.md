@@ -1,8 +1,8 @@
 # Mimari — Smart Campaign Composer
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar.
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar. Faz 3'te §2, §4.2 ve §7.4 uygulamadaki ölçümlerle düzeltildi (D16, D17).
 
-- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D16).
+- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D17).
 - Gereksinimler: [requirements.md](requirements.md) (R1–R61, Y1–Y25).
 
 ## 1. Özet
@@ -54,10 +54,10 @@ flowchart TB
 | Bileşen | Sorumluluk | Sınır | Ağ ve port |
 |---|---|---|---|
 | `web` (nginx + Vue SPA) | Arayüzü sunar; `/api` isteklerini aynı origin'den, SSE'yi tamponlamadan API'ye iletir. | İş mantığı ve secret yok; yalnızca `api`'ye proxy yapar. | `edge` ve `core`; host'a açık tek port, yalnızca `127.0.0.1` (port env ile değişir, R42f) |
-| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve internete çıkan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
+| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve dışarıya istek atan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
 | `worker` (Go, aynı imaj, N replika) | Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. | LLM'e erişmez, içerik üretmez; yalnızca onaylanan sürümü render eder. Yalnızca yapılandırılmış sağlayıcı adresine gider; ağında internet yok (R14d). | Yalnızca `core` |
 | `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları; ayrı şemada mock-provider kayıtları. | Port yayını yok. Her bileşen kendi rolüyle bağlanır (§7.4). | Yalnızca `core` |
-| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama tablolarını göremez. Hata ayarı ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
+| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama verisini okuyamaz ve yazamaz. Hata ayarı ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
 | `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. | Durumsuz; veritabanına ve internete erişmez. | Yalnızca `core` |
 | `migrate-seed` (tek seferlik iş) | Şemayı kurar, deterministik seed'i yükler ve her açılışta zaman damgalarını bugüne kaydırır. api ve worker bunun bitmesini bekler. | DDL yetkisi olan tek bileşen; işi bitince kapanır. | Yalnızca `core` |
 | Claude API (dış) | Key varsa segment ve içerik üretir. | Yalnızca `api` çağırır; kişisel veri gönderilmez (R30d); testlerde erişilemez (D9). | İnternet |
@@ -309,8 +309,8 @@ erDiagram
 | `users` | Seed alıcıları (D11) | `id`, `first_name`, `last_name`, `email`, `email_norm`, `phone_raw`, `phone_e164`, `city_code`, `language`, `sms_consent`, `email_consent`, `created_at` |
 | `user_events` | Sepete ekleme ve satın alma olayları | `id`, `user_id`, `type` (`cart_add` ya da `purchase`), `occurred_at` |
 | `cities` | Kanonik şehir listesi | `code`, `display`, `aliases` |
-| `seed_meta` | Seed sürümü ve zaman kaydırma çapası | Tek satır: `version`, `seed`, `anchor_at` |
-| `app_clock` | Test saati (D9) | Tek satır: `skew` (üretimde 0). `app_now()` = `now()` + `skew` |
+| `seed_meta` | Seed sürümü ve zaman kaydırma çapası | Tek satır: `version`, `seed`, `user_count`, `anchor_at`, `loaded_at` |
+| `clock.app_clock` | Test saati (D9); ayrı `clock` şemasında, uygulama ve mock rolü okuyabilir | Tek satır: `skew` (üretimde 0). `clock.app_now()` = `now()` + `skew` |
 | `mock_provider.reservations` | Sağlayıcının anahtar kaydı (D3) | `key`, `reservation_token`, `reserved_at`, `status` (`processing` ya da `accepted`), `payload_hash`, `provider_message_id`, `accepted_at` |
 | `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `received_at`, `outcome` |
 
@@ -523,10 +523,10 @@ Gerekçe ve alternatifler: D16.
 | Sınır | Kural |
 |---|---|
 | Host ↔ compose | Yalnızca `web` yayınlanır ve yalnızca `127.0.0.1`'e bağlanır (D10); port env ile değişir (R42f). |
-| Compose ağları | `core` (`internal: true`): bütün servisler, internete çıkış yok. `edge`: yalnızca `web` (host portu için) ve `api` (Claude'a çıkış için). İnternete çıkan tek servis `api`'dir. |
+| Compose ağları | `core` (`internal: true`): bütün servisler, internete çıkış yok. `edge`: yalnızca `web` (host portu için) ve `api` (Claude'a çıkış için). İkisinin de internete çıkışı var; dışarıya istek atan kod yolu yalnızca `api`'de. Ölçüldü: worker ve mock-provider'dan çıkış yok (D16). |
 | Gerçek gönderim | Worker'ın ağında internet yok; yapılandırma hatasında bile gerçek bir sağlayıcıya ulaşamaz (R14d). |
 | Testler | Ayrı compose projesi ve `internal: true` ağ; Anthropic'e çağrı yapılamaz (D9, R27b). |
-| Veritabanı rolleri | Migration rolü: DDL, yalnızca migrate-seed. Uygulama rolü: `public` şemasında DML; sürüm tablolarında ve `llm_calls`'ta yalnızca INSERT. Mock rolü: yalnızca `mock_provider` şeması. |
+| Veritabanı rolleri | Migration rolü (`scc_migrator`, imajın yönetici rolü): DDL, yalnızca migrate-seed. Uygulama rolü (`scc_app`): `public` şemasında DML, seed tablolarında yalnızca okuma; sürüm tablolarında ve `llm_calls`'ta yalnızca INSERT. Mock rolü (`scc_mock`): yalnızca `mock_provider` şeması, uygulama verisine erişim yok. İkisi de `clock.app_now()`'ı kullanır. Rol sınırları ve tablo yetki matrisi testlerle denetlenir. |
 | Mock uçları | Hata ayarı ve inceleme uçları iç ağda kalır; testlerden ve `docker compose exec` ile erişilir. |
 | Sağlayıcı yanıtları | Yalnızca yapılandırılmış adrese gidilir; yanıt boyutu sınırlı, ayrıştırma katı. |
 | Konteynerler | Root olmayan kullanıcı, exec biçiminde entrypoint, sürümü sabit temel imajlar (D14). |

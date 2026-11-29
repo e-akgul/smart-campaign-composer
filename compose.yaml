@@ -1,0 +1,157 @@
+# Smart Campaign Composer - local stack. `docker compose up` works without a
+# .env file: every variable has a default here (see .env.example).
+# Only `web` is published, and only on 127.0.0.1 (D16).
+name: scc
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 3
+  start_period: 30s
+  start_interval: 1s
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-app-build: &app-build
+  context: .
+  dockerfile: backend/Dockerfile
+  target: app
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scc_migrator
+      POSTGRES_PASSWORD: ${MIGRATOR_DB_PASSWORD:-demo-only-migrator-password}
+      POSTGRES_DB: scc
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [core]
+    healthcheck:
+      <<: *healthcheck
+      # -h 127.0.0.1: the temporary server during initdb listens on a socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "scc_migrator", "-d", "scc"]
+
+  migrate-seed:
+    build: *app-build
+    command: ["migrate-seed"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-demo-only-migrator-password}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-demo-only-app-password}
+      MOCK_DB_PASSWORD: ${MOCK_DB_PASSWORD:-demo-only-mock-password}
+      SEED_USERS: ${SEED_USERS:-5000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [core]
+
+  mock-llm:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: mock-llm
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks: [core]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/usr/local/bin/probe", "http://127.0.0.1:8080/healthz"]
+
+  mock-provider:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: mock-provider
+    environment:
+      MOCK_DB_PASSWORD: ${MOCK_DB_PASSWORD:-demo-only-mock-password}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
+    networks: [core]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/usr/local/bin/probe", "http://127.0.0.1:8080/readyz"]
+
+  api:
+    <<: *hardened
+    build: *app-build
+    command: ["api"]
+    stop_grace_period: 15s
+    environment:
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-demo-only-app-password}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
+      mock-llm:
+        condition: service_healthy
+    networks: [core, edge]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/usr/local/bin/probe", "http://127.0.0.1:8080/readyz"]
+
+  worker:
+    <<: *hardened
+    build: *app-build
+    command: ["worker"]
+    stop_grace_period: 15s
+    environment:
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-demo-only-app-password}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
+      mock-provider:
+        condition: service_healthy
+    networks: [core]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/usr/local/bin/probe", "http://127.0.0.1:8080/readyz"]
+
+  web:
+    <<: *hardened
+    build:
+      context: ./web
+      target: runtime
+    tmpfs: [/tmp]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [core, edge]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
+networks:
+  # No internet: postgres, migrate-seed, the mocks and the worker live only here.
+  core:
+    internal: true
+  # Host port for web; internet egress for api (Claude). D16.
+  edge: {}
+
+volumes:
+  pgdata: {}

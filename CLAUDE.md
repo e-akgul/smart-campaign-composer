@@ -1,0 +1,128 @@
+# CLAUDE.md — Smart Campaign Composer
+
+Pazarlamacının doğal dille yazdığı kampanya isteğini Claude ile hedef kitleye ve SMS/e-posta içeriğine çeviren, onaya sunan ve gönderimi canlı izleten sistem (Insider One case çalışması). Kaynaklar: [docs/case-brief.md](docs/case-brief.md) (case metni), [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25), [DECISIONS.md](DECISIONS.md) (D0–D17), [docs/architecture.md](docs/architecture.md).
+
+## Çalışma kuralları
+
+- İş fazlara bölünür; her fazın hedefini kullanıcı yazar. Fazın dışına çıkma.
+- Kararları kullanıcı verir. Açık noktalarda bir öneri ve bir alternatif sun; yalnızca case metni ile kullanıcının beklentileri çeliştiğinde soru sor.
+- Commit ve push yalnızca kullanıcı isteyince. Commit mesajı İngilizce ve yalnızca ASCII (R41); `commit-gate` hook'u bunu denetler.
+- Gizli bilgi yazma: gerçek `.env` okunmaz (izin kuralı), log ve dışa aktarımlarda key, şifre, e-posta, telefon ve yerel yol bulunmaz (R50).
+- Bir şeyin çalıştığını varsayma; komutla ya da testle göster.
+
+## Dil kuralları (R41)
+
+- Türkçe: README, DECISIONS.md, `docs/`, CLAUDE.md, skill ve subagent dosyaları, arayüz metinleri.
+- İngilizce: kod, kod yorumları, loglar, commit mesajları, Makefile help, `.env.example` yorumları.
+- API hataları makine kodu + İngilizce geliştirici mesajı döner; Türkçe metni arayüz üretir (Y24).
+
+## Dizin haritası
+
+```
+backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
+  cmd/scc                api | worker | migrate-seed
+  cmd/mock-provider      SMS/e-posta sağlayıcı taklidi
+  cmd/mock-llm           Anthropic Messages API taklidi
+  cmd/probe              distroless healthcheck istemcisi
+  cmd/scrub, cmd/docscheck  geliştirici araçları (R50d, R49b)
+  internal/config        env kayıt defteri: env'i okuyan tek yer
+  internal/db            bağlantı bilgisi ve havuz; PG* ortam ayarları sıfırlanır
+  internal/httpx         sunucu, health, graceful shutdown, hata zarfı
+  internal/logx          slog kurulumu, gizli alanların maskelenmesi
+  internal/api, internal/worker  HTTP yüzeyleri (şimdilik health uçları)
+  internal/mockprovider, internal/mockllm  mock servislerin handler'ları
+  internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
+  internal/dbadmin       advisory lock, roller, DB yetkileri
+  internal/migrations    goose SQL migration'ları (embed)
+  internal/seed          deterministik seed (yalnızca tamsayı) ve zaman kaydırma
+  internal/migrateseed   tek seferlik kurulum işi
+  internal/devtools      scrub ve docscheck paketleri
+  internal/testdb        test başına şablondan klon veritabanı
+  internal/policy        repo politika testleri (compose, Dockerfile, env, dokümanlar, hook'lar, CI)
+  internal/skeleton      süreç içi uçtan uca iskelet testi
+web/                     Vue 3 + TS + Vite; nginx yapılandırması web/nginx/
+scripts/                 smoke.sh, clean-clone-check.sh, secrets-scan.sh
+compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
+.claude/                 izin kuralları, hook, skill ve subagent tanımları
+.githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
+.github/workflows/       CI: lint, make test, compose smoke, gizli bilgi taraması
+ai-sessions/             temizlenmiş oturum kayıtları; .raw/ git dışı
+```
+
+## Komutlar
+
+Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
+
+| Komut | İş |
+|---|---|
+| `make help` | Hedefleri listeler |
+| `make up` / `make down` | Yığını başlatır (healthy olana kadar bekler) / durdurur |
+| `make reset` | Yığını durdurur ve veritabanını siler; seed sürümü değişince gerekir |
+| `make logs SERVICE=api` | Logları izler |
+| `make test` | Backend (race, gerçek Postgres) ve frontend testleri; internetsiz test projesi |
+| `make lint` | golangci-lint, ESLint, vue-tsc ve workflow'lar için actionlint (`make actionlint`) |
+| `make smoke` | Çalışan yığını host'tan kontrol eder |
+| `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |
+| `make hooks` | Klona git pre-commit hook'unu kurar (gitleaks, Docker'da) |
+| `make secrets-scan` | gitleaks: git geçmişi ve commit'lenebilecek bütün dosyalar, `ai-sessions/` dahil |
+| `make go-tidy` / `make web-lock` | `go.sum` / `package-lock.json`'ı container içinde üretir |
+| `make psql` | Yönetici rolüyle psql |
+
+## Mimari sınırlar (bozma)
+
+- Host'a yalnızca `web` yayınlanır, yalnızca `127.0.0.1`'e. Postgres ve diğer servislerin portu yok (D16).
+- Ağlar: `core` internetsiz (bütün servisler); `edge` yalnızca web ve api. Worker gerçek bir sağlayıcıya ulaşamaz.
+- DB rolleri: `scc_migrator` (DDL, yalnızca migrate-seed), `scc_app` (api, worker), `scc_mock` (yalnızca `mock_provider` şeması). Zaman kararları `clock.app_now()` ile (D9).
+- Env yalnızca `internal/config` üzerinden okunur; `os.Getenv` başka yerde lint hatasıdır.
+- LLM çıktısı yalnızca veridir: SQL, şablon ya da kod olarak çalıştırılmaz (D5). Arayüzde `v-html` yok.
+- Her harici imaj index digest'iyle sabittir; `platform:` kullanılmaz (D17).
+
+## Değişiklik tarifleri
+
+**Yeni ortam değişkeni**
+1. `backend/internal/config/config.go` kayıt defterine ekle: ad, varsayılan, secret mi, okuyan servisler, açıklama.
+2. compose.yaml'da yalnızca okuyan servislerin `environment:` bölümüne `${AD:-varsayılan}` olarak ekle.
+3. `.env.example`'a boş değerle ve İngilizce yorumla ekle.
+4. `make test`: `internal/policy` eşleşme testleri üçünü karşılaştırır.
+
+**Yeni migration**
+1. `backend/internal/migrations/0000N_ad.sql`, `-- +goose Up` ile; yalnızca ileri. Fonksiyon gövdelerini `StatementBegin/End` ile sar.
+2. Yetkileri açıkça ver (varsayılan yetki yok). `backend/internal/dbadmin/dbadmin_test.go` içindeki yetki matrisine yeni tabloyu ekle; eklenmezse test kırılır.
+3. Seed verisini değiştiriyorsan `seed.Version`'ı artır, altın digest'i güncelle; mevcut volume için `make reset` gerekir.
+
+**Yeni make hedefi**
+1. Makefile'a `hedef: ## İngilizce açıklama` biçiminde ekle (GNU Make 3.81 uyumlu: `.ONESHELL`, `$(file)`, `!=` yok).
+2. Dokümanda geçiyorsa `make docs-check` doğrular.
+
+## Testler
+
+- `make test`, `compose.test.yaml`'daki internetsiz `sandbox` ağında koşar. Testlere özel parolalar sabit metindir. DB testleri sandbox dışında atlanır, içinde zorunludur.
+- Sahte key ve kişisel veriler testlerde çalışma anında üretilir; literal yazma (commit-gate taraması ve GitHub push koruması). Kod yorumlarındaki örneklerde yer tutucu kullan (`<value>`, `/Users/<name>`).
+
+## AI araçları (R48)
+
+| Araç | Tür ve tetiklenme | Amaç | Nasıl doğrulanır | Son doğrulama |
+|---|---|---|---|---|
+| `.env` izin kuralları | `permissions.deny`: `Read(//**/.env)`, `Edit(//**/.env)` | Claude'un dosya araçları `.env`'i okuyamaz, yazamaz, düzenleyemez; key oturum kayıtlarına girmez | `.env` için Read, Write ve Edit reddedilir | 2026-11-29: canlı oturumda kökte ve `backend/`'de Read, Write ve Edit reddedildi |
+| `bash-guard` | PreToolUse hook (Bash), her komutta; `onFailure: block` | `.env`'i adıyla ya da nokta globuyla okuyan, kökten `grep -r`/`rg -uu` yapan, `.env` değerlerini basan (`docker compose config`, `docker inspect`, `env`, `printenv`) ve pre-commit taramasını atlayan (`--no-verify`, `-n`, `core.hooksPath`, `.githooks/` silme) komutları engeller | `TestBashGuard` (`make test`): 77 alt test, engellenen ve izin verilen komutlar | 2026-11-29: test host'ta (BWK awk 20200816) ve sandbox'ta (mawk) geçti; canlı oturumda `cat .env`, `grep -r … .`, `docker compose config`, `--no-verify`, `-n` ve `core.hooksPath` denemeleri engellendi |
+| `commit-gate` | PreToolUse hook (Bash); betik yalnızca `git commit` içeren komutlarda çalışır; `onFailure: block` | Commit'i engeller: ASCII olmayan mesaj (R41), `.env` (R51b), scrub bulgusu (R50d), docs-check hatası (R49b); kod değiştiyse kırmızı `make lint test`. bash-guard'ın engellediği komutta yavaş kontrollere girmez. Fail-closed: girdi okunamazsa ya da 1.100 sn'lik bütçe dolarsa engeller | `TestCommitGate` (`make test`): 15 örnek girdi | 2026-11-29: test sandbox'ta (perl) ve host'ta (jq) geçti; canlı oturumda Türkçe mesajlı ve `--no-verify`'lı dry-run engellendi |
+| `ai-session-export` | Skill; `/ai-session-export <faz> <konu>` ile kullanıcı çağırır | Ham dışa aktarımı temizler, `ai-sessions/`'a ekler, listeyi günceller | `make scrub-check` 0 bulgu | Bekliyor: ilk koşu ilk dışa aktarımla, Faz 3 kapanışında |
+| `phase-close` | Skill; `/phase-close <faz>` ile kullanıcı çağırır | Kanıt toplar, denetim çalıştırır, §8 kaydı ve Durum taslağı; commit, temiz klon kontrolü, tag ve push onayla | Kayıt ve tag oluşur; temiz klon kontrolü tag'lenen commit'te geçer | Bekliyor: ilk koşu Faz 3 kapanışında (`/phase-close 3`) |
+| `requirements-auditor` | Subagent; yalnızca Read, Grep, Glob | Fazın R satırlarını sohbet bağlamı olmadan kanıtla denetler | Çıktı tablosu; kaydında komut yok | 2026-11-29: ilk koşu (Faz 3; 37 alt kriter: 16 tamam, 13 kısmi, 4 açık, 4 sonraki faz). Gerçek bulgular düzeltildi (D17 revizyonu); kalanlar faz kaydında |
+
+## Gizli bilgi katmanları (D18)
+
+Amaç: API key ne oturum kayıtlarına (`ai-sessions/`) ne repoya girer. Her katman bir öncekinin kaçırdığını yakalar:
+
+1. **İzin kuralları** (`.claude/settings.json`): dosya araçları `.env`'e erişemez. `./.env` yerine `//**/.env` kullanılır: `./` oturumun o anki dizinine göre çözülür ve `cd backend` sonrası kökteki `.env`'i kapsamaz. `Write(...)` kuralı yazılmaz; doküman gereği eşleşmez, `Read` ve `Edit` kuralları Write'ı da kapsar.
+2. **bash-guard**: izin kurallarının göremediği Bash yollarını keser (`grep -r pattern .`, betikler, `docker compose config`). Metin kontrolüdür; dosya adını kendisi kuran bir betiği göremez.
+3. **commit-gate**: Claude'un commit'lerinde scrub, docs-check, lint ve test.
+4. **git pre-commit** (`.githooks/pre-commit`, `make hooks`): bütün commit'lerde gitleaks; staged dosyalar ve her seferinde `ai-sessions/`'ın tamamı. Docker yoksa commit'i reddeder.
+5. **CI** (`.github/workflows/ci.yml`): her push ve PR'da `make secrets-scan` (git geçmişi dahil), lint, test ve smoke. Yerel hook'lar atlansa bile kırmızı olur.
+
+Bilinen sınırlar:
+- Katman 1 ve 2 metin ve yol eşleştirmesidir; işletim sistemi düzeyinde değildir. Tam kapsama için Claude Code sandbox'ı açılmalıdır (D18'de öneri; karar kullanıcının).
+- bash-guard, metinde `.env` geçen her komutu engeller. Kodda `.env` aramak için noktayı kaçır (`grep -n '\.env' dosya`); `.env.example` serbesttir.
+- Git takma adlarını (alias) ve betik içinden yapılan commit'leri commit-gate tanımaz; pre-commit hook'u yine çalışır.
+- `.githooks/pre-commit` dosya araçlarıyla değiştirilebilir; bunu engellemek için `Edit(/.githooks/**)` deny kuralı eklenebilir (şu an yok, bakım için).
+- requirements-auditor komut çalıştıramaz; bu oturumda yapılıp repoda kaydı olmayan ölçümleri göremez. Kanıtlar bu yüzden faz kaydına (requirements.md §8) yazılır.

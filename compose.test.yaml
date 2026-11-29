@@ -1,0 +1,70 @@
+# Test project for `make test`, `make lint`, `make docs-check` and
+# `make scrub-check` (D9). Hermetic on purpose: no variable interpolation, no
+# LLM API key, no published ports, no internet. A policy test enforces this.
+name: scc-test
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    environment:
+      POSTGRES_USER: scc_migrator
+      POSTGRES_PASSWORD: test-only-migrator-password
+      POSTGRES_DB: scc
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    networks: [sandbox]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "scc_migrator", "-d", "scc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+      start_interval: 1s
+
+  backend-test:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    environment:
+      SCC_TEST_DATABASE_URL: postgres://scc_migrator:test-only-migrator-password@postgres:5432/postgres?sslmode=disable
+      SCC_TEST_SANDBOX: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sandbox]
+
+  backend-lint:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: lint
+    network_mode: none
+
+  web-test:
+    build:
+      context: ./web
+      target: test
+    network_mode: none
+
+  web-lint:
+    build:
+      context: ./web
+      target: lint
+    network_mode: none
+
+  tools:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: tools
+    network_mode: none
+    read_only: true
+    volumes:
+      - .:/repo:ro
+
+networks:
+  sandbox:
+    internal: true

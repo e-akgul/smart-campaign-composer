@@ -1,0 +1,40 @@
+#!/bin/sh
+# Git pre-commit hook: gitleaks secret scan (R50d, R51b, D18).
+# Install once per clone with `make hooks` (git config core.hooksPath .githooks).
+#
+# Scans what the commit will contain, as staged in the index, not the working
+# tree:
+#   - every added, copied, modified or renamed file;
+#   - all of ai-sessions/, so the session exports are checked by every commit,
+#     not only by the commit that adds them.
+# gitleaks runs from a pinned image, so only Docker is needed (Y22). The hook
+# fails closed: when Docker or gitleaks cannot run, the commit is refused.
+# Findings are redacted, so the hook never prints a secret. There is no bypass
+# variable; Claude Code cannot pass --no-verify (.claude/hooks/bash-guard.sh).
+set -eu
+
+image=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+
+# Copy the staged versions into $work.
+git diff --cached --name-only -z --diff-filter=ACMR | xargs -0 git checkout-index -f --prefix="$work/" --
+git ls-files -z -- ai-sessions | xargs -0 git checkout-index -f --prefix="$work/" --
+if [ -z "$(ls -A "$work")" ]; then
+	exit 0
+fi
+
+set -- run --rm --network none -v "$work:/scan:ro"
+if [ -f .gitleaks.toml ]; then
+	set -- "$@" -v "$root/.gitleaks.toml:/config/gitleaks.toml:ro" "$image" dir /scan --config /config/gitleaks.toml
+else
+	set -- "$@" "$image" dir /scan
+fi
+if ! docker "$@" --redact --no-banner --no-color --verbose; then
+	echo "pre-commit: commit refused. gitleaks found a secret in the staged files or in ai-sessions/ (see above, redacted), or it could not run (is Docker running?)." >&2
+	echo "Remove the secret, run git add, and commit again." >&2
+	exit 1
+fi

@@ -1,0 +1,25 @@
+# The build context is the repository root. Send only what the images and the
+# policy tests need (allow-list), never secrets or raw session exports.
+*
+!backend/
+!compose.yaml
+!compose.test.yaml
+!.env.example
+!Makefile
+!README.md
+!CLAUDE.md
+!DECISIONS.md
+!.gitignore
+!docs/
+!ai-sessions/
+!.claude/
+!web/Dockerfile
+!.github/
+!.githooks/
+!scripts/
+!web/nginx/
+.env
+**/.env
+ai-sessions/.raw/
+.claude/settings.local.json
+**/.DS_Store
