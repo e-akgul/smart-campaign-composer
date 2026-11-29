@@ -19,9 +19,9 @@ Kullanım: `/phase-close 3`. Faz 1 kapanışında elle yapılan adımların tekr
 
 1. **Kapsam:** Fazın hedefini (kullanıcının faz mesajı), `docs/requirements.md` §8'deki önceki kayıtları ve DECISIONS.md'de faz boyunca eklenen ya da revize edilen kararları oku.
 2. **Kanıt topla** ve çıktıların özetini sakla:
-   - `make lint`; `make test` kod varsa üç kez arka arkaya, süreleriyle (R43e, R43f);
-   - `make smoke` (yığın açıksa);
-   - `make docs-check` ve `make scrub-check`.
+   - `make verify`: lint, test, yığının sağlığı ve API smoke testi; ilk hatada durur. Tablosu kayda girer;
+   - kod varsa `make test` iki kez daha, süreleriyle (üç ardışık koşu: R43e, R43f);
+   - `make docs-check`, `make scrub-check` ve `make secrets-scan`.
 3. **Bağımsız denetim:** `requirements-auditor` subagent'ını, fazın kapsadığı R kimlikleriyle çalıştır. Bulgularını kanıtlarla birlikte özetle.
 4. **Taslaklar:**
    - §8'e "Faz N" kaydı: yapılanlar, açık kalanlar, kanıtlar, kullanıcı kararları.

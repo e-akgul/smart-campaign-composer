@@ -145,7 +145,7 @@ case $? in
 esac
 
 # 5. Lint and tests when code, build files or this hook changed.
-if printf '%s\n' "$changed" | grep -Eq '^(backend/|web/|scripts/|\.claude/hooks/|\.github/|\.githooks/|compose\.yaml|compose\.test\.yaml|Makefile|\.env\.example|\.gitignore)'; then
+if printf '%s\n' "$changed" | grep -Eq '^(backend/|web/|scripts/|\.claude/(hooks|skills|agents)/|\.github/|\.githooks/|compose\.yaml|compose\.test\.yaml|Makefile|\.env\.example|\.gitignore)'; then
 	echo "commit-gate: code changed, running make lint test (this takes a while)" >&2
 	timed make lint test TEST_PROJECT=scc-test-gate >>"$log" 2>&1
 	rc=$?
