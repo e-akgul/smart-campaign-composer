@@ -22,7 +22,9 @@ Kullanım: `/phase-close 3`. Faz 1 kapanışında elle yapılan adımların tekr
    - `make verify`: lint, test, yığının sağlığı ve API smoke testi; ilk hatada durur. Tablosu kayda girer;
    - kod varsa `make test` iki kez daha, süreleriyle (üç ardışık koşu: R43e, R43f);
    - `make docs-check`, `make scrub-check` ve `make secrets-scan`.
-3. **Bağımsız denetim:** `requirements-auditor` subagent'ını, fazın kapsadığı R kimlikleriyle çalıştır. Bulgularını kanıtlarla birlikte özetle.
+3. **Bağımsız denetim:**
+   - `requirements-auditor` subagent'ını fazın kapsadığı R kimlikleriyle çalıştır. Bulgularını kanıtlarla birlikte özetle.
+   - Faz 4'ten itibaren `code-reviewer` subagent'ını fazın değişen kod dosyalarıyla çalıştır. Listeyi önceki faz tag'inden bu yana `git diff --name-only` ile çıkar ve görev mesajına koy; agent komut çalıştıramaz. Bulgularını önem sırasıyla kayda geçir. Kritik ve yüksek bulgular için kapanıştan önce kullanıcıya ne yapılacağını sor; agent düzeltme yapmaz.
 4. **Taslaklar:**
    - §8'e "Faz N" kaydı: yapılanlar, açık kalanlar, kanıtlar, kullanıcı kararları.
    - Durum sütunu önerileri: R kimliği, eski durum → yeni durum, kanıt.
