@@ -14,6 +14,7 @@
 !ai-sessions/
 !.claude/
 !web/Dockerfile
+!web/.dockerignore
 !.github/
 !.githooks/
 !scripts/

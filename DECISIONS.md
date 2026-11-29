@@ -529,7 +529,10 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
     - Abonelikten çıkma HMAC anahtarı (D15) `api` ve `worker`'da.
     - DB parolaları yalnızca o rolü kullanan serviste. Tek istisna migrate-seed: rolleri kurup parolalarını her çalışmada yeniden uyguladığı için uygulama ve mock parolalarını da bilir.
   - **`.env`'siz açılış (R42a):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'ta açıkça "yalnızca yerel demo" diye adlandırılmış varsayılanlar bulunur. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
-  - **Loglar ve imajlar:** slog işleyicisi `authorization`, `x-api-key` ve adında `key`, `secret` ya da `password` geçen alanları maskeler; telefon ve e-posta da maskelenir (R36e). `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yoktur.
+  - **Loglar ve imajlar:**
+    - slog işleyicisi adında `authorization`, `password`, `secret`, `token` ya da API, HMAC, imzalama veya özel anahtar (`api_key`, `hmac_key` …) geçen alanları tümüyle gizler.
+    - Adında `email`, `phone`, `msisdn`, `e164` ya da `recipient` geçen alanları, bu adı taşıyan grupların içindekiler dahil, maskeler: e-posta ilk harfini ve alan adını, telefon son iki hanesini korur (R36e).
+    - Backend ve web build bağlamlarının ikisi de `.env` dosyalarını dışarıda bırakır; build argümanlarında secret yoktur.
 - **Gerekçe:** Her sınır, bir yanlış yapılandırmanın ya da hatanın etkisini daraltır.
   - Worker'a gerçek bir adres girilse bile ağ çıkışı yoktur; mock-provider uygulama verisine erişemez; uygulama rolü değişmez sürümleri değiştiremez.
   - Tek açık port, kurulumdaki port çakışması riskini de (requirements.md §6) azaltır.
@@ -544,8 +547,12 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - migrate-seed'in uygulama ve mock parolalarını bilmesi açık istisna olarak yazıldı.
   - Migration rolü adlandırıldı: `scc_migrator`, imajın yönetici rolü. Alternatif: init betiğiyle süper kullanıcı olmayan bir sahip rol.
   - Mock rolü için "göremez" yerine "verisini okuyamaz ve yazamaz" yazıldı.
+- **Revizyon (2026-11-29, Faz 3 kapanış denetimi):** Maskeleme ve `.dockerignore` iddialarının kodda tam karşılığı yoktu.
+  - `logx` telefon ve e-postayı maskelemiyordu; "adında `key` geçen" kuralı yalnızca API key'i kapsıyordu.
+  - `web/.dockerignore` env dosyalarını dışarıda bırakmıyordu.
+  - Kod karara uyduruldu ve testlendi (`TestPersonalDataIsMasked`, `TestMaskPersonal`, `TestDockerignoresKeepEnvFilesOut`).
 - **İlgili:** R14, R28, R36, R42, Y1.
-- **Durum:** Kabul (2026-11-29; aynı gün Faz 3 uygulamasıyla revize edildi).
+- **Durum:** Kabul (2026-11-29; aynı gün Faz 3 uygulaması ve kapanış denetimiyle revize edildi).
 
 ## D17 — Faz 3 iskeleti: imajlar, araçlar, seed ve test düzeni
 

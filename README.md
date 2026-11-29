@@ -39,7 +39,7 @@ make help
 | `make logs` | Logları izler (`make logs SERVICE=api`) |
 | `make test` | Bütün testleri container içinde, internetsiz koşar |
 | `make lint` | Go, TypeScript/Vue ve GitHub Actions linter'ları |
-| `make verify` | Faz sonu doğrulaması: lint, test, yığının sağlığı ve API smoke testi; ilk hatada durur |
+| `make verify` | Faz sonu doğrulaması: lint, test, yığının sağlığı ve API smoke testi (henüz yok, "yok" raporlanır); ilk hatada durur |
 | `make secrets-scan` | gitleaks ile git geçmişi ve commit'lenebilecek dosyalar |
 
 ## Geliştirme

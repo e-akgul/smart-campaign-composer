@@ -512,8 +512,8 @@ flowchart LR
 - **`.env`'siz açılış (R42a, D16):** Key yoksa mock-llm kullanılır. HMAC anahtarı ve DB parolaları için compose'taki varsayılanlar açıkça "yalnızca yerel demo" diye adlandırılır. DB portu yayınlanmadığı ve tek açık port `127.0.0.1`'e bağlı olduğu için bu değerler host dışından kullanılamaz.
   - Alternatif: migrate-seed ilk açılışta rastgele değerler üretip bir volume'de saklar. Repoda varsayılan kalmaz; ama kurulum karmaşıklaşır ve volume silinince abonelikten çıkma token'ları değişir.
 - **Repo:** `.env` git dışında; `.env.example` yalnızca yer tutucu içerir (R28a). Commit'lerden önce gizli bilgi taraması yapılır (R36a).
-- **Konteynerler:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, tüm servislere ortak bir `env_file` verilmez. `.dockerignore` `.env`'i dışarıda bırakır; build argümanlarında secret yok.
-- **Loglar:** slog işleyicisi `authorization`, `x-api-key` ve adında `key`, `secret` ya da `password` geçen alanları maskeler; telefon ve e-posta da maskelenir (R36e). SDK'nın istek dökümü kapalıdır. Log redaksiyonu ve frontend derleme çıktısında key deseni taraması test edilir (R28d).
+- **Konteynerler:** Her servise yalnızca gereken secret verilir; compose'ta servis başına `environment` kullanılır, tüm servislere ortak bir `env_file` verilmez. Backend ve web build bağlamları `.env` dosyalarını dışarıda bırakır (`TestDockerignoresKeepEnvFilesOut`); build argümanlarında secret yok.
+- **Loglar:** slog işleyicisi kimlik bilgisi adlı alanları (`authorization`, `password`, `secret`, `token`, API ya da HMAC key) tümüyle gizler. Telefon ve e-posta adlı alanları maskeler: e-posta ilk harfini ve alan adını, telefon son iki hanesini korur (R36e, D16). SDK'nın istek dökümü kapalıdır. Log redaksiyonu `logx` testleriyle sınanır; frontend derleme çıktısında key deseni taraması R28d ile eklenecek.
 - **Teslim:** `ai-sessions/` altındaki oturum dışa aktarımları göndermeden önce API key, şifre ve kişisel bilgiden temizlenir.
 
 ### 7.4 Ağ, veritabanı ve servis sınırları

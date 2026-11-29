@@ -1,5 +1,11 @@
+# Build context of the web image. Never send environment files: Vite would
+# read VITE_* values from them into the bundle (R36a, D16).
 node_modules
 dist
 coverage
 .vite
 *.log
+.env
+.env.*
+**/.env
+**/.env.*

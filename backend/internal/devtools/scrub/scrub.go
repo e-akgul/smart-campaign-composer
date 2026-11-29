@@ -42,10 +42,13 @@ var rules = []rule{
 	{name: "aws-access-key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
 	{name: "private-key", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 	{name: "bearer-token", re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{20,}=*)`), group: 1},
-	{name: "password-literal", re: regexp.MustCompile(`(?i)\b(?:password|passwd|pwd)\b["']?\s*[:=]\s*["']([^"'\s]{4,})["']`), group: 1, allow: placeholder},
+	// Keywords include the Turkish şifre and parola (with the possessive forms),
+	// because the session exports are in Turkish. Go's \b only knows ASCII
+	// letters, so the boundary before the keyword is written out.
+	{name: "password-literal", re: regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:password|passwd|pwd|şifre(?:m|si)?|parola(?:m|sı)?)["']?\s*[:=]\s*["']([^"'\s]{4,})["']`), group: 1, allow: placeholder},
 	// "password: <value>" ending a line (YAML, config files, transcripts). Code
 	// such as "Password: cfg.AppPassword," ends with a comma and is not matched.
-	{name: "password-unquoted", re: regexp.MustCompile(`(?i)(?:^|[\s{,])(?:password|passwd)\s*:\s*([^\s"'#,;(){}\[\]]{4,})\s*$`), group: 1, allow: placeholder},
+	{name: "password-unquoted", re: regexp.MustCompile(`(?i)(?:^|[\s{,])(?:password|passwd|şifre(?:m|si)?|parola(?:m|sı)?)\s*:\s*([^\s"'#,;(){}\[\]]{4,})\s*$`), group: 1, allow: placeholder},
 	// APP_DB_PASSWORD=<value> and, in compose files, POSTGRES_PASSWORD: <value>.
 	{name: "password-env", re: regexp.MustCompile(`\b[A-Z0-9_]*PASSWORD\s*[=:]\s*([^\s#"'` + "`" + `]+)`), group: 1, allow: placeholder},
 	{name: "url-password", re: regexp.MustCompile(`\b[a-z][a-z0-9+.\-]*://[^/\s:@]+:([^@\s/]+)@`), group: 1, allow: placeholder},

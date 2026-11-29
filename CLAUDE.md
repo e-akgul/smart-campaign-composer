@@ -41,7 +41,7 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/config        env kayıt defteri: env'i okuyan tek yer
   internal/db            bağlantı bilgisi ve havuz; PG* ortam ayarları sıfırlanır
   internal/httpx         sunucu, health, graceful shutdown, hata zarfı
-  internal/logx          slog kurulumu, gizli alanların maskelenmesi
+  internal/logx          slog kurulumu; kimlik bilgisi ve kişisel veri maskeleme (R36e)
   internal/api, internal/worker  HTTP yüzeyleri (şimdilik health uçları)
   internal/mockprovider, internal/mockllm  mock servislerin handler'ları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
@@ -54,7 +54,7 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/policy        repo politika testleri (compose, Dockerfile, env, dokümanlar, hook'lar, CI)
   internal/skeleton      süreç içi uçtan uca iskelet testi
 web/                     Vue 3 + TS + Vite; nginx yapılandırması web/nginx/
-scripts/                 smoke.sh, clean-clone-check.sh, secrets-scan.sh
+scripts/                 smoke.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
 .githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
@@ -166,4 +166,5 @@ Bilinen sınırlar:
 - `.githooks/pre-commit` dosya araçlarıyla değiştirilebilir; bunu engellemek için `Edit(/.githooks/**)` deny kuralı eklenebilir (şu an yok, bakım için).
 - requirements-auditor komut çalıştıramaz; bu oturumda yapılıp repoda kaydı olmayan ölçümleri göremez. Kanıtlar bu yüzden faz kaydına (requirements.md §8) yazılır.
 - Projedeki her subagent yalnızca Read, Grep ve Glob kullanır (`TestAgentFrontmatter`); Bash verilmez, çünkü Bash ile dosya değiştirilebilir. Bu yüzden değişen dosyaların listesi görev mesajıyla verilir.
+- Subagent'lar CLAUDE.md'yi oturumun başındaki hâliyle görür. Oturum içinde değişen bir kural geçerli olacaksa görev mesajında tekrar yazılır.
 - Projedeki her skill `disable-model-invocation: true` taşır (`TestSkillFrontmatter`). Claude Code, Claude'un çağırabildiği `verify` adlı bir skill bulursa Claude'a her commit'ten önce onu çalıştırmasını söyler. Burada bu davranış bilerek kapalıdır: doğrulama yığını başlatır ve dakikalar sürer; commit'lerde lint ve testi commit-gate koşar.

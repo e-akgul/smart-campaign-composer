@@ -1,9 +1,18 @@
 // Package logx builds the JSON loggers used by every service.
 //
-// String attributes whose key looks like a credential (authorization,
-// password, secret, token, api key) are replaced before they are written, so a
-// careless log call cannot leak a secret into container logs or exported AI
-// session transcripts (D16).
+// Before a record is written:
+//   - attributes whose key names a credential (authorization, password,
+//     secret, token, or an api, hmac, signing or private key) are replaced with
+//     [REDACTED];
+//   - attributes whose key names personal data (email, phone, msisdn, e164,
+//     recipient), or that sit in a group with such a name, are masked: an
+//     e-mail address keeps its first letter and its domain, a phone number its
+//     last two digits (R36e).
+//
+// Matching is by key, so a careless log call cannot leak a secret or a
+// recipient into container logs or exported AI session transcripts (D16).
+// Free text, such as an error message, is not inspected: never put personal
+// data there.
 package logx
 
 import (
@@ -12,12 +21,16 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Redacted replaces the value of a sensitive attribute.
 const Redacted = "[REDACTED]"
 
-var sensitiveKey = regexp.MustCompile(`(?i)(^|[_.-])(authorization|password|passwd|secret|token|api[_-]?key)($|[_.-])`)
+var (
+	credentialKey = regexp.MustCompile(`(?i)(^|[_.-])(authorization|password|passwd|secret|token|(api|hmac|signing|private)[_-]?key)($|[_.-])`)
+	personalKey   = regexp.MustCompile(`(?i)(^|[_.-])(e[_-]?mail|phone|msisdn|e164|recipient)($|[_.-])`)
+)
 
 // New returns a JSON logger that writes to w at the given level and tags every
 // record with the service name.
@@ -47,15 +60,65 @@ func ParseLevel(s string) (slog.Level, error) {
 
 // IsSensitiveKey reports whether an attribute key is treated as a credential.
 func IsSensitiveKey(key string) bool {
-	return sensitiveKey.MatchString(key)
+	return credentialKey.MatchString(key)
 }
 
-func redact(_ []string, a slog.Attr) slog.Attr {
-	switch a.Value.Kind() {
-	case slog.KindString, slog.KindAny:
-		if IsSensitiveKey(a.Key) {
-			return slog.String(a.Key, Redacted)
+// IsPersonalKey reports whether an attribute key is treated as personal data.
+func IsPersonalKey(key string) bool {
+	return personalKey.MatchString(key)
+}
+
+func redact(groups []string, a slog.Attr) slog.Attr {
+	kind := a.Value.Kind()
+	if kind == slog.KindBool || kind == slog.KindGroup {
+		return a // flags such as anthropic_api_key_set, and groups (their attributes come one by one)
+	}
+	if IsSensitiveKey(a.Key) && (kind == slog.KindString || kind == slog.KindAny) {
+		return slog.String(a.Key, Redacted)
+	}
+	personal := IsPersonalKey(a.Key)
+	for _, g := range groups {
+		personal = personal || IsPersonalKey(g)
+	}
+	if !personal {
+		return a
+	}
+	if kind == slog.KindAny {
+		return slog.String(a.Key, Redacted) // a struct or a list: nothing safe to keep
+	}
+	return slog.String(a.Key, MaskPersonal(a.Value.String()))
+}
+
+// MaskPersonal masks an e-mail address or a phone number for a log line. Any
+// other value is replaced with [REDACTED].
+func MaskPersonal(s string) string {
+	if at := strings.LastIndexByte(s, '@'); at > 0 {
+		first, _ := utf8.DecodeRuneInString(s)
+		return string(first) + "***" + s[at:]
+	}
+	digits := 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case !strings.ContainsRune("+ -()", r):
+			return Redacted // not a phone number
 		}
 	}
-	return a
+	if digits < 4 {
+		return Redacted
+	}
+	var b strings.Builder
+	seen := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			seen++
+			if seen <= digits-2 {
+				b.WriteByte('*')
+				continue
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
