@@ -425,7 +425,12 @@ func TestParallelSendsMakeOneRun(t *testing.T) {
 	}
 }
 
-// R14a: sending to the whole seed answers within 500 ms.
+// R14a: the send to the whole seed (5,000 people, about 7,000 messages)
+// queues every message in one statement per channel. The 500 ms of R14a is
+// measured by api-smoke on the production build (D24): here, under the race
+// detector and with the other packages sharing the database, wall-clock time
+// is only a guard against a gross regression, such as a round trip per
+// message.
 func TestSendOfTheWholeSeedIsQuick(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := start(t, d)
@@ -448,8 +453,10 @@ func TestSendOfTheWholeSeedIsQuick(t *testing.T) {
 	if r.status != 202 {
 		t.Fatalf("send: %d %s", r.status, r.raw)
 	}
-	if took > 500*time.Millisecond {
-		t.Fatalf("send took %v for %d messages", took, scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id))
+	n := scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id)
+	t.Logf("send took %v for %d messages", took, n)
+	if n < 5000 || took > 2*time.Second {
+		t.Fatalf("send took %v for %d messages", took, n)
 	}
 }
 

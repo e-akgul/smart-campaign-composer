@@ -6,6 +6,8 @@
 # Needs only docker and curl. Usage: make api-smoke (honours WEB_PORT and
 # COMPOSE_PROJECT_NAME). With the mock LLM it then approves and sends the
 # sample brief and the demo brief, and runs the send-check on both (D24).
+# Last, on the now quiet stack, it times a send to the whole seed: R14a is
+# measured here, on the production build, not under the race detector.
 set -u
 
 port="${WEB_PORT:-8088}"
@@ -89,6 +91,14 @@ cat >"$work/invented_link.json" <<'EOF'
 EOF
 cat >"$work/demo.json" <<'EOF'
 {"brief": "Türkçe konuşan ve son 6 ayda alışveriş yapan kullanıcılara SMS ve e-posta ile %10 indirim duyurusu gönder."}
+EOF
+cat >"$work/everyone_brief.json" <<'EOF'
+{"brief": "Herkese yeni sezon duyurusu gönder, kısa ve samimi olsun."}
+EOF
+printf '{"conditions":[{"field":"language","op":"in","values":["tr","en"]}]}' >"$work/everyone.json"
+cat >"$work/everyone_content.json" <<'EOF'
+{"sms_text": "{{first_name}}, yeni sezon başladı!", "email_subject": "Yeni sezon",
+ "email_body": "Merhaba {{first_name}},\n\nYeni sezon başladı."}
 EOF
 printf '{"channels":["sms","email"]}' >"$work/patch.json"
 printf '{}' >"$work/empty.json"
@@ -238,8 +248,22 @@ wait_done() {
 # json <file> <path>: a value of a JSON answer, read by jsonb in the container.
 json() { sql "SELECT :'body'::jsonb #>> :'path'::text[]" body="$(cat "$1")" path="$2"; }
 
+# approve_as_seen <id> <version>: accepts every warning the campaign shows,
+# with a reason when there are any, and approves it; prints the status.
+approve_as_seen() {
+	call GET "/api/campaigns/$1" - >/dev/null
+	acks=$(sql "SELECT coalesce(jsonb_agg(w->'id'), '[]'::jsonb) FROM jsonb_array_elements(coalesce(:'body'::jsonb #> '{readiness,warnings}', '[]'::jsonb)) w" body="$(cat "$work/out")")
+	if [ "$acks" = "[]" ]; then
+		printf '{}' >"$work/approve.json"
+	else
+		printf '{"acks": %s, "note": "Demo: bilerek geniş kitle."}' "$acks" >"$work/approve.json"
+	fi
+	call POST "/api/campaigns/$1/approve" "$work/approve.json" -H "If-Match: \"$2\""
+}
+
 status=draft
 peaks="? ?"
+send_ms="?"
 if [ "$provider" = mock ]; then
 	# 11. Approval: nothing to accept; the same request again gets the same
 	# answer, not a second approval (R13, R33a, D13).
@@ -293,14 +317,7 @@ if [ "$provider" = mock ]; then
 	expect "the demo brief selects thousands (sms ${1:-?}, e-mail ${2:-?})" sh -c \
 		"[ '$code' = 200 ] && [ '${1:-0}' -ge 1000 ] && [ '${2:-0}' -ge 1000 ]"
 	stream "$demo" 2 >/dev/null
-	code=$(call GET "/api/campaigns/$demo" -)
-	acks=$(sql "SELECT coalesce(jsonb_agg(w->'id'), '[]'::jsonb) FROM jsonb_array_elements(coalesce(:'body'::jsonb #> '{readiness,warnings}', '[]'::jsonb)) w" body="$(cat "$work/out")")
-	if [ "$acks" = "[]" ]; then
-		printf '{}' >"$work/approve.json"
-	else
-		printf '{"acks": %s, "note": "Demo: bilerek geniş kitle."}' "$acks" >"$work/approve.json"
-	fi
-	code=$(call POST "/api/campaigns/$demo/approve" "$work/approve.json" -H 'If-Match: "3"')
+	code=$(approve_as_seen "$demo" 3)
 	expect "the demo campaign is approved" sh -c "[ '$code' = 200 ]"
 	code=$(call POST "/api/campaigns/$demo/send" "$work/empty.json" -H 'If-Match: "3"')
 	expect "the demo send is accepted" sh -c "[ '$code' = 202 ]"
@@ -326,8 +343,35 @@ if [ "$provider" = mock ]; then
 		bad "send-check for the demo campaign"
 	fi
 	cat "$work/check"
+
+	# 17. R14a: a send to the whole seed (5,000 people, both channels)
+	# answers 202 within 500 ms. Measured here, on the production build and
+	# the quiet stack, through nginx as the browser sends it (D24). Then the
+	# same two checks on its thousands of messages.
+	code=$(call POST /api/campaigns "$work/everyone_brief.json")
+	all=$(tr -d '\r' <"$work/headers" | sed -n 's#^[Ll]ocation: /api/campaigns/\([0-9a-f-]\{36\}\)$#\1#p')
+	c1=$(call PUT "/api/campaigns/$all/segment" "$work/everyone.json" -H 'If-Match: "1"')
+	c2=$(call PUT "/api/campaigns/$all/content" "$work/everyone_content.json" -H 'If-Match: "2"')
+	c3=$(approve_as_seen "$all" 3)
+	expect "a campaign to the whole seed is approved" sh -c "[ '$code' = 201 ] && [ '$c1' = 200 ] && [ '$c2' = 200 ] && [ '$c3' = 200 ]"
+	set -- $(curl -sS --max-time "$max_time" -o "$work/out" -w '%{http_code} %{time_total}' -X POST \
+		-H 'Content-Type: application/json' -H "Idempotency-Key: $(newkey)" -H 'If-Match: "3"' \
+		--data-binary "@$work/empty.json" "$base/api/campaigns/$all/send")
+	code=${1:-0}
+	send_ms=$(awk -v t="${2:-99}" 'BEGIN { printf "%d", t * 1000 }')
+	queued=$(sql "SELECT coalesce((:'body'::jsonb #>> '{queued,sms}')::int, 0) + coalesce((:'body'::jsonb #>> '{queued,email}')::int, 0)" body="$(cat "$work/out")")
+	expect "R14a: the send to the whole seed ($queued messages) answers in $send_ms ms (limit 500)" sh -c \
+		"[ '$code' = 202 ] && [ '$queued' -ge 5000 ] && [ '$send_ms' -le 500 ]"
+	done_all=$(wait_done "$all" 180)
+	expect "the whole-seed campaign completes ($done_all)" sh -c "case '$done_all' in completed*) true ;; *) false ;; esac"
+	if sh "$root/scripts/send-check.sh" "$all" >"$work/check" 2>&1; then
+		ok "send-check passes for the whole-seed campaign"
+	else
+		bad "send-check for the whole-seed campaign"
+		cat "$work/check"
+	fi
 fi
 
 set -- $want $peaks
-echo "sample brief: audience sms=${1:-?} email=${2:-?}, campaign $id, $status; demo brief: peak requests/s sms=${3:-?} email=${4:-?}"
+echo "sample brief: audience sms=${1:-?} email=${2:-?}, campaign $id, $status; demo brief: peak requests/s sms=${3:-?} email=${4:-?}; whole seed: send in ${send_ms} ms"
 exit $fail

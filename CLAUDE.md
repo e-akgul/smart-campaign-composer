@@ -94,7 +94,7 @@ Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
 | `make test` | Backend (race, gerçek Postgres) ve frontend testleri; internetsiz test projesi |
 | `make lint` | golangci-lint, ESLint, vue-tsc ve workflow'lar için actionlint (`make actionlint`) |
 | `make smoke` | Çalışan yığını host'tan kontrol eder |
-| `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar: sayılar referans SQL'le, onay, gönderim ve `completed`; ardından demo brief'le hız sınırı; ikisinde de send-check |
+| `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar: sayılar referans SQL'le, onay, gönderim ve `completed`; ardından demo brief'le hız sınırı; sonda bütün seed'e gönderin ≤ 500 ms olduğu (R14a); hepsinde send-check |
 | `make send-check CAMPAIGN=<id>` | Biten gönderimi sağlayıcının kayıtlarıyla karşılaştırır: dashboard'daki gönderildi = sağlayıcının kabulü, çift yok, sağlayıcının kendi 429'u yok |
 | `make verify` | Faz sonu doğrulaması (`/verify`): lint, test, yığın sağlığı, API smoke; ilk hatada durur |
 | `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |

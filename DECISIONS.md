@@ -816,6 +816,7 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | Uç kontrolü | En yoğun 1 sn, sağlayıcının varış kayıtlarından, bütün kampanyalar birlikte (sınır globaldir) | Worker'ın kendi sayımı | Sınırın ölçüldüğü yer sağlayıcının gördüğüdür |
 
 - **Bedel:** api-smoke ve CI iki gönderimle yaklaşık 1 dk uzar (verify'da api-smoke 86 sn). Gerçek zamanlı hız ölçümü testlerde değil (R15a–c Faz 5); api-smoke'ta dashboard'un istek/sn'si ve sağlayıcının en yoğun 1 sn'siyle görülür. Durum sorgusu slot almaz (D4).
+- **Revizyon (2026-11-30, CI):** R14a'nın 500 ms'si api-smoke'ta ölçülür: üretim derlemesinde, demo brief bittikten sonra sakin yığında, nginx üzerinden, bütün seed'e (5.000 kişi, 7.035 mesaj) tek bir gönderle. Yerelde 343–368 ms; bunun yaklaşık 175 ms'si kanal başına veritabanında, yarısına yakını satır başına yabancı anahtar kontrolü. `make test`'teki test süreyi loglar ve yalnızca kaba bir gerilemeyi (2 sn, örneğin mesaj başına bir gidiş dönüş) yakalar. Nedeni: CI'da `-race` altında ve aynı Postgres'i paylaşan paralel paketlerle aynı gönder 851 ms sürdü; orada duvar saati ürünün hızını değil makinenin yükünü ölçer. Alternatif (kullanıcı kararıyla ertelendi): asenkron genişletme. Gönder yalnızca durumu değiştirip kitleyi sayar, mesaj satırlarını worker ekler; 500 ms her ortamda tutar, ama D8, architecture §3 ve finalizer değişir.
 - **İlgili:** R15, R16, R17d, R18, R20, R44; D2, D4, D7, D16, D21.
 - **Durum:** Kabul (2026-11-30; Faz 4 M4 planının 1–3. kararları).
 

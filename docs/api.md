@@ -277,7 +277,7 @@ Onaylı kampanyanın mesajlarını kuyruğa alır (R14a; `If-Match` gerekli, gö
 { "id": "…", "status": "sending", "version": 5, "send_started_at": "…", "queued": { "sms": 192, "email": 215 } }
 ```
 
-- Yanıt `202`; yanıt küçüktür, arayüz ardından kampanyayı okur. Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
+- Yanıt `202`; yanıt küçüktür, arayüz ardından kampanyayı okur. Bütün seed'e (5.000 kişi, 7.035 mesaj) gönder üretim derlemesinde yaklaşık 350 ms sürer; R14a'nın 500 ms sınırını api-smoke ölçer (D24). Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
 - Onaydan sonra herkesin izni kalktıysa hiçbir mesaj kuyruğa alınmaz: 409 `AUDIENCE_EMPTY`, kampanya onaylı kalır (R4e).
 - Onaysız kampanya 409 `INVALID_TRANSITION`; eski sürüm 409 `VERSION_CONFLICT`; üretim sürerken 409 `GENERATION_IN_PROGRESS`.
 - Mesajları worker gönderir: kanal başına saniyede en fazla `send_rate_per_second` istek, tekrar denemeler dahil (D2, D4). İzni gönderim sırasında kalkan alıcı atlanır (R6c).
