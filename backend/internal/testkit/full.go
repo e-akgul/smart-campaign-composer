@@ -76,7 +76,7 @@ func StartFullStack(t testing.TB, d *testdb.DB, o FullOptions) FullStack {
 	if pc.HoldMax == 0 {
 		pc.HoldMax = 5 * time.Second
 	}
-	mock := httptest.NewServer(mockprovider.NewHandler(mockprovider.Deps{Log: Discard(), DB: d.Connect(t, d.MockInfo, 6), Config: pc}))
+	mock := httptest.NewServer(mockprovider.NewHandler(mockprovider.Deps{Log: Discard(), DB: d.Connect(t, d.MockInfo, 16), Config: pc}))
 	t.Cleanup(mock.Close)
 
 	llmURL := StartMockLLM(t, o.Options)

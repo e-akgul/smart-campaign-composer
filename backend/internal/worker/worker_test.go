@@ -13,9 +13,19 @@ import (
 	"scc/internal/testkit"
 )
 
-// fast is a dispatcher for scripted tests: a high rate and short timeouts.
+// fast is a dispatcher for scripted tests: a high rate, and a provider
+// timeout well above the mock's answer time even on a loaded CI runner
+// with the race detector, so that no answer the test scripted turns into an
+// ambiguous timeout and an extra attempt.
 func fast(c *dispatch.Config) {
 	c.Rate = 1000
+	c.ProviderTimeout = 2 * time.Second
+}
+
+// fastTimeout is fast for the tests whose provider holds its answer on
+// purpose (FaultTimeout): the client gives up after 300 ms.
+func fastTimeout(c *dispatch.Config) {
+	fast(c)
 	c.ProviderTimeout = 300 * time.Millisecond
 }
 
@@ -150,7 +160,7 @@ func TestAmbiguousOutcomeResolution(t *testing.T) {
 	plan := func(string, int) mockprovider.Fault { return mockprovider.FaultTimeout }
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{
 		Provider: func() mockprovider.Config { c := scripted(plan); c.HoldMax = time.Second; return c }(),
-		Dispatch: fast, FastForward: true,
+		Dispatch: fastTimeout, FastForward: true,
 	})
 	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, `{"conditions":[{"field":"city","op":"in","values":["trabzon"]},
 		{"field":"purchase_count","op":"gte","value":1,"window_days":30}]}`)
@@ -245,7 +255,7 @@ func TestWithdrawalAfterAnAmbiguousAttemptKeepsTheProviderRecord(t *testing.T) {
 	}
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{
 		Provider: func() mockprovider.Config { c := scripted(plan); c.HoldMax = time.Second; return c }(),
-		Dispatch: fast, FastForward: true,
+		Dispatch: fastTimeout, FastForward: true,
 	})
 	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
