@@ -49,9 +49,10 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/segment       segment.v1: alan kayıt defteri, doğrulayıcı, derleyici (parametreli SQL), sayım
   internal/campaign      kampanya durum makinesi, CAS'lı depo, servis
   internal/idem, live, ids  Idempotency-Key kayıtları; durum anlık görüntüleri ve SSE hub'ı; UUID üretimi
-  internal/mockprovider, internal/mockllm  mock servislerin handler'ları
+  internal/mockprovider  mock sağlayıcının handler'ları
+  internal/mockllm       mock-llm: gerçek API'nin istek denetimleri, Türkçe beyin, `[mock:<senaryo>]` senaryoları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
-  internal/llm           Claude Messages API istemcisi (Go SDK v2); ortamdan hiçbir şey okumaz
+  internal/llm           Messages API istemcisi (Go SDK v2; ortamdan okumaz), adım döngüsü (retry, onarım, ≤ 5 çağrı), prompts/
   internal/textx         NFC, rune sayımı, Türkçe harf katlama (FoldKey), SMS kodlama bilgisi
   internal/dbadmin       advisory lock, roller, DB yetkileri
   internal/migrations    goose SQL migration'ları (embed)
@@ -59,9 +60,10 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/migrateseed   tek seferlik kurulum işi
   internal/devtools      scrub ve docscheck paketleri
   internal/testdb        test başına şablondan klon veritabanı; seed'li şablon (Seeded), saat ileri sarma (Advance)
-  internal/testkit       yalnızca testler: örnek brief'in elle yazılmış referans SQL'i ve ortak yardımcılar
+  internal/testkit       yalnızca testler: örnek brief'in referans SQL'i, süreç içi yığın (StartStack), ortak yardımcılar
   internal/policy        repo politika testleri (compose, Dockerfile, env, dokümanlar, hook'lar, CI)
   internal/skeleton      süreç içi uçtan uca iskelet testi
+  internal/e2e           R44: örnek brief'in uçtan uca testi (StartStack); her kilometre taşında bir adım uzar
 web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
   src/text               karakter sayacı ve SMS bilgisi (backend'deki textx ile aynı kurallar)
   src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı) ve yanıt tipleri
@@ -120,6 +122,7 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
   - JS'te `"İ".toLowerCase()` "i̇" üretir (`i` + birleşik nokta, iki kod noktası).
 
   Bunlar hem eşleşmeyi hem sayımı bozar.
+- **Kırpma:** Boşluk kümesi iki tarafta aynıdır: Go'da `textx.TrimSpace` (`unicode.IsSpace`), JS'te `trimSpace` (`src/text/count`); ortak vektörler sınar. JS'in `trim()`'i U+FEFF'yi kırpar, U+0085'i kırpmaz; ESLint hatasıdır.
 - **GSM-7/UCS-2:** Kodlama ve SMS parça sayısı yalnızca bilgidir. ş, ğ ya da ı içeren bir SMS gerçek operatörde UCS-2'ye düşer (parça başına 70 karakter). Bu, 160 sınırını değiştirmez; arayüzde parça sayısı olarak gösterilir (R8e).
 
 **Testler**
@@ -156,6 +159,14 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
 **Yeni API hata kodu**
 1. `backend/internal/apperr` kayıt defterine kodu ve HTTP durumunu ekle (alan kodu ise `FieldCodes`'a).
 2. `docs/api.md` hata tablosuna ve `web/src/i18n/errors.ts`'e Türkçe metni ekle; `TestErrorCodesDocumented` üçünü karşılaştırır.
+
+**Yeni prompt sürümü**
+1. `backend/internal/llm/prompts/<adım>.vN.txt` yeni dosya olarak eklenir; eski sürüm değişmez (`llm_calls` her çağrıyı sürümüyle anar).
+2. `llm` paketine sürüm sabitini ekle, adımı (`campaign.SegmentStep`) ona geçir; golden request testi (`TestGoldenSegmentRequest`) yeni metni doğrular. Yayımlarken özetini `TestPublishedPromptsDoNotChange`'e ekle.
+
+**Yeni mock-llm senaryosu**
+1. `backend/internal/mockllm/mockllm.go`: `Scenarios` listesine ve `answer`'a ekle; yanıt ve hata gerçek API'nin biçiminde olur.
+2. Döngü davranışını `internal/llm/runner_test.go`'da, uç davranışını `internal/api/segment_test.go`'da sına; `docs/api.md` ve README'deki listeyi güncelle.
 
 **Yeni make hedefi**
 1. Makefile'a `hedef: ## İngilizce açıklama` biçiminde ekle (GNU Make 3.81 uyumlu: `.ONESHELL`, `$(file)`, `!=` yok).

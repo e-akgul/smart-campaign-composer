@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"scc/internal/apperr"
+	"scc/internal/llm"
 	"scc/internal/segment"
 )
 
@@ -26,6 +28,7 @@ type Campaign struct {
 	ApprovedVersion  *int       `json:"-"`
 	ApprovedAt       *time.Time `json:"-"`
 	GenLeaseUntil    *time.Time `json:"-"`
+	GenInProgress    bool       `json:"-"`
 	SendStartedAt    *time.Time `json:"send_started_at"`
 	CompletedAt      *time.Time `json:"completed_at"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -40,7 +43,7 @@ type Query interface {
 
 const campaignColumns = `id::text, brief, channels, cta_url, status, version, segment_version_id::text,
 	content_version_id::text, approved_version, approved_at, gen_lease_until, send_started_at, completed_at,
-	created_at, updated_at`
+	created_at, updated_at, coalesce(gen_lease_until > clock.app_now(), false)`
 
 func scanCampaign(row pgx.Row) (Campaign, error) {
 	var (
@@ -49,7 +52,7 @@ func scanCampaign(row pgx.Row) (Campaign, error) {
 	)
 	err := row.Scan(&c.ID, &c.Brief, &c.Channels, &c.CTAURL, &status, &c.Version, &c.SegmentVersionID,
 		&c.ContentVersionID, &c.ApprovedVersion, &c.ApprovedAt, &c.GenLeaseUntil, &c.SendStartedAt, &c.CompletedAt,
-		&c.CreatedAt, &c.UpdatedAt)
+		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress)
 	c.Status = Status(status)
 	return c, err
 }
@@ -95,21 +98,45 @@ func setSegmentVersion(id string) assign { return assign{"segment_version_id", i
 // that allows editing. The version goes up, the status becomes draft and any
 // approval is dropped (S5, S6).
 func edit(ctx context.Context, tx pgx.Tx, id string, version int, changes []assign) (Campaign, error) {
+	return update(ctx, tx, id, version, "", changes)
+}
+
+// editLeased is edit for the result of an LLM generation: the row must also
+// still carry the generation's lease token, and the lease is released in the
+// same statement.
+func editLeased(ctx context.Context, tx pgx.Tx, id string, version int, token string, changes []assign) (Campaign, error) {
+	return update(ctx, tx, id, version, token, changes)
+}
+
+func update(ctx context.Context, tx pgx.Tx, id string, version int, token string, changes []assign) (Campaign, error) {
 	args := []any{id, version, fromStates(Edit), string(Target(Edit))}
-	set := ""
+	set, where := "", ""
 	for _, a := range changes {
 		args = append(args, a.value)
 		set += a.column + " = $" + strconv.Itoa(len(args)) + ", "
+	}
+	if token != "" {
+		args = append(args, token)
+		set += "gen_lease_token = NULL, gen_lease_until = NULL, "
+		where = " AND gen_lease_token = $" + strconv.Itoa(len(args))
 	}
 	sql := "UPDATE campaigns SET " + set + `version = version + 1, status = $4,
 		approved_version = NULL, approved_segment_version_id = NULL, approved_content_version_id = NULL,
 		approved_channels = NULL, approved_sms_footer = NULL, approved_digest = NULL, accepted_warnings = NULL,
 		approved_by = NULL, approved_at = NULL, approval_note = NULL, updated_at = clock.app_now()
-		WHERE id = $1 AND version = $2 AND status = ANY($3::text[])
+		WHERE id = $1 AND version = $2 AND status = ANY($3::text[])` + where + `
 		RETURNING ` + campaignColumns
 	c, err := scanCampaign(tx.QueryRow(ctx, sql, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Campaign{}, diagnose(ctx, tx, id, version, Edit)
+		if err := diagnose(ctx, tx, id, version, Edit); err != nil {
+			return Campaign{}, err
+		}
+		if token != "" {
+			// Version and status match: the lease was lost (it expired
+			// and another generation took it).
+			return Campaign{}, apperr.New(apperr.GenerationInProgress, "another generation holds the campaign")
+		}
+		return Campaign{}, apperr.New(apperr.VersionConflict, "the campaign changed since it was read")
 	}
 	if err != nil {
 		return Campaign{}, fmt.Errorf("edit campaign: %w", err)
@@ -117,8 +144,42 @@ func edit(ctx context.Context, tx pgx.Tx, id string, version int, changes []assi
 	return c, nil
 }
 
+// acquireLease takes the generation lease (R33d) at the version the client
+// saw, if the status allows editing and no live lease exists. It returns the
+// brief the generation works on.
+func acquireLease(ctx context.Context, q Query, id string, version int, token string) (string, error) {
+	var brief string
+	err := q.QueryRow(ctx, `UPDATE campaigns
+		SET gen_lease_token = $3, gen_lease_until = clock.app_now() + make_interval(secs => $4)
+		WHERE id = $1 AND version = $2 AND status = ANY($5::text[])
+		  AND (gen_lease_until IS NULL OR gen_lease_until <= clock.app_now())
+		RETURNING brief`, id, version, token, LeaseDuration, fromStates(Edit)).Scan(&brief)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := diagnose(ctx, q, id, version, Edit); err != nil {
+			return "", err
+		}
+		return "", apperr.New(apperr.GenerationInProgress, "a generation is already running for this campaign")
+	}
+	if err != nil {
+		return "", fmt.Errorf("acquire generation lease: %w", err)
+	}
+	return brief, nil
+}
+
+// releaseLease frees the lease if this generation still holds it.
+func releaseLease(ctx context.Context, q Query, id, token string) error {
+	var released string
+	err := q.QueryRow(ctx, `UPDATE campaigns SET gen_lease_token = NULL, gen_lease_until = NULL
+		WHERE id = $1 AND gen_lease_token = $2 RETURNING id::text`, id, token).Scan(&released)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("release generation lease: %w", err)
+	}
+	return nil
+}
+
 // diagnose explains a CAS miss: unknown campaign, stale version (S7) or a
-// status that does not allow the action (R34b).
+// status that does not allow the action (R34b). It returns nil when version
+// and status match, i.e. another condition of the CAS failed.
 func diagnose(ctx context.Context, q Query, id string, version int, a Action) error {
 	var (
 		current int
@@ -135,8 +196,11 @@ func diagnose(ctx context.Context, q Query, id string, version int, a Action) er
 		return apperr.New(apperr.VersionConflict, "the campaign changed since it was read").
 			With("current_version", current).With("status", status)
 	}
-	return apperr.New(apperr.InvalidTransition, "the action is not allowed in this status").
-		With("status", status).With("action", string(a))
+	if !Allowed(Status(status), a) {
+		return apperr.New(apperr.InvalidTransition, "the action is not allowed in this status").
+			With("status", status).With("action", string(a))
+	}
+	return nil
 }
 
 // SegmentVersion is one immutable segment_versions row.
@@ -148,6 +212,7 @@ type SegmentVersion struct {
 	Rule      segment.Rule      `json:"rule"`
 	Counts    segment.Counts    `json:"counts"`
 	Warnings  []segment.Warning `json:"warnings"`
+	LLM       *LLMInfo          `json:"llm,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
 }
 
@@ -167,15 +232,115 @@ func insertSegmentVersion(ctx context.Context, tx pgx.Tx, campaignID string, v *
 }
 
 func getSegmentVersion(ctx context.Context, q Query, id string) (SegmentVersion, error) {
-	var v SegmentVersion
+	var (
+		v                            SegmentVersion
+		attempt                      *int
+		provider, model, servedModel *string
+		fallbackUsed                 *bool
+	)
 	err := q.QueryRow(ctx,
-		`SELECT id::text, seq, source, llm_call_id::text, rule, counts, warnings, created_at
-		 FROM segment_versions WHERE id = $1`, id).
-		Scan(&v.ID, &v.Seq, &v.Source, &v.LLMCallID, &v.Rule, &v.Counts, &v.Warnings, &v.CreatedAt)
+		`SELECT sv.id::text, sv.seq, sv.source, sv.llm_call_id::text, sv.rule, sv.counts, sv.warnings, sv.created_at,
+		        lc.attempt, lc.provider, lc.model, lc.served_model, lc.fallback_used
+		 FROM segment_versions sv LEFT JOIN llm_calls lc ON lc.id = sv.llm_call_id
+		 WHERE sv.id = $1`, id).
+		Scan(&v.ID, &v.Seq, &v.Source, &v.LLMCallID, &v.Rule, &v.Counts, &v.Warnings, &v.CreatedAt,
+			&attempt, &provider, &model, &servedModel, &fallbackUsed)
 	if err != nil {
 		return SegmentVersion{}, fmt.Errorf("read segment version: %w", err)
 	}
+	if attempt != nil {
+		// The accepted call is the run's last: its number is the attempt count.
+		v.LLM = &LLMInfo{Attempts: *attempt, Provider: deref(provider), Model: deref(model),
+			ServedModel: deref(servedModel), FallbackUsed: fallbackUsed != nil && *fallbackUsed}
+	}
 	return v, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// insertLLMCall records one LLM attempt (R32). Only the raw output, never a
+// prompt with personal data, is stored; the output is data for audit. Text
+// from the model or the API may carry U+0000, which Postgres text and jsonb
+// cannot store: it becomes U+FFFD, so the record never fails on it.
+func insertLLMCall(ctx context.Context, q Query, campaignID string, a llm.Attempt) error {
+	var issues any
+	if len(a.Issues) > 0 {
+		clean := make([]map[string]any, len(a.Issues))
+		for i, is := range a.Issues {
+			m := map[string]any{"path": noNUL(is.Path), "code": is.Code}
+			if len(is.Params) > 0 {
+				m["params"] = scrubNUL(is.Params)
+			}
+			clean[i] = m
+		}
+		issues = clean
+	}
+	a.RawOutput, a.ServedModel, a.StopReason = noNUL(a.RawOutput), noNUL(a.ServedModel), noNUL(a.StopReason)
+	a.RefusalCategory, a.ErrorCode = noNUL(a.RefusalCategory), noNUL(a.ErrorCode)
+	var id string
+	err := q.QueryRow(ctx, `INSERT INTO llm_calls (id, campaign_id, step, run_id, attempt, kind, provider, prompt_version,
+			model, served_model, fallback_used, effort, stream, latency_ms, http_status, input_tokens, output_tokens,
+			stop_reason, refusal_category, outcome, error_code, validation_errors, raw_output)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		RETURNING id::text`,
+		a.ID, campaignID, a.Step, a.RunID, a.Number, a.Kind, a.Provider, a.PromptVersion,
+		a.Model, nullable(a.ServedModel), a.FallbackUsed, a.Effort, a.Stream, a.Latency.Milliseconds(),
+		nullableInt(a.HTTPStatus), nullableInt(int(a.InputTokens)), nullableInt(int(a.OutputTokens)),
+		nullable(a.StopReason), nullable(a.RefusalCategory), a.Outcome, nullable(a.ErrorCode), issues,
+		nullable(a.RawOutput)).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("insert llm call: %w", err)
+	}
+	return nil
+}
+
+func noNUL(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }
+
+// scrubNUL applies noNUL to every string inside a decoded JSON value.
+func scrubNUL(v any) any {
+	switch t := v.(type) {
+	case string:
+		return noNUL(t)
+	case []string:
+		out := make([]string, len(t))
+		for i, s := range t {
+			out[i] = noNUL(s)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = scrubNUL(x)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[noNUL(k)] = scrubNUL(x)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func nullableInt(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
 }
 
 // Summary is one row of the campaign list.

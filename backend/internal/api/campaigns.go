@@ -45,6 +45,10 @@ var (
 		"type": "object", "additionalProperties": false, "minProperties": 1,
 		"properties": campaignProperties(),
 	})
+	// generateSchema: POST /segment takes no options yet; the body is {}.
+	generateSchema = mustSchema(map[string]any{
+		"type": "object", "additionalProperties": false, "properties": map[string]any{},
+	})
 )
 
 func (a *API) meta(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +58,7 @@ func (a *API) meta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"llm": map[string]any{"provider": string(a.llm.Provider), "reason": a.llm.Reason},
+		"llm": map[string]any{"provider": string(a.llm.Provider), "reason": a.llm.Reason, "model": a.model()},
 		"limits": map[string]any{
 			"brief_min": campaign.BriefMin, "brief_max": campaign.BriefMax,
 			"sms": 160, "email_subject": 80, "email_body": 5000,
@@ -163,6 +167,32 @@ func (a *API) patchCampaign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := a.campaigns.Patch(r.Context(), r.PathValue("id"), version, in)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeVersioned(w, http.StatusOK, d.Version, d)
+}
+
+// generateSegment asks the LLM for the rule of the campaign's brief (R2). The
+// version the client saw is required: a stale version is refused before any
+// LLM call (D13).
+func (a *API) generateSegment(w http.ResponseWriter, r *http.Request) {
+	version, err := ifMatch(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	body, err := readBody(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if err := decodeBody(body, generateSchema, &struct{}{}); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	d, err := a.campaigns.GenerateSegment(r.Context(), r.PathValue("id"), version)
 	if err != nil {
 		a.fail(w, r, err)
 		return

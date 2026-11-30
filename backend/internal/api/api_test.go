@@ -7,16 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"scc/internal/api"
-	"scc/internal/llmprovider"
 	"scc/internal/testdb"
 	"scc/internal/testkit"
 )
@@ -28,15 +24,13 @@ type server struct {
 
 func start(t *testing.T, d *testdb.DB) server {
 	t.Helper()
-	h := api.NewHandler(api.Deps{
-		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		DB:           d.App,
-		LLM:          llmprovider.Resolution{Provider: llmprovider.Mock, Reason: llmprovider.ReasonNoAPIKey},
-		LiveInterval: 20 * time.Millisecond,
-	})
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return server{t: t, base: srv.URL}
+	return startWith(t, d, testkit.Options{})
+}
+
+// startWith runs the api and mock-llm in process (testkit.StartStack).
+func startWith(t *testing.T, d *testdb.DB, o testkit.Options) server {
+	t.Helper()
+	return server{t: t, base: testkit.StartStack(t, d.App, o).URL}
 }
 
 func newKey() string {
@@ -125,6 +119,7 @@ func TestGateRefusesForeignAndMalformedRequests(t *testing.T) {
 		{"bad idempotency key", "POST", "/api/campaigns", brief, map[string]string{"Idempotency-Key": "short"}, 400, "IDEMPOTENCY_KEY_INVALID"},
 		{"body too large", "POST", "/api/campaigns", `{"brief":"` + strings.Repeat("a", 70<<10) + `"}`, nil, 413, "BODY_TOO_LARGE"},
 		{"duplicate key", "POST", "/api/campaigns", `{"brief":"aaaaaaaaaaaa","brief":"bbbbbbbbbbbb"}`, nil, 400, "INVALID_JSON"},
+		{"nul character", "POST", "/api/campaigns", `{"brief":"aaaaaaaaaaaa\u0000"}`, nil, 400, "INVALID_JSON"},
 		{"unknown field", "POST", "/api/campaigns", `{"brief":"aaaaaaaaaaaa","status":"sending"}`, nil, 422, "VALIDATION_FAILED"},
 		{"unknown channel", "POST", "/api/campaigns", `{"brief":"aaaaaaaaaaaa","channels":["push"]}`, nil, 422, "VALIDATION_FAILED"},
 		{"wrong method", "DELETE", "/api/campaigns", "", nil, 405, "METHOD_NOT_ALLOWED"},

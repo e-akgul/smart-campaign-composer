@@ -27,6 +27,14 @@ export const errorMessages: Record<string, string> = {
   SEGMENT_INVALID: 'Kitle kuralı geçersiz.',
   VERSION_CONFLICT: 'Kampanya siz bakarken değişti. Güncel hâlini yükleyip tekrar deneyin.',
   INVALID_TRANSITION: 'Kampanya bu durumdayken bu işlem yapılamaz.',
+  SEGMENT_UNINTERPRETABLE: 'Brief bir kitle kuralına çevrilemedi. Brief metnini düzenleyip tekrar deneyin.',
+  GENERATION_IN_PROGRESS: 'Bu kampanya için bir üretim zaten sürüyor. Bitince tekrar deneyin.',
+  LLM_OUTPUT_INVALID: 'Model geçerli bir sonuç üretemedi ({attempts} deneme).',
+  LLM_REFUSED: 'Model bu isteği yanıtlamadı. Brief metnini değiştirip tekrar deneyin.',
+  LLM_UNAVAILABLE: 'Dil modeli şu an yanıt vermiyor. Biraz sonra tekrar deneyin.',
+  LLM_TIMEOUT: 'Dil modeli zamanında yanıt vermedi. Tekrar deneyin.',
+  LLM_REQUEST_REJECTED: 'Dil modeli isteği kabul etmedi. Sorun sürerse yöneticinize bildirin.',
+  LLM_AUTH_FAILED: 'Dil modeli hesabına erişilemedi. Yöneticinize bildirin.',
 }
 
 // Field-level codes (error.errors[].code).
@@ -49,6 +57,8 @@ export const fieldMessages: Record<string, string> = {
   CONDITIONS_NOT_ALLOWED: 'Yorumlanamayan bir kuralda koşul olamaz.',
   REASON_MISSING: 'Kısa bir açıklama gerekli.',
   UNKNOWN_CITY: '"{value}" listede bir şehir değil.',
+  OUTPUT_TRUNCATED: 'Modelin yanıtı uzunluk sınırında kesildi.',
+  NUL_CHARACTER: 'Metin izin verilmeyen bir denetim karakteri içeriyor.',
 }
 
 function fill(template: string, params: Record<string, unknown> = {}): string {

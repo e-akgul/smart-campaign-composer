@@ -1,6 +1,6 @@
 // Turkish labels. The rule text is built from the validated rule and these
 // labels, never from LLM free text (R5a).
-import type { CampaignStatus, City, Condition } from '../api/types'
+import type { CampaignStatus, ChannelName, City, Condition, Rule, Warning } from '../api/types'
 
 export const statusLabels: Record<CampaignStatus, string> = {
   draft: 'Taslak',
@@ -45,4 +45,25 @@ export function conditionText(c: Condition, cities: City[]): string {
   }
   const label = countLabels[c.field] ?? c.field
   return `Son ${c.window_days ?? 0} günde ${label}: ${countText(c.op, c.value ?? 0)}`
+}
+
+/** Turkish text of an audience warning (R2c, R3e). */
+export function warningText(w: Warning): string {
+  const p = w.params ?? {}
+  if (w.code === 'UNMAPPED_CRITERIA') {
+    const items = Array.isArray(p.items) ? (p.items as unknown[]).map(String) : []
+    return `Brief'teki şu ölçütler kurala çevrilemedi; kitle bunlar olmadan hesaplandı: ${items.join(', ')}`
+  }
+  if (w.code === 'BROAD_AUDIENCE') {
+    return `Kural çok geniş: ${String(p.matched)} / ${String(p.total)} kişi eşleşiyor.`
+  }
+  return w.code
+}
+
+/** The channels a brief's hint asks for, or null when it names none. */
+export function hintChannels(hint: Rule['channel_hint']): ChannelName[] | null {
+  if (hint === 'sms') return ['sms']
+  if (hint === 'email') return ['email']
+  if (hint === 'both') return ['sms', 'email']
+  return null
 }

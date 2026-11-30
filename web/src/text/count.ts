@@ -3,6 +3,17 @@
 // units ("🌸".length is 2) and must not be used for limits. Both sides are
 // tested against src/shared/text-vectors.json.
 
+// White space as Go's unicode.IsSpace defines it (backend textx.TrimSpace):
+// String.prototype.trim also strips U+FEFF and keeps U+0085, so a brief near
+// a limit could get different verdicts on the two sides.
+const space = '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
+const edges = new RegExp(`^${space}+|${space}+$`, 'g')
+
+/** s without leading and trailing white space, as the backend trims it. */
+export function trimSpace(s: string): string {
+  return s.replace(edges, '')
+}
+
 /** Number of code points after NFC normalization. */
 export function countRunes(s: string): number {
   return [...s.normalize('NFC')].length

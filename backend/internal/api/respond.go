@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,7 +24,10 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apperr.Error
 	if !errors.As(err, &ae) {
 		var connErr *pgconn.ConnectError
-		if errors.As(err, &connErr) {
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			// The client went away; nobody reads this answer.
+			ae = apperr.New(apperr.Unavailable, "the request was canceled")
+		} else if errors.As(err, &connErr) {
 			ae = apperr.New(apperr.Unavailable, "the database is unavailable")
 		} else {
 			a.log.Error("request failed", "request_id", RequestID(r.Context()), "error", err.Error())

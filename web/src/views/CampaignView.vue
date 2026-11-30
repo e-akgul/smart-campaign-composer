@@ -3,15 +3,14 @@ import { computed, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
-import AudienceCounts from '../components/AudienceCounts.vue'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
-import RuleList from '../components/RuleList.vue'
+import SegmentPanel from '../components/SegmentPanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useCampaignStore, type CampaignChanges } from '../stores/campaign'
 import { useMetaStore } from '../stores/meta'
-import { countRunes } from '../text/count'
+import { countRunes, trimSpace } from '../text/count'
 
 const props = defineProps<{ id: string }>()
 const store = useCampaignStore()
@@ -39,7 +38,7 @@ watch(
 )
 
 const briefValid = computed(() => {
-  const n = countRunes(draftBrief.value.trim())
+  const n = countRunes(trimSpace(draftBrief.value))
   return n >= 10 && n <= 2000
 })
 
@@ -67,6 +66,7 @@ async function saveBrief() {
 }
 
 async function saveChannels(next: ChannelName[]) {
+  channels.value = [...next]
   if (!(await save({ channels: next })) && store.detail) channels.value = [...store.detail.channels]
 }
 
@@ -157,25 +157,10 @@ async function reload() {
         </p>
       </section>
 
-      <section class="card">
-        <h2>Kitle</h2>
-        <template v-if="store.detail.segment">
-          <RuleList
-            :rule="store.detail.segment.rule"
-            :cities="meta.meta?.cities ?? []"
-          />
-          <AudienceCounts
-            :counts="store.detail.segment.counts"
-            :channels="store.detail.channels"
-          />
-        </template>
-        <p
-          v-else
-          data-test="no-segment"
-        >
-          Bu kampanyanın kitle kuralı henüz yok.
-        </p>
-      </section>
+      <SegmentPanel
+        :busy="saving"
+        @apply-channels="saveChannels"
+      />
     </template>
   </main>
 </template>

@@ -20,6 +20,10 @@ func TestCheckRaw(t *testing.T) {
 		{"not utf8", "{\"a\":\"\xff\"}", jsonx.CodeInvalidUTF8, ""},
 		{"too deep", strings.Repeat("[", 40) + strings.Repeat("]", 40), jsonx.CodeTooDeep, ""},
 		{"escaped pointer", `{"a/b":1,"a/b":2}`, jsonx.CodeDuplicateKey, "/a~1b"},
+		// Postgres text and jsonb cannot hold U+0000 (an internal error later).
+		{"nul in a string", `{"a":["ok","x\u0000y"]}`, jsonx.CodeNULCharacter, "/a/1"},
+		{"nul in a key", `{"o":{"k\u0000":1}}`, jsonx.CodeNULCharacter, "/o"},
+		{"raw nul byte", "{\"a\":\"x\x00\"}", jsonx.CodeInvalidJSON, "/a"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			is := jsonx.CheckRaw([]byte(c.doc), 1024)

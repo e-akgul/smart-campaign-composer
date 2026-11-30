@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"scc/internal/config"
 	"scc/internal/db"
 	"scc/internal/httpx"
+	"scc/internal/llm"
 	"scc/internal/llmprovider"
 	"scc/internal/logx"
 	"scc/internal/migrateseed"
@@ -64,12 +66,17 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	llm, err := llmprovider.Resolve(env.String("LLM_PROVIDER"), env.String("ANTHROPIC_API_KEY"))
+	res, err := llmprovider.Resolve(env.String("LLM_PROVIDER"), env.String("ANTHROPIC_API_KEY"))
 	if err != nil {
 		log.Error("invalid LLM configuration", "error", err.Error())
 		return 1
 	}
-	log.Info("llm provider resolved", "llm_provider", string(llm.Provider), "reason", llm.Reason, "anthropic_api_key_set", llm.KeySet)
+	log.Info("llm provider resolved", "llm_provider", string(res.Provider), "reason", res.Reason, "anthropic_api_key_set", res.KeySet)
+	runner, err := newRunner(env, res)
+	if err != nil {
+		log.Error("invalid LLM configuration", "error", err.Error())
+		return 1
+	}
 
 	pool, err := db.NewPool(ctx, db.Compose(db.RoleApp, env.String("APP_DB_PASSWORD")), 10)
 	if err != nil {
@@ -78,11 +85,35 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer pool.Close()
 
-	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: llm}), log); err != nil {
+	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: res, Runner: runner}), log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}
 	return 0
+}
+
+// newRunner builds the LLM runner for the resolved provider. The mock gets a
+// fixed, non-secret key; the real key goes only to the Claude endpoint.
+func newRunner(env config.Env, res llmprovider.Resolution) (*llm.Runner, error) {
+	effort := env.String("LLM_EFFORT")
+	if !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) {
+		return nil, fmt.Errorf("invalid LLM_EFFORT %q: want low, medium, high, xhigh or max", effort)
+	}
+	fallback := env.String("LLM_REFUSAL_FALLBACK")
+	if fallback != "on" && fallback != "off" {
+		return nil, fmt.Errorf("invalid LLM_REFUSAL_FALLBACK %q: want on or off", fallback)
+	}
+	cfg := llm.ClientConfig{BaseURL: llm.MockBaseURL, APIKey: llm.MockAPIKey}
+	if res.Provider == llmprovider.Claude {
+		cfg = llm.ClientConfig{BaseURL: llm.ClaudeBaseURL, APIKey: env.String("ANTHROPIC_API_KEY")}
+	}
+	return llm.NewRunner(llm.Config{
+		Client:   llm.NewClient(cfg),
+		Provider: string(res.Provider),
+		Model:    env.String("LLM_MODEL"),
+		Effort:   effort,
+		Fallback: fallback == "on",
+	}), nil
 }
 
 func runWorker(ctx context.Context, stdout, stderr io.Writer) int {

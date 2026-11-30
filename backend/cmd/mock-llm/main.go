@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"scc/internal/config"
@@ -28,8 +29,15 @@ func run() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	scenario := env.String("MOCK_LLM_SCENARIO")
+	if !slices.Contains(mockllm.Scenarios, scenario) {
+		log.Error("invalid configuration", "error", "unknown MOCK_LLM_SCENARIO", "scenario", scenario)
+		return 1
+	}
+	log.Info("mock-llm scenario", "scenario", scenario)
 
-	if err := httpx.ListenAndServe(ctx, ":8080", mockllm.NewHandler(mockllm.Deps{Log: log}), log); err != nil {
+	h := mockllm.NewHandler(mockllm.Deps{Log: log, Scenario: scenario})
+	if err := httpx.ListenAndServe(ctx, ":8080", h, log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}

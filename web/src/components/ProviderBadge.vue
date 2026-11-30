@@ -19,6 +19,7 @@ const label = computed(() => {
     v-if="label"
     class="provider"
     :class="store.meta?.llm.provider"
+    :title="store.meta?.llm.model"
     data-test="provider"
   >
     LLM: {{ label }}

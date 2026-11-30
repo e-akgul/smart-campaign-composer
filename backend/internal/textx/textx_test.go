@@ -45,6 +45,11 @@ type vectors struct {
 		Input string
 		Key   string
 	}
+	Whitespace []struct {
+		Name   string
+		Input  string
+		Output string
+	}
 }
 
 const vectorsFile = "web/src/shared/text-vectors.json"
@@ -64,7 +69,7 @@ func loadVectors(t *testing.T) vectors {
 			if err := json.Unmarshal(raw, &v); err != nil {
 				t.Fatalf("%s: %v", vectorsFile, err)
 			}
-			if len(v.Count) == 0 || len(v.Limits) == 0 || len(v.SMS) == 0 || len(v.Fold) == 0 {
+			if len(v.Count) == 0 || len(v.Limits) == 0 || len(v.SMS) == 0 || len(v.Fold) == 0 || len(v.Whitespace) == 0 {
 				t.Fatalf("%s: a vector group is empty", vectorsFile)
 			}
 			return v
@@ -110,6 +115,11 @@ func TestSharedVectors(t *testing.T) {
 			t.Errorf("fold %q: %q, want %q", c.Input, got, c.Key)
 		}
 	}
+	for _, c := range v.Whitespace {
+		if got := textx.TrimSpace(c.Input); got != c.Output {
+			t.Errorf("trim %s: %q, want %q", c.Name, got, c.Output)
+		}
+	}
 }
 
 // The standard library's case rules are not Turkish: strings.ToUpper("i") is
@@ -142,5 +152,27 @@ func TestNFCIsAppliedBeforeCounting(t *testing.T) {
 	nfd := "ş"
 	if len([]rune(nfd)) != 2 || textx.Len(nfd) != 1 || textx.NFC(nfd) != "ş" {
 		t.Fatalf("NFD ş: runes=%d Len=%d NFC=%q", len([]rune(nfd)), textx.Len(nfd), textx.NFC(nfd))
+	}
+}
+
+func TestTruncateBytesKeepsCodePoints(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 3, "abc"},
+		{"abc", 2, "ab"},
+		{"şş", 3, "ş"}, // ş is 2 bytes: 3 bytes hold one
+		{"şş", 4, "şş"},
+		{"🌸a", 3, ""}, // the 4-byte emoji does not fit
+		{"a🌸", 4, "a"},
+		{"x", 0, ""},
+	} {
+		got := textx.TruncateBytes(c.in, c.max)
+		if got != c.want || len(got) > c.max {
+			t.Errorf("TruncateBytes(%q, %d) = %q, want %q", c.in, c.max, got, c.want)
+		}
 	}
 }

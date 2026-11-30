@@ -44,12 +44,17 @@ const (
 	CodeOutOfRange      = "OUT_OF_RANGE"
 	CodeNoMatchingShape = "NO_MATCHING_SHAPE"
 	CodeSchemaViolation = "SCHEMA_VIOLATION"
+	// CodeNULCharacter: a string carries U+0000, which Postgres text and
+	// jsonb cannot store; it is refused at the boundary instead of failing
+	// later as an internal error.
+	CodeNULCharacter = "NUL_CHARACTER"
 )
 
 const maxDepth = 32
 
 // CheckRaw rejects documents that are too large, not UTF-8, not exactly one
-// JSON value, nested too deeply or carrying a duplicate object key.
+// JSON value, nested too deeply, carrying a duplicate object key or a U+0000
+// character in a key or string.
 func CheckRaw(raw []byte, maxBytes int) *Issue {
 	if len(raw) > maxBytes {
 		return &Issue{Code: CodeTooLarge, Params: map[string]any{"max_bytes": maxBytes}}
@@ -76,6 +81,9 @@ func walk(dec *json.Decoder, path string, depth int) *Issue {
 	if err != nil {
 		return invalid(path, err)
 	}
+	if str, ok := tok.(string); ok && strings.IndexByte(str, 0) >= 0 {
+		return &Issue{Path: path, Code: CodeNULCharacter}
+	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
 		return nil
@@ -89,6 +97,10 @@ func walk(dec *json.Decoder, path string, depth int) *Issue {
 				return invalid(path, err)
 			}
 			key, _ := kt.(string)
+			if strings.IndexByte(key, 0) >= 0 {
+				// Reported at the object: the key itself cannot be a path.
+				return &Issue{Path: path, Code: CodeNULCharacter}
+			}
 			child := path + "/" + Escape(key)
 			if seen[key] {
 				return &Issue{Path: child, Code: CodeDuplicateKey}

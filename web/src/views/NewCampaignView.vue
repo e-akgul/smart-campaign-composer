@@ -7,7 +7,7 @@ import type { CampaignDetail, ChannelName } from '../api/types'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
-import { countRunes } from '../text/count'
+import { countRunes, trimSpace } from '../text/count'
 
 const router = useRouter()
 const brief = ref('')
@@ -25,7 +25,7 @@ watch([brief, channels, ctaURL], () => {
 })
 
 const valid = computed(() => {
-  const n = countRunes(brief.value.trim())
+  const n = countRunes(trimSpace(brief.value))
   return n >= 10 && n <= 2000 && channels.value.length > 0
 })
 
@@ -35,7 +35,7 @@ async function submit() {
   sending.value = true
   try {
     const body: Record<string, unknown> = { brief: brief.value, channels: channels.value }
-    if (ctaURL.value.trim()) body.cta_url = ctaURL.value.trim()
+    if (trimSpace(ctaURL.value)) body.cta_url = trimSpace(ctaURL.value)
     const r = await request<CampaignDetail>('/api/campaigns', { method: 'POST', body, idempotencyKey: key })
     await router.push(`/kampanyalar/${r.data.id}`)
   } catch (e) {

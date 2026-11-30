@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+
+import type { City, Condition, Rule } from '../api/types'
+import { languageLabels } from '../i18n/tr'
+
+// Corrects the values of the existing conditions (Y7): cities, languages,
+// counts and windows. Fields and operators stay; the backend validates the
+// result with the same validator as LLM output (R5c).
+const props = withDefaults(defineProps<{ rule: Rule; cities: City[]; disabled?: boolean }>(), { disabled: false })
+const emit = defineEmits<{ submit: [conditions: Condition[]]; cancel: [] }>()
+
+const draft = ref<Condition[]>(props.rule.conditions.map((c) => ({ ...c, values: c.values ? [...c.values] : undefined })))
+const countLabels: Record<string, string> = { cart_add_count: 'Sepete ekleme', purchase_count: 'Satın alma' }
+const opLabels: Record<string, string> = { gte: 'en az', lte: 'en fazla', eq: 'tam' }
+const languages = Object.keys(languageLabels)
+
+function toggle(c: Condition, value: string, on: boolean) {
+  const current = c.values ?? []
+  c.values = on ? [...current, value] : current.filter((v) => v !== value)
+}
+
+function submit() {
+  emit('submit', draft.value.map((c) => ({ ...c })))
+}
+</script>
+
+<template>
+  <form
+    class="form"
+    data-test="value-form"
+    @submit.prevent="submit"
+  >
+    <fieldset
+      v-for="(c, i) in draft"
+      :key="i"
+    >
+      <template v-if="c.field === 'city'">
+        <legend>Şehir {{ c.op === 'not_in' ? '(bu şehirler dışında)' : '' }}</legend>
+        <label
+          v-for="city in cities"
+          :key="city.code"
+          class="option"
+        >
+          <input
+            type="checkbox"
+            :checked="c.values?.includes(city.code)"
+            :disabled="disabled"
+            :data-test="`city-${i}-${city.code}`"
+            @change="toggle(c, city.code, ($event.target as HTMLInputElement).checked)"
+          >
+          {{ city.display }}
+        </label>
+      </template>
+      <template v-else-if="c.field === 'language'">
+        <legend>Dil</legend>
+        <label
+          v-for="lang in languages"
+          :key="lang"
+          class="option"
+        >
+          <input
+            type="checkbox"
+            :checked="c.values?.includes(lang)"
+            :disabled="disabled"
+            @change="toggle(c, lang, ($event.target as HTMLInputElement).checked)"
+          >
+          {{ languageLabels[lang] }}
+        </label>
+      </template>
+      <template v-else>
+        <legend>{{ countLabels[c.field] ?? c.field }}</legend>
+        <label>
+          Son
+          <input
+            v-model.number="c.window_days"
+            type="number"
+            min="1"
+            max="365"
+            :disabled="disabled"
+            :data-test="`window-${i}`"
+          >
+          gün
+        </label>
+        <label>
+          {{ opLabels[c.op] ?? c.op }}
+          <input
+            v-model.number="c.value"
+            type="number"
+            min="0"
+            max="1000"
+            :disabled="disabled"
+            :data-test="`value-${i}`"
+          >
+          kez
+        </label>
+      </template>
+    </fieldset>
+    <div class="actions">
+      <button
+        type="submit"
+        :disabled="disabled"
+        data-test="save-values"
+      >
+        Değerleri kaydet
+      </button>
+      <button
+        type="button"
+        :disabled="disabled"
+        @click="emit('cancel')"
+      >
+        Vazgeç
+      </button>
+    </div>
+  </form>
+</template>
+
+<style scoped>
+.form {
+  display: grid;
+  gap: 0.6rem;
+}
+fieldset {
+  border: 1px solid #e4e7eb;
+  border-radius: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  align-items: center;
+}
+legend {
+  font-weight: 600;
+}
+input[type='number'] {
+  width: 5rem;
+}
+.actions {
+  display: flex;
+  gap: 0.6rem;
+}
+</style>

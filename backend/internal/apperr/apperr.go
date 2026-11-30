@@ -90,6 +90,18 @@ const (
 	InvalidTransition = "INVALID_TRANSITION"
 )
 
+// LLM step codes (D6, R25, R26).
+const (
+	SegmentUninterpretable = "SEGMENT_UNINTERPRETABLE"
+	GenerationInProgress   = "GENERATION_IN_PROGRESS"
+	LLMOutputInvalid       = "LLM_OUTPUT_INVALID"
+	LLMRefused             = "LLM_REFUSED"
+	LLMUnavailable         = "LLM_UNAVAILABLE"
+	LLMTimeout             = "LLM_TIMEOUT"
+	LLMRequestRejected     = "LLM_REQUEST_REJECTED"
+	LLMAuthFailed          = "LLM_AUTH_FAILED"
+)
+
 var statuses = map[string]int{
 	HostNotAllowed:         http.StatusForbidden,
 	OriginNotAllowed:       http.StatusForbidden,
@@ -115,6 +127,15 @@ var statuses = map[string]int{
 	SegmentInvalid:    http.StatusUnprocessableEntity,
 	VersionConflict:   http.StatusConflict,
 	InvalidTransition: http.StatusConflict,
+
+	SegmentUninterpretable: http.StatusUnprocessableEntity,
+	GenerationInProgress:   http.StatusConflict,
+	LLMOutputInvalid:       http.StatusUnprocessableEntity,
+	LLMRefused:             http.StatusUnprocessableEntity,
+	LLMUnavailable:         http.StatusServiceUnavailable,
+	LLMTimeout:             http.StatusGatewayTimeout,
+	LLMRequestRejected:     http.StatusBadGateway,
+	LLMAuthFailed:          http.StatusBadGateway,
 }
 
 // FieldCodes are the codes that appear in Error.Fields (from jsonx and the
@@ -125,6 +146,7 @@ var FieldCodes = []string{
 	"NO_MATCHING_SHAPE", "SCHEMA_VIOLATION",
 	"SEGMENT_EMPTY", "DUPLICATE_CONDITION", "CONDITION_ALWAYS_TRUE", "CONDITIONS_NOT_ALLOWED",
 	"REASON_MISSING", "UNKNOWN_CITY",
+	"OUTPUT_TRUNCATED", "NUL_CHARACTER",
 }
 
 // Codes returns every top-level code, sorted.

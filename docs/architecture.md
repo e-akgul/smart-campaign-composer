@@ -67,11 +67,11 @@ flowchart TB
 Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olayları) [api.md](api.md)'de; kararları D19'da.
 
 1. **Brief:** `POST /api/campaigns` (`Idempotency-Key` ile) → API doğrular, kampanyayı `draft` olarak kaydeder.
-2. **Segment:** `POST /api/campaigns/{id}/segment` (`If-Match`) → API, LLM'den stream'siz yapılandırılmış çıktı ister. Çıktı şu sırayla işlenir:
+2. **Segment:** `POST /api/campaigns/{id}/segment` (`If-Match`) → kampanya başına üretim kirası tek bir koşullu UPDATE'le alınır (sürüm, düzenlenebilir durum, boş kira; 120 sn). API, transaction açık tutmadan LLM'den stream'siz yapılandırılmış çıktı ister (D20). Çıktı şu sırayla işlenir:
    - Ham bayt JSON şemaya göre, ardından anlamsal olarak doğrulanır; gerekirse onarılır.
    - `status = uninterpretable` ise onarım denenmez, sürüm yazılmaz; arayüz nedeni gösterir (R2d).
    - Değerler kanonikleştirilir, kural derlenir.
-   - Kanal bazında sayılır; yeni bir segment sürümü yazılır.
+   - Kanal bazında sayılır; yeni segment sürümü, sürüm ve kira token'ıyla tek bir CAS'la yazılır ve kira aynı ifadede bırakılır. Hata ya da "yorumlanamadı" sonucunda yalnızca kira bırakılır.
 3. **İçerik:** `POST /api/campaigns/{id}/content` (`If-Match`; yanıt SSE, `fetch` ile okunur). Kampanya başına üretim kirası alınır; ardından:
    - LLM stream ile çağrılır. Akan JSON artımlı ayrıştırılır ve alan parçaları `field_delta` olayı olarak iletilir.
    - Stream bitince doğrulama yapılır: render edilmiş limitler, değişkenler, doğruluk uyarıları. Gerekirse en fazla 2 onarım; adım başına toplam en fazla 5 LLM çağrısı (D6).
@@ -438,7 +438,7 @@ stateDiagram-v2
 
 | Nokta | Olası hata | Nasıl ele alınır |
 |---|---|---|
-| LLM | Zaman aşımı, 429/529, `refusal`, geçersiz ya da kesik JSON, yorumlanamayan brief | Zaman aşımları; kendi retry'ımız ≤ 2 (`retry-after`'a uyar); onarım ≤ 2; adım başına toplam ≤ 5 çağrı. `max_tokens` geçersiz sayılır, `refusal` durdurur, `uninterpretable` onarılmaz. Kampanya önceki tutarlı durumunda kalır (R24–R26, R2d). |
+| LLM | Zaman aşımı, 429/529, `refusal`, geçersiz ya da kesik JSON, yorumlanamayan brief | Zaman aşımları: çağrı 30 sn, adım 100 sn; üretim kirası 120 sn. Kendi retry'ımız ≤ 2 (`retry-after`'a uyar, kırpmaz; adımın kalanına sığmıyorsa adım biter; zamanlayıcıyla bekler); onarım ≤ 2; adım başına toplam ≤ 5 çağrı. `max_tokens` geçersiz sayılır, `refusal` durdurur (yedek model açıksa önce o yanıtlar), `uninterpretable` onarılmaz. 400/401/403/404 denenmez. Her deneme `llm_calls`'a yazılır; kampanya önceki tutarlı durumunda kalır (R24–R26, R2d; D20). |
 | İçerik stream'i | Sekme kapanır; proxy tamponlar; düşünme ilk metni geciktirir | İstek bağlamı iptali LLM çağrısını durdurur, hiçbir şey kaydedilmez. nginx tamponlaması kapalı. İlk parça zamanlayıcısı metni değil, herhangi bir SSE olayını sayar (R7e, Y13). |
 | Postgres | Erişilemez | `/readyz` 503; worker'lar bekler. Sonuç yazımı kira bitene kadar yeniden denenir; bitince mesaj geri alınıp idempotent biçimde yeniden gönderilir (R35e). |
 | Takılan (zombi) worker | Kirası dolan worker uyanıp daha yeni bir sonucu ezer | Her sonuç yazımı `WHERE lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır. Metrikler commit'ten sonra artar. |
@@ -485,7 +485,7 @@ flowchart LR
 |---|---|---|
 | Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar ve API hiçbir ön kontrole izin vermez. `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` olmalı (nginx `Host`'u portuyla iletir). | R36d; `TestGateRefusesForeignAndMalformedRequests`, api-smoke |
 | DNS rebinding | `Host` başlığı izin listesi | Olumsuz test |
-| Büyük ya da hileli JSON | Gövde boyut sınırı; yinelenen anahtar kontrolü; bilinmeyen alan reddi; JSON Schema; Go'da anlamsal kurallar (D14) | R36b |
+| Büyük ya da hileli JSON | Gövde boyut sınırı; yinelenen anahtar kontrolü; metinlerde U+0000 reddi; bilinmeyen alan reddi; JSON Schema; Go'da anlamsal kurallar (D14) | R36b |
 | Geçersiz brief | 10–2.000 karakter, NFC; boş ya da yalnız boşluk reddedilir | R1 |
 | Segment değerleriyle SQL enjeksiyonu | Değerler alan kayıt defterinden geçer ve bağlı parametre olur; SQL parçaları yalnızca kayıt defterinden gelir | R3b |
 | XSS (brief, içerik, alıcı adı) | Her metin arayüzde metin olarak gösterilir, `v-html` yok; e-posta gövdesi düz metin (Y14) | R30b frontend testi |
@@ -500,7 +500,7 @@ flowchart LR
 | Giden | Kişisel verinin modele gitmesi | İstek yalnızca brief, şema ve izinli değer listelerini içerir; alıcı verisi hiç gitmez | R30d (mock'a giden istekte seed adresleri yok) |
 | Giden | Brief'te prompt injection ("izni yok say, herkese gönder") | Hiçbir garanti prompt'a dayanmaz: izin ve iletişim koşulları kanal katmanından gelir, DSL'de izin alanı yok, boş kural reddedilir | R30c |
 | Gelen | Şemaya uymayan, kesik ya da fazladan metin içeren çıktı | Ham bayt, JSON Schema, anlamsal kurallar; `max_tokens` geçersiz sayılır, `refusal` durdurur; onarım bütçeyle sınırlı | R24b fikstürleri |
-| Gelen | Çıktının kod gibi çalıştırılması | Çıktı yalnızca veridir; SQL, şablon ya da kod olarak çalıştırılmaz. Kural yalnızca kayıt defterindeki parçalarla derlenir | R30a, R3b |
+| Gelen | Çıktının kod gibi çalıştırılması | Çıktı yalnızca veridir; SQL, şablon ya da kod olarak çalıştırılmaz. Kural yalnızca kayıt defterindeki parçalarla derlenir. Şehir değerine SQL koyan çıktı (`İstanbul'; DROP TABLE users;--`) `UNKNOWN_CITY` ile reddedilir, derleyiciye ulaşmaz | R30a, R3b; `TestSQLInjectionInAGeneratedRuleIsRefused`, api-smoke |
 | Gelen | Uydurma rakam, kupon, URL ya da tarih | Doğruluk kontrolleri uyarı üretir ve onaydan önce açık kabul ister. CTA bağlantısı LLM'den değil kampanya alanından gelir (D15) | R12 |
 | Gelen | Şablon enjeksiyonu, bilinmeyen değişken | Beyaz listedeki değişkenler; bilinmeyen değişken hata; tek geçişli render | R10 |
 | Gelen | Yorumlanamayan brief için uydurma kural | `status = uninterpretable`; neden düz metin olarak ve uzunluğu sınırlı gösterilir | R2d, R29e |

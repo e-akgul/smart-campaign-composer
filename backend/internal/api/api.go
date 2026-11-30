@@ -14,6 +14,7 @@ import (
 	"scc/internal/campaign"
 	"scc/internal/httpx"
 	"scc/internal/live"
+	"scc/internal/llm"
 	"scc/internal/llmprovider"
 	"scc/internal/segment"
 )
@@ -23,6 +24,8 @@ type Deps struct {
 	Log *slog.Logger
 	DB  *pgxpool.Pool
 	LLM llmprovider.Resolution
+	// Runner calls the resolved LLM (mock-llm or Claude).
+	Runner *llm.Runner
 	// LiveInterval is the dashboard poll interval; 500 ms when zero (D7).
 	LiveInterval time.Duration
 }
@@ -32,6 +35,7 @@ type API struct {
 	log       *slog.Logger
 	db        *pgxpool.Pool
 	llm       llmprovider.Resolution
+	runner    *llm.Runner
 	catalog   *segment.Catalog
 	campaigns *campaign.Service
 	hub       *live.Hub
@@ -54,8 +58,9 @@ func NewHandler(d Deps) http.Handler {
 		log:       d.Log,
 		db:        d.DB,
 		llm:       d.LLM,
+		runner:    d.Runner,
 		catalog:   catalog,
-		campaigns: campaign.NewService(d.DB, catalog),
+		campaigns: campaign.NewService(d.DB, catalog, d.Runner),
 		hub:       live.NewHub(d.DB, interval, d.Log),
 	}
 
@@ -79,6 +84,7 @@ func (a *API) routes() []route {
 		{http.MethodPost, "/api/campaigns", a.createCampaign},
 		{http.MethodGet, "/api/campaigns/{id}", a.getCampaign},
 		{http.MethodPatch, "/api/campaigns/{id}", a.patchCampaign},
+		{http.MethodPost, "/api/campaigns/{id}/segment", a.generateSegment},
 		{http.MethodPut, "/api/campaigns/{id}/segment", a.putSegment},
 		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},
 		{http.MethodGet, "/api/campaigns/{id}/events", a.events},
@@ -120,4 +126,12 @@ func pathMatches(pattern, path string) bool {
 		}
 	}
 	return true
+}
+
+// model is the requested LLM model, shown next to the provider (R28g).
+func (a *API) model() string {
+	if a.runner == nil {
+		return ""
+	}
+	return a.runner.Model()
 }

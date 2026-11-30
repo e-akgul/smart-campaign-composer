@@ -64,6 +64,7 @@ services:
       target: mock-llm
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      MOCK_LLM_SCENARIO: ${MOCK_LLM_SCENARIO:-ok}
     networks: [core]
     healthcheck:
       <<: *healthcheck
@@ -96,6 +97,9 @@ services:
     environment:
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-demo-only-app-password}
       LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
+      LLM_EFFORT: ${LLM_EFFORT:-low}
+      LLM_REFUSAL_FALLBACK: ${LLM_REFUSAL_FALLBACK:-on}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:

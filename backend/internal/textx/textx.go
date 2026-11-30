@@ -47,6 +47,32 @@ func Truncate(s string, max int) string {
 	return s
 }
 
+// TrimSpace removes leading and trailing white space as Go's unicode.IsSpace
+// defines it: ASCII spaces, U+0085, U+00A0 and the Unicode White_Space
+// characters, but not U+FEFF or U+200B. The web client trims with the same
+// set (web/src/text/count.ts, shared vectors), so a brief near a limit gets
+// the same verdict on both sides.
+func TrimSpace(s string) string { return strings.TrimSpace(s) }
+
+// TruncateBytes cuts s to at most max bytes without splitting a code point;
+// it is for storage limits counted in bytes (e.g. an octet_length CHECK).
+func TruncateBytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	if max <= 0 {
+		return ""
+	}
+	cut := 0
+	for i := range s { // i is the start of a code point: a safe cut
+		if i > max {
+			break
+		}
+		cut = i
+	}
+	return s[:cut]
+}
+
 // LowerASCII lowercases only the ASCII letters A–Z. It is for ASCII-only
 // identifiers (log levels, e-mail addresses built from ASCII, domains).
 func LowerASCII(s string) string {

@@ -45,6 +45,15 @@ export interface Warning {
   params?: Record<string, unknown>
 }
 
+/** How an LLM-made version was produced (attempts include repairs). */
+export interface LLMInfo {
+  attempts: number
+  provider: 'mock' | 'claude'
+  model: string
+  served_model: string
+  fallback_used: boolean
+}
+
 export interface SegmentVersion {
   id: string
   seq: number
@@ -52,7 +61,15 @@ export interface SegmentVersion {
   rule: Rule
   counts: Counts
   warnings: Warning[]
+  llm?: LLMInfo
   created_at: string
+}
+
+/** The body of PUT /segment: values corrected by a person (Y7). */
+export interface SegmentInput {
+  conditions: Condition[]
+  unmapped: string[]
+  channel_hint: Rule['channel_hint']
 }
 
 export interface CampaignDetail {
@@ -84,7 +101,7 @@ export interface City {
 }
 
 export interface Meta {
-  llm: { provider: 'mock' | 'claude'; reason: string }
+  llm: { provider: 'mock' | 'claude'; reason: string; model: string }
   limits: { brief_min: number; brief_max: number; sms: number; email_subject: number; email_body: number }
   cities: City[]
   languages: string[]

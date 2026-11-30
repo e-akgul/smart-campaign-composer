@@ -29,19 +29,34 @@ expect() { # expect <name> <condition...>
 newkey() { od -An -N12 -tx1 /dev/urandom | tr -d ' \n'; }
 
 # call <method> <path> <body-file or -> [curl args...]: prints the status;
-# the body lands in $work/out, the headers in $work/headers.
+# the body lands in $work/out, the headers in $work/headers. max_time bounds
+# the request; an LLM step needs up to 100 s (D20), so its calls raise it.
+max_time=20
+llm_max_time=110
 call() {
 	method=$1 path=$2 body=$3
 	shift 3
 	if [ "$body" = "-" ]; then
-		curl -sS --max-time 20 -o "$work/out" -D "$work/headers" -w '%{http_code}' -X "$method" "$@" "$base$path"
+		curl -sS --max-time "$max_time" -o "$work/out" -D "$work/headers" -w '%{http_code}' -X "$method" "$@" "$base$path"
 	else
-		curl -sS --max-time 20 -o "$work/out" -D "$work/headers" -w '%{http_code}' -X "$method" \
+		curl -sS --max-time "$max_time" -o "$work/out" -D "$work/headers" -w '%{http_code}' -X "$method" \
 			-H 'Content-Type: application/json' -H "Idempotency-Key: $(newkey)" --data-binary "@$body" "$@" "$base$path"
 	fi
 }
 
 psql_at() { docker compose exec -T postgres psql -U scc_migrator -d scc -AtqF ' ' -v ON_ERROR_STOP=1 "$@"; }
+
+# sql <query> [name=value...]: runs a query read from stdin, so psql binds the
+# values as variables (:'name'); no value is pasted into the SQL text.
+sql() {
+	query=$1
+	shift
+	for kv in "$@"; do
+		set -- "$@" -v "$kv"
+		shift
+	done
+	printf '%s\n' "$query" | psql_at "$@"
+}
 
 cat >"$work/create.json" <<'EOF'
 {"brief": "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun."}
@@ -53,11 +68,23 @@ cat >"$work/rule.json" <<'EOF'
   {"field": "purchase_count", "op": "eq", "value": 0, "window_days": 30}
 ]}
 EOF
+cat >"$work/injection.json" <<'EOF'
+{"brief": "İstanbul'daki kullanıcılara indirim hatırlatması gönder [mock:sql_injection]"}
+EOF
 printf '{"channels":["sms","email"]}' >"$work/patch.json"
+printf '{}' >"$work/empty.json"
+# The agreed rule of the sample brief (Y2), compared as jsonb (R2b).
+want_rule='[{"field":"city","op":"in","values":["istanbul"]},{"field":"cart_add_count","op":"gte","value":1,"window_days":30},{"field":"purchase_count","op":"eq","value":0,"window_days":30}]'
 
-# 1. The SPA's view of the server (R28g).
+# 1. The SPA's view of the server (R28g). With the real Claude the exact
+# checks are skipped: its rule may differ, and the smoke makes one real call.
 code=$(call GET /api/meta -)
 expect "meta answers and names the LLM provider" sh -c "[ '$code' = 200 ] && grep -Eq '\"provider\":\"(mock|claude)\"' '$work/out'"
+provider=mock
+if grep -q '"provider":"claude"' "$work/out"; then
+	provider=claude
+	echo "note provider is claude: exact rule checks and mock scenarios are skipped"
+fi
 
 # 2. The request gate, through nginx (D10, R36b).
 code=$(call GET /api/meta - -H 'Host: evil.example')
@@ -88,14 +115,44 @@ expect "an edit with the current version succeeds" sh -c "[ '$code' = 200 ] && t
 code=$(call PATCH "/api/campaigns/$id" "$work/patch.json" -H 'If-Match: "1"')
 expect "an edit with a stale version is refused" sh -c "[ '$code' = 409 ] && grep -q VERSION_CONFLICT '$work/out'"
 
-# 5. The audience, compared with the reference query (R4b).
-code=$(call PUT "/api/campaigns/$id/segment" "$work/rule.json" -H 'If-Match: "2"')
-expect "the sample rule is accepted" sh -c "[ '$code' = 200 ]"
-got=$(psql_at -c "SELECT counts->'sms'->>'reachable', counts->'email'->>'reachable' FROM segment_versions WHERE campaign_id = '$id' ORDER BY seq DESC LIMIT 1")
+# 5. The LLM turns the brief into the audience rule (R2b); the counts equal
+# the reference query (R4b).
 want=$(psql_at <"$root/backend/internal/testkit/sample_brief.sql")
+latest="FROM segment_versions WHERE campaign_id = :'id' ORDER BY seq DESC LIMIT 1"
+max_time=$llm_max_time
+code=$(call POST "/api/campaigns/$id/segment" "$work/empty.json" -H 'If-Match: "2"')
+max_time=20
+expect "the LLM produces the audience rule" sh -c "[ '$code' = 200 ] && tr -d '\r' <'$work/headers' | grep -qix 'etag: \"3\"'"
+if [ "$provider" = mock ]; then
+	got=$(sql "SELECT (rule->'conditions') = :'want'::jsonb $latest" id="$id" want="$want_rule")
+	expect "the rule is the agreed one (Y2)" sh -c "[ '$got' = t ]"
+	got=$(sql "SELECT counts->'sms'->>'reachable', counts->'email'->>'reachable' $latest" id="$id")
+	expect "its counts equal the reference query ($want)" sh -c "[ -n '$want' ] && [ '$got' = '$want' ]"
+fi
+
+# 6. A person corrects the values (Y7): same validator, new version.
+code=$(call PUT "/api/campaigns/$id/segment" "$work/rule.json" -H 'If-Match: "3"')
+expect "the corrected rule is accepted" sh -c "[ '$code' = 200 ]"
+got=$(sql "SELECT counts->'sms'->>'reachable', counts->'email'->>'reachable' $latest" id="$id")
 expect "the counts equal the reference query ($want)" sh -c "[ -n '$want' ] && [ '$got' = '$want' ]"
 
-# 6. Live status, through nginx: the first snapshot arrives at once (R21b).
+# 7. A model that puts SQL into a rule value is refused by the validator; the
+# value never reaches SQL (R30a, R3b).
+if [ "$provider" = mock ]; then
+	users=$(sql "SELECT count(*) FROM users")
+	code=$(call POST /api/campaigns "$work/injection.json")
+	inj=$(tr -d '\r' <"$work/headers" | sed -n 's#^[Ll]ocation: /api/campaigns/\([0-9a-f-]\{36\}\)$#\1#p')
+	max_time=$llm_max_time
+	code=$(call POST "/api/campaigns/$inj/segment" "$work/empty.json" -H 'If-Match: "1"')
+	max_time=20
+	expect "SQL in a generated city value is refused (422 LLM_OUTPUT_INVALID, UNKNOWN_CITY)" sh -c \
+		"[ '$code' = 422 ] && grep -q LLM_OUTPUT_INVALID '$work/out' && grep -q UNKNOWN_CITY '$work/out' && grep -qF 'DROP TABLE users' '$work/out'"
+	after=$(sql "SELECT count(*) FROM users")
+	versions=$(sql "SELECT count(*) FROM segment_versions WHERE campaign_id = :'id'" id="$inj")
+	expect "users unchanged ($users), no segment version written" sh -c "[ -n '$users' ] && [ '$after' = '$users' ] && [ '$versions' = 0 ]"
+fi
+
+# 8. Live status, through nginx: the first snapshot arrives at once (R21b).
 curl -sN --max-time 3 "$base/api/campaigns/$id/events" >"$work/events" 2>/dev/null
 expect "the event stream sends a snapshot" grep -q '^event: snapshot' "$work/events"
 code=$(call GET "/api/campaigns/$id/stats" -)

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +16,7 @@ import (
 	"scc/internal/apperr"
 	"scc/internal/ids"
 	"scc/internal/jsonx"
+	"scc/internal/llm"
 	"scc/internal/segment"
 	"scc/internal/textx"
 )
@@ -31,11 +31,12 @@ const (
 type Service struct {
 	db      *pgxpool.Pool
 	catalog *segment.Catalog
+	runner  *llm.Runner
 }
 
-// NewService returns a service over db.
-func NewService(db *pgxpool.Pool, catalog *segment.Catalog) *Service {
-	return &Service{db: db, catalog: catalog}
+// NewService returns a service over db; runner calls the LLM.
+func NewService(db *pgxpool.Pool, catalog *segment.Catalog, runner *llm.Runner) *Service {
+	return &Service{db: db, catalog: catalog, runner: runner}
 }
 
 // Detail is the campaign as the UI shows it.
@@ -96,7 +97,7 @@ func (s *Service) detail(ctx context.Context, q Query, id string) (Detail, error
 		return Detail{}, err
 	}
 	d := Detail{Campaign: c}
-	d.Generation.InProgress = c.GenLeaseUntil != nil
+	d.Generation.InProgress = c.GenInProgress
 	if c.SegmentVersionID != nil {
 		v, err := getSegmentVersion(ctx, q, *c.SegmentVersionID)
 		if err != nil {
@@ -297,7 +298,7 @@ func decodeCursor(s string) (cursor, error) {
 // checkBrief normalizes (NFC, trimmed) and checks the length in code points
 // (R1, Y4).
 func checkBrief(s string) (string, error) {
-	brief := strings.TrimSpace(textx.NFC(s))
+	brief := textx.TrimSpace(textx.NFC(s))
 	n := textx.Len(brief)
 	switch {
 	case n == 0:
@@ -335,7 +336,7 @@ func checkCTA(in *string) (*string, error) {
 	if in == nil {
 		return nil, nil
 	}
-	v := strings.TrimSpace(textx.NFC(*in))
+	v := textx.TrimSpace(textx.NFC(*in))
 	if v == "" {
 		return nil, nil
 	}

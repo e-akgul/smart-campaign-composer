@@ -50,5 +50,15 @@
     { "input": "Gümüşhane", "key": "gumushane" },
     { "input": "İzmir", "key": "izmir" },
     { "input": "Sepete  ekleyip", "key": "sepete ekleyip" }
+  ],
+  "whitespace": [
+    { "name": "ascii_spaces_and_newlines", "input": " \t\nMerhaba dünya\r\n ", "output": "Merhaba dünya" },
+    { "name": "next_line_u0085_is_space", "input": "\u0085abc\u0085", "output": "abc" },
+    { "name": "no_break_and_ideographic_space", "input": "\u00a0abc\u3000", "output": "abc" },
+    { "name": "line_and_paragraph_separator", "input": "\u2028abc\u2029", "output": "abc" },
+    { "name": "byte_order_mark_is_not_space", "input": "\ufeffabc", "output": "\ufeffabc" },
+    { "name": "zero_width_space_is_not_space", "input": "\u200babc", "output": "\u200babc" },
+    { "name": "inner_space_kept", "input": "  a  b  ", "output": "a  b" },
+    { "name": "only_space", "input": " \u00a0\u2003 ", "output": "" }
   ]
 }
