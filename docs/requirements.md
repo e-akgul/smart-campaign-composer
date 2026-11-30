@@ -100,7 +100,7 @@ Bu belge kod ya da mimari seçimi içermez. Mimari ve teknik kararlar Faz 2'de v
 
 | ID | Tür | Gereksinim | Kabul kriteri (ölçülebilir) | Kaynak | Bayrak | Öncelik | Durum |
 |---|---|---|---|---|---|---|---|
-| R42 | NF | `docker compose up` ile tek komut kurulum, ek müdahale yok | (a) Temiz klonda, `.env` oluşturmadan, yalnızca `docker compose up` ile DB, migration, seed, API, worker, mock provider ve frontend ayağa kalkar; arm64 ve amd64'te; (b) uzun ömürlü servislerin hepsi healthy, migration/seed işi 0 koduyla biter; (c) frontend README'deki adreste açılır, örnek brief ile akış tamamlanır; (d) ikinci `up` seed'i çoğaltmaz; (e) ön koşullar ve asgari sürümler README'de; (f) portlar env ile değiştirilebilir | C §Teslim; ◆ "ek müdahale olmadan" ve `.env`'siz çalışma: B §Test | ◐ | MVP | kısmi |
+| R42 | NF | `docker compose up` ile tek komut kurulum, ek müdahale yok | (a) Temiz klonda, `.env` oluşturmadan, yalnızca `docker compose up` ile DB, migration, seed, API, worker, mock provider ve frontend ayağa kalkar; arm64 ve amd64'te; (b) uzun ömürlü servislerin hepsi healthy, migration/seed işi 0 koduyla biter; (c) frontend README'deki adreste açılır, örnek brief ile akış tamamlanır; (d) ikinci `up` seed'i çoğaltmaz; (e) ön koşullar ve asgari sürümler README'de; (f) portlar env ile değiştirilebilir | C §Teslim; ◆ "ek müdahale olmadan" ve `.env`'siz çalışma: B §Test | ◐ | MVP | tamam |
 | R43 | NF | `make test` | (a) Tek komut: backend birim ve entegrasyon, frontend birim, API düzeyi uçtan uca testler; (b) ön koşul Y22'ye göre; (c) key tanımsızken geçer; (d) başarı = exit 0, başarısızlık ≠ 0; (e) ardışık 3 koşuda aynı sonuç (kararsız test yok); (f) imajlar hazırken ≤ 5 dk | C §Teslim; B §Test | ◐ | MVP | tamam |
 | R44 | NF | Temel akış uçtan uca çalışır ve otomatik test edilir | ◆ Otomatik test: gerçek DB + kuyruk + mock LLM + mock provider ile brief → segment → içerik → onay → gönderim → `completed`; mesaj sayısı = erişilebilir kitle; yinelenen 0; izinsizlere 0; provider kaydındaki her SMS ≤ 160, her konu ≤ 80 karakter. Tarayıcı tabanlı E2E: R57 | C §Giriş ("uçtan uca bir sistem"); ◆ otomatik test: B §Güvenilirlik, §Test | ◐ | MVP | tamam |
 | R45 | NF | Olumsuz senaryo testleri | En az: geçersiz LLM çıktısı sınıfları (R24), segment enjeksiyonu (R3), limit aşımı (R8, R9), bilinmeyen değişken (R10), izinsiz alıcı (R6), sağlayıcı 5xx/429/zaman aşımı (R17), çökme (R35), eşzamanlı istek (R33), geçersiz durum geçişi (R34); ayrıca architecture.md §10'daki kayıp ve çift gönderim senaryolarının (S1–S39) her biri en az bir testle karşılanır; test adları senaryoyu anlatır | B §Test ("olumlu ve olumsuz senaryolar birlikte") | ◆ | MVP | açık |
@@ -401,7 +401,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | Kapanışta kalan bulgular Faz 5'e | Bu kayıt |
 | Çalışma `faz-4` dalında; master'a alınış kullanıcı kararı | Bu kayıt |
 
-**Kanıtlar** (kapanış düzeltmeleriyle aynı kod; aksi yazılmadıkça)
+**Kanıtlar** (kapanış düzeltmeleriyle aynı kod, `f7dcfd7`; aksi yazılmadıkça)
 
 | Kanıt | Sonuç |
 |---|---|
@@ -418,7 +418,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | Git geçmişinde env dosyası | yalnızca `.env.example` (R51b) |
 | Sürümler | yerel Docker Engine 29.9.3 (linux/arm64) ve Compose v5.7.1; CI ubuntu-24.04 runner |
 | Bağımsız denetim | requirements-auditor: Faz 4'ün R kimlikleri, alt madde düzeyinde. code-reviewer: M2, M3, M4 ve genişletmede birer koşu; kapanışta fazın 181 kod dosyası (kritik ve yüksek yok; 2 orta, 8 düşük) |
-| Temiz klon kontrolü | kapanış commit'inden sonra eklenecek (R42a, R42d, R49c) |
+| `scripts/clean-clone-check.sh` (arm64, `f7dcfd7`) | exit 0, 97 sn: `.env`'siz up, port 8099 (`WEB_PORT`), smoke 12/12 (6/6 healthy, migrate-seed 0, postgres'in host portu yok), yeniden başlatmada seed aynı (5.000 kullanıcı, 10.790 olay), klonda `make test`: 30 Go paketi ve 109 web testi (R42a, R42d, R42f, R49c) |
 
 **Durum güncellemesi**
 
@@ -453,7 +453,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | **R36** | kısmi | (b) her uç için olumsuz test; (c) lint ve TestCompiledSQLHoldsNoValues; (d) TestGateRefusesForeignAndMalformedRequests; (e) TestPersonalDataIsMasked. (a) imaj taraması, (f), (g) sonra. |
 | **R38** | kısmi | (b) kodda; log alanları ve `X-Request-ID` testsiz. |
 | **R39** | kısmi | (b) onay, gönder ve üretim düğmeleri testli; oluştur ve kaydet testsiz. Diğer alt maddeler sonra. |
-| **R42** | tamam (temiz klon geçerse) | (a) arm64 temiz klon ve amd64 CI; (b) 6/6 healthy; (c) örnek akış (api-smoke ve tarayıcı); (d) temiz klonda yeniden başlatma; (e) README; (f) `WEB_PORT`. |
+| **R42** | tamam | (a) arm64 temiz klon (`f7dcfd7`) ve amd64 CI; (b) 6/6 healthy, migrate-seed 0; (c) örnek akış (api-smoke ve tarayıcı); (d) temiz klonda yeniden başlatma, seed aynı; (e) README; (f) temiz klonda `WEB_PORT=8099`. |
 | **R43** | tamam | (a) backend, frontend ve API düzeyi uçtan uca test (R44) tek komutta; (b), (c), (d) Faz 3'teki kanıtlar; (e) üç ardışık koşu; (f) 83–88 sn. |
 | **R44** | tamam | TestSampleBriefEndToEnd: varsayılan hata enjeksiyonu altında `completed`, mesaj = kitle, çift 0, izinsize 0, SMS ≤ 160, konu ≤ 80, bayt bayt yeniden render, send-check. |
 | **R48** | kısmi | (a) M4 tarifleri ve docs-check. (b) ai-session-export hiç koşmadı. |
