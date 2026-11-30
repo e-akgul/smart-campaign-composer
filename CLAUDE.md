@@ -45,14 +45,15 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/api           istek kapısı (Host, Origin, JSON, Idempotency-Key, gövde sınırı), kampanya uçları, SSE
   internal/worker        worker'ın HTTP yüzeyi
   internal/apperr        hata kodu kayıt defteri ve HTTP durumları (Y24)
-  internal/jsonx         ham bayt kontrolleri, JSON Schema doğrulaması, Claude'a giden şemanın ayıklanması
+  internal/jsonx         ham bayt kontrolleri, JSON Schema doğrulaması, Claude'a giden şemanın ayıklanması, akan JSON'dan metin alanları (FieldStream)
   internal/segment       segment.v1: alan kayıt defteri, doğrulayıcı, derleyici (parametreli SQL), sayım
-  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis
+  internal/content       içerik: şablon ve değişkenler, tek geçişli render, en kötü durum ve sınırlar, R12 doğruluk uyarıları, abonelik bağlantısı
+  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis; kitle ve içerik üretimi, önizleme
   internal/idem, live, ids  Idempotency-Key kayıtları; durum anlık görüntüleri ve SSE hub'ı; UUID üretimi
   internal/mockprovider  mock sağlayıcının handler'ları
-  internal/mockllm       mock-llm: gerçek API'nin istek denetimleri, Türkçe beyin, `[mock:<senaryo>]` senaryoları
+  internal/mockllm       mock-llm: gerçek API'nin istek denetimleri, JSON ve SSE yanıtları, Türkçe kitle ve içerik beyni, `[mock:<senaryo>]` senaryoları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
-  internal/llm           Messages API istemcisi (Go SDK v2; ortamdan okumaz), adım döngüsü (retry, onarım, ≤ 5 çağrı), prompts/
+  internal/llm           Messages API istemcisi (Go SDK v2; ortamdan okumaz), adım döngüsü (retry, onarım, ≤ 5 çağrı), akışlı çağrı ve zamanlayıcıları (stream.go), prompts/
   internal/textx         NFC, rune sayımı, Türkçe harf katlama (FoldKey), SMS kodlama bilgisi
   internal/dbadmin       advisory lock, roller, DB yetkileri
   internal/migrations    goose SQL migration'ları (embed)
@@ -65,9 +66,9 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/skeleton      süreç içi uçtan uca iskelet testi
   internal/e2e           R44: örnek brief'in uçtan uca testi (StartStack); her kilometre taşında bir adım uzar
 web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
-  src/text               karakter sayacı ve SMS bilgisi (backend'deki textx ile aynı kurallar)
-  src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı) ve yanıt tipleri
-  src/i18n               Türkçe hata metinleri ve etiketler; kural metni kuraldan üretilir
+  src/text               karakter sayacı, en kötü durum uzunluğu ve SMS bilgisi (backend'deki textx ve content ile aynı kurallar)
+  src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı), yanıt tipleri, POST yanıtı SSE okuyucusu (sse.ts)
+  src/i18n               Türkçe hata ve uyarı metinleri, etiketler; kural metni kuraldan üretilir
   src/stores, src/views, src/components  Pinia store'ları, ekranlar, bileşenler
   src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
 scripts/                 smoke.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
@@ -162,11 +163,17 @@ Her değişiklikte geçerlidir; bir kuralı bozan değişiklik bitmiş sayılmaz
 
 **Yeni prompt sürümü**
 1. `backend/internal/llm/prompts/<adım>.vN.txt` yeni dosya olarak eklenir; eski sürüm değişmez (`llm_calls` her çağrıyı sürümüyle anar).
-2. `llm` paketine sürüm sabitini ekle, adımı (`campaign.SegmentStep`) ona geçir; golden request testi (`TestGoldenSegmentRequest`) yeni metni doğrular. Yayımlarken özetini `TestPublishedPromptsDoNotChange`'e ekle.
+2. `llm` paketine sürüm sabitini ekle, adımı (`campaign.SegmentStep` ya da `campaign.ContentStep`) ona geçir. Giden isteği segmentte golden request testi (`TestGoldenSegmentRequest`), içerikte `TestContentRequestCarriesToneAndNoPersonalData` doğrular. Yayımlarken özetini `TestPublishedPromptsDoNotChange`'e ekle.
 
 **Yeni mock-llm senaryosu**
-1. `backend/internal/mockllm/mockllm.go`: `Scenarios` listesine ve `answer`'a ekle; yanıt ve hata gerçek API'nin biçiminde olur.
-2. Döngü davranışını `internal/llm/runner_test.go`'da, uç davranışını `internal/api/segment_test.go`'da sına; `docs/api.md` ve README'deki listeyi güncelle.
+1. `backend/internal/mockllm/mockllm.go`: `Scenarios` listesine ve `plan`'a ekle (içerik metni `content.go`'daki beyinde); plan hem JSON hem SSE olarak yazılır, yanıt ve hata gerçek API'nin biçiminde olur.
+2. Döngü davranışını `internal/llm/runner_test.go`'da (akışlıysa `stream_test.go`), uç davranışını `internal/api/segment_test.go`'da ya da `content_test.go`'da sına; `docs/api.md` ve README'deki listeyi güncelle.
+
+**Yeni doğruluk kontrolü (R12)**
+1. `backend/internal/content/facts.go`: çıkarıcıyı Türkçe katlanmış metinde çalışan bir düzenli ifadeyle ve normalleştirilmiş anahtarla ekle; aynı değerin her yazımı aynı anahtarı vermeli. Sıra önemli: önce gelen çıkarıcı bulduğunu maskeler ("%12.5" tarih sayılmaz).
+2. `warnings.go`: türü bir uyarı koduna bağla (`codeOf`, `WarningCodes`).
+3. `web/src/i18n/tr.ts`'teki `contentWarningText`'e Türkçe satırı, `docs/api.md`'deki "İçerik uyarıları" tablosuna kodu ekle; `TestContentWarningsDocumented` üçünü karşılaştırır.
+4. Her yazım için brief'te var ve yok fikstürü (`TestFactsNotInTheBrief`); örnek brief'te uyarı 0 kalmalı (`TestSampleBriefHasNoFalseAlarm`). Yeni yanlış alarm riskini D22'nin "Bedel" maddesine yaz.
 
 **Yeni make hedefi**
 1. Makefile'a `hedef: ## İngilizce açıklama` biçiminde ekle (GNU Make 3.81 uyumlu: `.ONESHELL`, `$(file)`, `!=` yok).

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"scc/internal/apperr"
+	"scc/internal/content"
 	"scc/internal/ids"
 	"scc/internal/jsonx"
 	"scc/internal/llm"
@@ -29,14 +30,16 @@ const (
 
 // Service implements the campaign use cases behind the API.
 type Service struct {
-	db      *pgxpool.Pool
-	catalog *segment.Catalog
-	runner  *llm.Runner
+	db       *pgxpool.Pool
+	catalog  *segment.Catalog
+	runner   *llm.Runner
+	messages MessageConfig
 }
 
-// NewService returns a service over db; runner calls the LLM.
-func NewService(db *pgxpool.Pool, catalog *segment.Catalog, runner *llm.Runner) *Service {
-	return &Service{db: db, catalog: catalog, runner: runner}
+// NewService returns a service over db; runner calls the LLM, messages
+// configures rendering.
+func NewService(db *pgxpool.Pool, catalog *segment.Catalog, runner *llm.Runner, messages MessageConfig) *Service {
+	return &Service{db: db, catalog: catalog, runner: runner, messages: messages}
 }
 
 // Detail is the campaign as the UI shows it.
@@ -44,6 +47,8 @@ type Detail struct {
 	Campaign
 	Generation Generation      `json:"generation"`
 	Segment    *SegmentVersion `json:"segment"`
+	Content    *ContentVersion `json:"content"`
+	ContentEnv *ContentEnv     `json:"content_env"`
 }
 
 // Generation tells whether an LLM generation holds the campaign's lease.
@@ -98,12 +103,27 @@ func (s *Service) detail(ctx context.Context, q Query, id string) (Detail, error
 	}
 	d := Detail{Campaign: c}
 	d.Generation.InProgress = c.GenInProgress
+	var env content.Env
 	if c.SegmentVersionID != nil {
 		v, err := getSegmentVersion(ctx, q, *c.SegmentVersionID)
 		if err != nil {
 			return Detail{}, err
 		}
 		d.Segment = &v
+		if env, err = s.contentEnv(ctx, q, v.Rule); err != nil {
+			return Detail{}, err
+		}
+		d.ContentEnv = newContentEnv(env)
+	}
+	if c.ContentVersionID != nil {
+		cv, err := getContentVersion(ctx, q, *c.ContentVersionID)
+		if err != nil {
+			return Detail{}, err
+		}
+		// Warnings follow the current brief and link (R12, R13g).
+		cv.Warnings = content.Warnings(c.Brief, c.CTAURL, c.Channels, cv.Content)
+		cv.Lengths.SMS, cv.Lengths.Subject, cv.Lengths.Body = content.Lengths(cv.Content, env)
+		d.Content = &cv
 	}
 	return d, nil
 }
@@ -236,7 +256,26 @@ func segmentDocument(body []byte) ([]byte, error) {
 func Fields(issues []jsonx.Issue) []apperr.Field {
 	out := make([]apperr.Field, len(issues))
 	for i, is := range issues {
-		out[i] = apperr.Field{Path: is.Path, Code: is.Code, Params: is.Params}
+		out[i] = apperr.Field{Path: is.Path, Code: is.Code, Params: publicParams(is.Params)}
+	}
+	return out
+}
+
+// publicParams leaves out the free-text "detail" of a parser or schema
+// checker: it can quote the model's output without bound (R7c). The repair
+// prompt and llm_calls keep it.
+func publicParams(p map[string]any) map[string]any {
+	if _, ok := p["detail"]; !ok {
+		return p
+	}
+	out := make(map[string]any, len(p))
+	for k, v := range p {
+		if k != "detail" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

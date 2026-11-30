@@ -65,6 +65,7 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MOCK_LLM_SCENARIO: ${MOCK_LLM_SCENARIO:-ok}
+      MOCK_LLM_CHUNK_DELAY_MS: ${MOCK_LLM_CHUNK_DELAY_MS:-80}
     networks: [core]
     healthcheck:
       <<: *healthcheck
@@ -100,6 +101,9 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
       LLM_EFFORT: ${LLM_EFFORT:-low}
       LLM_REFUSAL_FALLBACK: ${LLM_REFUSAL_FALLBACK:-on}
+      SMS_FOOTER: ${SMS_FOOTER:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:8088}
+      UNSUBSCRIBE_HMAC_KEY: ${UNSUBSCRIBE_HMAC_KEY:-demo-only-unsubscribe-key}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:

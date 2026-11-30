@@ -113,6 +113,8 @@ curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' 
   --data-binary '{"channels": ["sms"]}'
 ```
 
+Kampanyanın içeriği varsa ayrıntıda `content` (üç metin şablonu, `warnings`, en kötü durum uzunlukları `lengths`, `digest`, LLM ürettiyse `llm`) ve kitlesi varsa `content_env` (SMS altbilgisi, değişkenler ve geri dönüş metinleri, kanal bazında kitlenin en uzun değerleri) bulunur. Düzenleyici sayaçları `content_env` ile sunucuyla aynı biçimde hesaplar. Uyarılar her okumada güncel brief'e ve kampanya bağlantısına göre yeniden hesaplanır.
+
 `segment.llm` yalnızca LLM'in ürettiği sürümlerde vardır: `attempts` onarımlar ve retry'lar dahil çağrı sayısı, `served_model` yanıtı veren model (sunucu tarafı yedek model devreye girdiyse onun adı, `fallback_used: true`). `generation.in_progress`, kampanya için bir LLM üretiminin kirası sürüyorsa `true`'dur (R33d).
 
 ### `POST /api/campaigns/{id}/segment`
@@ -149,7 +151,7 @@ Hatalarda kampanya değişmez ve kira bırakılır:
 
 Ham model çıktısı yanıtta yoktur; denetim için `llm_calls.raw_output`'ta veri olarak saklanır (R32).
 
-**Mock senaryoları (R29d):** Anahtar yokken yanıtları mock-llm verir. Brief'e eklenen `[mock:<senaryo>]` yönergesi, ya da varsayılan olarak `MOCK_LLM_SCENARIO`, mock'un davranışını seçer: `ok`, `invalid_json`, `invalid_json_once`, `markdown_fence`, `extra_text`, `empty`, `schema_violation`, `empty_rule`, `sql_injection`, `sql_injection_once`, `max_tokens`, `refusal`, `fallback`, `rate_limited`, `rate_limited_once`, `rate_limited_long`, `overloaded`, `server_error`, `flaky`, `slow`, `uninterpretable`. `_once` senaryoları her üretimin ilk çağrısını bozar; onarımı ya da retry'ı her seferinde canlı gösterir. `rate_limited_long` iki dakikalık `retry-after` verir: adım beklemeden 503 `LLM_UNAVAILABLE` ile biter. Bilinmeyen senaryo 502 `LLM_REQUEST_REJECTED` olarak döner.
+**Mock senaryoları (R29d):** Anahtar yokken yanıtları mock-llm verir. Brief'e eklenen `[mock:<senaryo>]` yönergesi, ya da varsayılan olarak `MOCK_LLM_SCENARIO`, mock'un davranışını seçer: `ok`, `invalid_json`, `invalid_json_once`, `markdown_fence`, `extra_text`, `empty`, `schema_violation`, `empty_rule`, `sql_injection`, `sql_injection_once`, `max_tokens`, `refusal`, `fallback`, `rate_limited`, `rate_limited_once`, `rate_limited_long`, `overloaded`, `server_error`, `flaky`, `slow`, `uninterpretable`. `_once` senaryoları her üretimin ilk çağrısını bozar; onarımı ya da retry'ı her seferinde canlı gösterir. `rate_limited_long` iki dakikalık `retry-after` verir: adım beklemeden 503 `LLM_UNAVAILABLE` ile biter. İçerik ve akış senaryoları `POST /content` bölümünde. Bilinmeyen senaryo 502 `LLM_REQUEST_REJECTED` olarak döner.
 
 ### `PUT /api/campaigns/{id}/segment`
 
@@ -166,6 +168,71 @@ Elle yazılan ya da düzeltilen kural (R5c, Y7; `If-Match` gerekli). LLM çıkt�
 - Alanlar: `city` (`in`, `not_in`; değerler şehir kodu ya da adı, Türkçe büyük/küçük harf farkı önemsiz), `language` (`in`; `tr`, `en`), `cart_add_count` ve `purchase_count` (`gte`, `lte`, `eq`; `value` 0–1.000; `window_days` 1–365, şimdiden geriye 24 saatlik günler).
 - Sınırlar: en fazla 20 koşul, her alan bir kez; koşulsuz kural ve `gte 0` gibi her zaman doğru koşul reddedilir (R3d).
 - Hata: 422 `SEGMENT_INVALID`, `errors[]` alan yollarıyla.
+
+### `POST /api/campaigns/{id}/content`
+
+SMS metnini, e-posta konusunu ve gövdesini LLM üretir; yanıt akar (R7; `If-Match` gerekli, gövde `{}`). Tarayıcı yanıtı `fetch` ile okur; EventSource kullanılmaz, çünkü kendiliğinden yeniden bağlanması ücretli bir çağrıyı yeniden başlatırdı. Bu yüzden akışta `retry:` satırı yoktur (D7, D23).
+
+- **Akıştan önce** reddedilen istekler normal JSON hata zarfıyla ve HTTP durumuyla döner: sürüm eski 409 `VERSION_CONFLICT`, başka bir üretim sürüyor 409 `GENERATION_IN_PROGRESS`, kitle yok 409 `SEGMENT_REQUIRED`. Bu durumlarda LLM çağrılmaz.
+- **Akış başlayınca** yanıt `200`, `Content-Type: text/event-stream`, `X-Accel-Buffering: no`. Olaylar:
+
+| Olay | Veri | Anlamı |
+|---|---|---|
+| `started` | `{campaign_id}` | Kira alındı; hemen gelir |
+| `attempt` | `{n, kind, wait_ms}` | `n`. çağrı başlıyor (`initial`, `retry`, `repair`); `n > 1` önceki taslağın atıldığını söyler |
+| `field_delta` | `{n, field, text}` | `field` (`sms_text`, `email_subject`, `email_body`) alanına eklenen metin; `n`'i eski olan parça yok sayılır |
+| `fallback` | `{n, served_model}` | Reddeden modelin yerine yedek model devam ediyor; taslak silinmez |
+| `draft_discarded` | `{n, reason, errors[]}` | Ekrandaki taslak kaydedilmeyecek: geçersiz, kesik, akış hatası ya da zaman aşımı. Ham çıktı yok: alan yolu, kod ve parametreler; ayrıştırıcının serbest metinli açıklaması (`detail`) gönderilmez, `llm_calls`'ta kalır |
+| `result` | kampanya ayrıntısı | Doğrulanmış içerik yeni sürüm olarak kaydedildi (`version` bir arttı) |
+| `error` | hata zarfının `error` alanı | Üretim bitti, hiçbir şey kaydedilmedi (R7d) |
+
+Sıra: `started`, sonra her çağrı için `attempt`, `field_delta`'lar ve gerekirse `fallback` ile `draft_discarded`; en sonda tam olarak bir `result` ya da `error`. 15 sn'de bir `: ping`. Akış son olay gelmeden koparsa arayüz `NETWORK` gösterir. "Tekrar dene" önce kampanyayı yeniden okur; sürüm çakışmasında ya da kopan akışın sonucu kaydedilmiş çıkarsa yeni üretim başlatmaz, yoksa okunan sürümle yeniden üretir. Sunucu kapanırken süren akış `error` `UNAVAILABLE` ile biter; istemci yeniden deneyebilir. İstemci giderse model çağrısı iptal edilir, deneme `canceled` olarak kaydedilir, kira bırakılır (R26e, Y13).
+
+```sh
+curl -sS -N -X POST "$BASE/api/campaigns/$ID/content" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')" -H 'If-Match: "3"' --data-binary '{}'
+```
+
+- **Doğrulama** (akış bitince; geçemeyen çıktı onarıma gider, R8c): şema; değişkenler yalnızca `{{first_name}}`, `{{last_name}}`, `{{city}}` (`{{ first_name }}` kabul edilir ve kanonik yazılır); sınırlar en kötü durumda: her değişken kitledeki en uzun değeriyle ya da daha uzunsa geri dönüş metniyle, SMS'e altbilgi de dahil (Y4, Y25). SMS ≤ 160, konu 1–80, gövde 1–5.000; gövde yazıldığı hâliyle de 5.000'e sığmalı. Boşluk kuralı render sonrası için de geçerlidir: yalnızca soyadından oluşan bir metin, soyadı olmayan alıcıya boş gideceği için `SMS_EMPTY`, `SUBJECT_EMPTY` ya da `BODY_EMPTY` alır. Ölçüm, saklanacak metin üzerinde yapılır (NFC, kenarları kırpılmış, konu tek satır); arayüzün sayaçları da aynı ölçümü yapar (ortak test vektörleri).
+- **Zaman aşımları** (R26a): ilk bayt 20 sn; ilk metin parçasından sonra iki bayt arası 15 sn (düşünme sessiz geçebilir, `ping` de etkinlik sayılır); çağrı başına toplam 90 sn; adım 100 sn.
+- **İçerik ve akış senaryoları** (mock): `wrong_discount` brief'teki indirim yerine %50 yazar (uyarılar `PERCENT_NOT_IN_BRIEF` ve `OFFER_MISSING`); `invented_link` gövdeye uydurma bir bağlantı ekler (`URL_NOT_IN_BRIEF`); `sms_too_long`, `sms_too_long_once` (onarım), `unknown_variable`; `stream_error`, `stream_error_once` (akış ortası hata, taslak atılır), `cut` (bağlantı `message_stop`'tan önce kopar), `slow_stream` (ilk bayt gecikir), `slow_thinking` (sessiz düşünme), `stall` (metin akarken susar), `ping_gap` (metin arasında yalnız `ping`). Akış senaryoları yalnızca akışlı çağrıyı etkiler; kitle adımı normal yanıt alır.
+
+### `PUT /api/campaigns/{id}/content`
+
+Elle yazılan ya da düzenlenen metinler (R11; `If-Match` gerekli). Üç alan da her zaman gönderilir. LLM çıktısıyla aynı kontrollerden geçer; geçersizse 422 `CONTENT_INVALID` ve alan hataları (`SMS_TOO_LONG` gibi). Sonuç yeni ve değişmez bir içerik sürümüdür; LLM'in ilk sürümü saklı kalır. İçerik için kitle gerekir (409 `SEGMENT_REQUIRED`).
+
+```json
+{ "sms_text": "{{first_name}}, sepetin %30 indirimle seni bekliyor.",
+  "email_subject": "{{first_name}}, sepetinde %30 indirim var",
+  "email_body": "Merhaba {{first_name}},\n\nSepetin seni bekliyor." }
+```
+
+### `GET /api/campaigns/{id}/preview?user_id=`
+
+Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş hâldir; `recipients` seçilebilecek ilk 20 alıcıdır (yalnızca ad ve soyad, adres yok); `user_id` verilirse `recipient` o kişiye gidecek metindir. SMS altbilgiyle, e-posta gövdesi kampanya bağlantısı ve abonelikten çıkma satırıyla birlikte gösterilir; `body_length` bu iki sistem satırını saymaz (R9e). Render tek geçişlidir; boş ya da süslü parantez içeren değer değişkenin geri dönüş metnini alır, böylece bir değer yanındaki parantezle de `{{` oluşturamaz (R10c, d, g). İçerik yoksa 409 `CONTENT_REQUIRED`; alıcı kitlede değilse 404.
+
+```json
+{ "worst_case": { "sms": "Ayşe Gülşen Şükriye Çağla Öykü Işıl Ecem, sepetindeki ürünler…", "sms_length": 119,
+                  "email_subject": "…", "email_body": "…\n\nBu e-postaları almak istemiyorsanız aboneliğinizden çıkabilirsiniz: http://127.0.0.1:8088/abonelik-iptal/…",
+                  "subject_length": 67, "body_length": 214 },
+  "recipient": null,
+  "recipients": [{ "id": 1, "first_name": "Selin", "last_name": "Aksoy" }] }
+```
+
+### İçerik uyarıları (R12, R9e)
+
+Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). Her uyarının `id`'si kararlıdır (`kod:alan:değer`), `params.field` ya da `params.channel` ve `params.value` taşır. Bir olgu brief'te aynı değerle geçiyorsa uyarı verilmez; kampanya bağlantısı (`cta_url`) brief'te verilmiş sayılır (D15).
+
+| Kod | Anlamı |
+|---|---|
+| `PERCENT_NOT_IN_BRIEF` | Brief'te olmayan yüzde. `%30`, `% 30`, `30%`, `30 %` ve `yüzde 30` aynı değerdir; Türkçe ekler (`%30'a`) ve ondalık virgül (`%7,5` = `7.5%`) tanınır. Yazıyla sayılar ("yüzde otuz") tanınmaz |
+| `AMOUNT_NOT_IN_BRIEF` | Brief'te olmayan tutar (`100 TL`, `₺100`, `100 lira` aynı; binlik nokta tanınır) |
+| `URL_NOT_IN_BRIEF` | Brief'te olmayan bağlantı (`https://`, `www.` ya da çıplak alan adı) |
+| `COUPON_NOT_IN_BRIEF` | Brief'te olmayan kupon kodu (`Kupon: YAZ30`, ya da harf ve rakam karışık, küçük harfsiz bir kod) |
+| `DATE_NOT_IN_BRIEF` | Brief'te olmayan tarih (`31 Aralık`, `31.12`, `31/12/2026` aynı) |
+| `DEADLINE_NOT_IN_BRIEF` | Brief'te olmayan son gün ifadesi (`son 3 gün`, `Son üç gün`, `bu hafta sonuna kadar`, `sadece bugün`, `yarına kadar`…) |
+| `OFFER_MISSING` | Brief'teki teklif (yüzde ya da tutar) açık bir kanalın metninde yok (`params.channel`) |
+| `UNSUBSCRIBE_TEXT` | Gövdede modelin yazdığı bir abonelikten çıkma ifadesi; gerçek satırı sistem ekler |
 
 ### `GET /api/campaigns/{id}/stats`
 
@@ -226,6 +293,9 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `LLM_TIMEOUT` | 504 | Çağrının ya da adımın süresi doldu |
 | `LLM_REQUEST_REJECTED` | 502 | LLM API'si isteği reddetti (400, 403, 404); yeniden denenmez |
 | `LLM_AUTH_FAILED` | 502 | LLM API anahtarı geçersiz (401); yeniden denenmez |
+| `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
+| `SEGMENT_REQUIRED` | 409 | İçerik üretmek için önce kitle gerekir |
+| `CONTENT_REQUIRED` | 409 | Önizleme için önce içerik gerekir |
 
 ### Alan kodları (`errors[].code`)
 
@@ -251,3 +321,11 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `UNKNOWN_CITY` | Şehir listede yok |
 | `OUTPUT_TRUNCATED` | Model çıktısı `max_tokens` sınırında kesildi; kısmi çıktı kullanılmaz |
 | `NUL_CHARACTER` | Metinde U+0000 var; veritabanı saklayamaz, sınırda reddedilir |
+| `SMS_EMPTY` | SMS metni boş ya da yalnızca soyadından oluşuyor (soyadı olmayan alıcıya boş gider) |
+| `SMS_TOO_LONG` | SMS en kötü durumda (en uzun değerler ve altbilgiyle) 160 karakteri aşıyor; `params.length`, `params.limit` |
+| `SUBJECT_EMPTY` | E-posta konusu boş ya da yalnızca soyadından oluşuyor |
+| `SUBJECT_TOO_LONG` | Konu en kötü durumda 80 karakteri aşıyor |
+| `BODY_EMPTY` | E-posta gövdesi boş ya da yalnızca soyadından oluşuyor |
+| `BODY_TOO_LONG` | Gövde en kötü durumda ya da yazıldığı hâliyle 5.000 karakteri aşıyor (sistemin eklediği satırlar hariç) |
+| `UNKNOWN_VARIABLE` | Beyaz listede olmayan değişken (`params.name`); geçerliler `first_name`, `last_name`, `city` |
+| `BROKEN_VARIABLE` | Bozuk değişken yazımı (`{{first_name}` gibi) |

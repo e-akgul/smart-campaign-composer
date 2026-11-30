@@ -67,3 +67,31 @@ export function hintChannels(hint: Rule['channel_hint']): ChannelName[] | null {
   if (hint === 'both') return ['sms', 'email']
   return null
 }
+
+export const fieldLabels: Record<string, string> = { sms_text: 'SMS', email_subject: 'Konu', email_body: 'Gövde' }
+
+/** Turkish text of a content warning (R12, R9e); values stay as written. */
+export function contentWarningText(w: Warning): string {
+  const p = w.params ?? {}
+  const where = fieldLabels[String(p.field)] ?? channelLabels[String(p.channel)] ?? ''
+  const value = String(p.value ?? '')
+  switch (w.code) {
+    case 'PERCENT_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir oran var: ${value}`
+    case 'AMOUNT_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir tutar var: ${value}`
+    case 'URL_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir bağlantı var: ${value}`
+    case 'COUPON_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir kupon kodu var: ${value}`
+    case 'DATE_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir tarih var: ${value}`
+    case 'DEADLINE_NOT_IN_BRIEF':
+      return `${where}: brief'te olmayan bir son gün ifadesi var: ${value}`
+    case 'OFFER_MISSING':
+      return `${where}: brief'teki teklif (${value}) bu kanalın metninde yok`
+    case 'UNSUBSCRIBE_TEXT':
+      return `${where}: abonelikten çıkma satırını sistem ekler; metindeki ifade: ${value}`
+  }
+  return w.code
+}

@@ -35,6 +35,9 @@ export const errorMessages: Record<string, string> = {
   LLM_TIMEOUT: 'Dil modeli zamanında yanıt vermedi. Tekrar deneyin.',
   LLM_REQUEST_REJECTED: 'Dil modeli isteği kabul etmedi. Sorun sürerse yöneticinize bildirin.',
   LLM_AUTH_FAILED: 'Dil modeli hesabına erişilemedi. Yöneticinize bildirin.',
+  CONTENT_INVALID: 'İçerik geçersiz.',
+  SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
+  CONTENT_REQUIRED: 'Önizleme için önce içerik üretin ya da yazın.',
 }
 
 // Field-level codes (error.errors[].code).
@@ -59,6 +62,14 @@ export const fieldMessages: Record<string, string> = {
   UNKNOWN_CITY: '"{value}" listede bir şehir değil.',
   OUTPUT_TRUNCATED: 'Modelin yanıtı uzunluk sınırında kesildi.',
   NUL_CHARACTER: 'Metin izin verilmeyen bir denetim karakteri içeriyor.',
+  SMS_EMPTY: 'SMS metni boş olamaz. Yalnızca soyadından oluşan bir metin de boş sayılır: soyadı olmayan alıcıya boş gider.',
+  SMS_TOO_LONG: 'SMS en kötü durumda {length} karakter; sınır {limit}.',
+  SUBJECT_EMPTY: 'E-posta konusu boş olamaz. Yalnızca soyadından oluşan bir konu da boş sayılır: soyadı olmayan alıcıya boş gider.',
+  SUBJECT_TOO_LONG: 'Konu en kötü durumda {length} karakter; sınır {limit}.',
+  BODY_EMPTY: 'E-posta gövdesi boş olamaz. Yalnızca soyadından oluşan bir gövde de boş sayılır: soyadı olmayan alıcıya boş gider.',
+  BODY_TOO_LONG: 'Gövde en kötü durumda {length} karakter; sınır {limit}.',
+  UNKNOWN_VARIABLE: '"{name}" tanınmayan bir değişken. Kullanılabilenler: first_name, last_name, city.',
+  BROKEN_VARIABLE: 'Değişken yazımı bozuk; çift süslü parantezle yazılmalı.',
 }
 
 function fill(template: string, params: Record<string, unknown> = {}): string {

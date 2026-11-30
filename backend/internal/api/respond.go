@@ -21,6 +21,13 @@ import (
 // request id and reported as INTERNAL without detail; an unreachable
 // database is UNAVAILABLE (R35e).
 func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	status, detail := a.errorDetail(r, err)
+	httpx.WriteJSON(w, status, httpx.ErrorBody{Error: detail})
+}
+
+// errorDetail maps an error to its status and envelope; a stream sends the
+// same envelope as its last event.
+func (a *API) errorDetail(r *http.Request, err error) (int, httpx.ErrorDetail) {
 	var ae *apperr.Error
 	if !errors.As(err, &ae) {
 		var connErr *pgconn.ConnectError
@@ -38,7 +45,7 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	for _, f := range ae.Fields {
 		detail.Errors = append(detail.Errors, httpx.FieldError{Path: f.Path, Code: f.Code, Params: f.Params})
 	}
-	httpx.WriteJSON(w, apperr.Status(ae.Code), httpx.ErrorBody{Error: detail})
+	return apperr.Status(ae.Code), detail
 }
 
 func etag(version int) string { return `"` + strconv.Itoa(version) + `"` }

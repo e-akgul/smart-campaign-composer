@@ -1,8 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import { request, toApiError, type ApiError } from '../api/client'
-import type { CampaignDetail, ChannelName, SegmentInput } from '../api/types'
+import { ApiError, errorFromEvent, request, toApiError, type FieldError } from '../api/client'
+import { postSSE } from '../api/sse'
+import type { CampaignDetail, ChannelName, ContentField, ContentTexts, Preview, SegmentInput } from '../api/types'
+
+/** A content generation as the page follows it (R7b–d). */
+export interface ContentRun {
+  status: 'idle' | 'waiting' | 'streaming' | 'done' | 'error'
+  /** The call whose text is shown; a new one clears the draft. */
+  attempt: number
+  draft: ContentTexts
+  /** Discarded drafts: the call, why, and the field errors (no raw text). */
+  discarded: { n: number; reason: string; errors: FieldError[] }[]
+  error: ApiError | null
+}
+
+export const emptyTexts = (): ContentTexts => ({ sms_text: '', email_subject: '', email_body: '' })
 
 export interface CampaignChanges {
   brief?: string
@@ -85,5 +99,104 @@ export const useCampaignStore = defineStore('campaign', () => {
     detail.value = r.data
   }
 
-  return { detail, loading, error, load, refresh, patch, generating, generateSegment, putSegment }
+  const idleRun = (): ContentRun => ({ status: 'idle', attempt: 0, draft: emptyTexts(), discarded: [], error: null })
+  const content = ref<ContentRun>(idleRun())
+
+  // Streams the content generation (R7): the draft fills as the model writes;
+  // a discarded draft is cleared; only the validated result replaces the
+  // campaign (R7c). Without a terminal event the stream broke (NETWORK).
+  async function generateContent(): Promise<void> {
+    const current = detail.value
+    const run = content.value
+    if (!current || run.status === 'waiting' || run.status === 'streaming') return
+    content.value = { status: 'waiting', attempt: 1, draft: emptyTexts(), discarded: [], error: null }
+    let ended = false
+    try {
+      await postSSE(`/api/campaigns/${current.id}/content`, { body: {}, ifMatch: current.version }, (e) => {
+        const data = JSON.parse(e.data) as Record<string, unknown>
+        const r = content.value
+        const n = Number(data.n ?? 0)
+        switch (e.event) {
+          case 'attempt':
+            if (n > r.attempt) {
+              r.attempt = n
+              r.draft = emptyTexts()
+              r.status = 'waiting'
+            }
+            break
+          case 'field_delta':
+            if (n === r.attempt || n === 0) {
+              const field = data.field as ContentField
+              if (field in r.draft) r.draft[field] += String(data.text ?? '')
+              r.status = 'streaming'
+            }
+            break
+          case 'draft_discarded':
+            r.discarded.push({ n, reason: String(data.reason ?? ''), errors: (data.errors as FieldError[] | null) ?? [] })
+            if (n === r.attempt) r.draft = emptyTexts()
+            break
+          case 'result':
+            detail.value = data as unknown as CampaignDetail
+            r.status = 'done'
+            ended = true
+            break
+          case 'error':
+            r.status = 'error'
+            r.error = errorFromEvent(data)
+            ended = true
+            break
+        }
+      })
+      if (!ended) {
+        content.value.status = 'error'
+        content.value.error = new ApiError(0, 'NETWORK', 'the stream ended early')
+      }
+    } catch (e) {
+      content.value.status = 'error'
+      content.value.error = toApiError(e)
+    }
+  }
+
+  /**
+   * "Tekrar dene" after a failed generation reads the campaign first (R39c,
+   * D13). True when the fresh campaign is the answer: the failure was a
+   * version conflict, or a broken stream had saved its result after all; the
+   * error is cleared then. False when a new generation should start: it goes
+   * with the version just read.
+   */
+  async function refreshForContentRetry(): Promise<boolean> {
+    const failed = content.value.error?.code
+    const before = detail.value?.content?.id ?? null
+    await refresh()
+    if (failed === 'VERSION_CONFLICT' || (detail.value?.content?.id ?? null) !== before) {
+      content.value = idleRun()
+      return true
+    }
+    return false
+  }
+
+  // Texts written or edited by a person go through the same checks (R11).
+  async function putContent(texts: ContentTexts): Promise<void> {
+    const current = detail.value
+    if (!current) return
+    const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/content`, {
+      method: 'PUT',
+      body: texts,
+      ifMatch: current.version,
+    })
+    detail.value = r.data
+  }
+
+  async function loadPreview(userId?: number): Promise<Preview> {
+    const current = detail.value
+    if (!current) throw new ApiError(0, 'NOT_FOUND', 'no campaign')
+    const q = userId ? `?user_id=${userId}` : ''
+    return (await request<Preview>(`/api/campaigns/${current.id}/preview${q}`)).data
+  }
+
+  return {
+    detail, loading, error, load, refresh, patch,
+    generating, generateSegment, putSegment,
+    content, generateContent, refreshForContentRetry, putContent, loadPreview,
+  }
 })

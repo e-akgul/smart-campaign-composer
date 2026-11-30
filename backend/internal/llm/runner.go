@@ -63,6 +63,32 @@ const MaxRawOutput = 64 << 10
 // is not canceled with the request (R32), so it needs its own limit.
 const RecordTimeout = 5 * time.Second
 
+// Observer follows a streamed step (content, R7): the start of every call,
+// its text as it arrives, a hand-over to the fallback model and every
+// finished attempt. A nil Observer means a call without streaming.
+type Observer interface {
+	// Call is called before call n; wait is the backoff that preceded it.
+	Call(n int, kind string, wait time.Duration)
+	// Text delivers the next piece of the model's text of call n.
+	Text(n int, delta string)
+	// Fallback reports that the fallback model continues call n.
+	Fallback(n int, servedModel string)
+	// Done reports the recorded attempt n, whatever its outcome.
+	Done(n int, a Attempt)
+}
+
+// StreamTimers bound a streamed call (R26a): the first byte, the silence
+// between bytes once text flows (thinking may be silent before it) and the
+// whole call.
+type StreamTimers struct {
+	FirstActivity time.Duration
+	Idle          time.Duration
+	Total         time.Duration
+}
+
+// DefaultStreamTimers are R26a's values.
+var DefaultStreamTimers = StreamTimers{FirstActivity: 20 * time.Second, Idle: 15 * time.Second, Total: 90 * time.Second}
+
 // Step is one structured-output step (segment or content). The llm package
 // knows nothing about the domain: the caller builds the prompt envelope and
 // validates the output.
@@ -78,6 +104,8 @@ type Step struct {
 	// Validate checks the model output. It is mandatory: no output is used
 	// without it (R30a).
 	Validate func(output string) Verdict
+	// Observer, when set, makes every call a stream and follows it.
+	Observer Observer
 }
 
 // Repair is the feedback of a repair call: the rejected output and the issues
@@ -112,6 +140,7 @@ type Attempt struct {
 	Effort          string
 	Stream          bool
 	Latency         time.Duration
+	FirstEvent      time.Duration // streamed calls: until the first byte
 	HTTPStatus      int
 	InputTokens     int64
 	OutputTokens    int64
@@ -177,6 +206,8 @@ type Config struct {
 	// defaults.
 	CallTimeout time.Duration
 	StepTimeout time.Duration
+	// Stream bounds streamed calls; zero values mean DefaultStreamTimers.
+	Stream StreamTimers
 	// Backoff is the wait before retry n (1-based) when the response names
 	// no longer retry-after; nil means 1 s, 2 s with ±20% jitter.
 	Backoff func(n int) time.Duration
@@ -194,6 +225,15 @@ func NewRunner(cfg Config) *Runner {
 	}
 	if cfg.StepTimeout <= 0 {
 		cfg.StepTimeout = DefaultStepTimeout
+	}
+	if cfg.Stream.FirstActivity <= 0 {
+		cfg.Stream.FirstActivity = DefaultStreamTimers.FirstActivity
+	}
+	if cfg.Stream.Idle <= 0 {
+		cfg.Stream.Idle = DefaultStreamTimers.Idle
+	}
+	if cfg.Stream.Total <= 0 {
+		cfg.Stream.Total = DefaultStreamTimers.Total
 	}
 	return &Runner{cfg: cfg}
 }
@@ -220,13 +260,23 @@ func (r *Runner) Run(ctx context.Context, step Step, rec Recorder) (Result, erro
 	var (
 		repair           *Repair
 		retries, repairs int
+		waited           time.Duration
 	)
 	for n := 1; n <= MaxCalls; n++ {
 		user, err := step.Envelope(repair)
 		if err != nil {
 			return Result{}, fmt.Errorf("llm: build the %s envelope: %w", step.Name, err)
 		}
-		a, ans := r.call(ctx, stepCtx, step, user)
+		var (
+			a   Attempt
+			ans answer
+		)
+		if step.Observer != nil {
+			step.Observer.Call(n, kind, waited)
+			a, ans = r.callStream(ctx, stepCtx, step, n, user)
+		} else {
+			a, ans = r.call(ctx, stepCtx, step, user)
+		}
 		a.ID, a.RunID, a.Number, a.Kind = ids.New(), runID, n, kind
 		a.Step, a.Provider, a.PromptVersion = step.Name, r.cfg.Provider, step.PromptVersion
 		a.Model, a.Effort = r.cfg.Model, r.cfg.Effort
@@ -236,6 +286,9 @@ func (r *Runner) Run(ctx context.Context, step Step, rec Recorder) (Result, erro
 		cancelRec()
 		if err != nil {
 			return Result{}, fmt.Errorf("llm: record call: %w", err)
+		}
+		if step.Observer != nil {
+			step.Observer.Done(n, a)
 		}
 		fail := func(k FailureKind) (Result, error) {
 			f := &Failure{Kind: k, Attempts: n, HTTPStatus: a.HTTPStatus, RefusalCategory: a.RefusalCategory}
@@ -257,7 +310,7 @@ func (r *Runner) Run(ctx context.Context, step Step, rec Recorder) (Result, erro
 			}
 			repairs++
 			repair = &Repair{Round: repairs, PreviousOutput: ans.text, Issues: a.Issues}
-			kind = KindRepair
+			kind, waited = KindRepair, 0
 		case OutcomeRefusal:
 			return fail(FailRefused)
 		case OutcomeCanceled:
@@ -291,6 +344,7 @@ func (r *Runner) Run(ctx context.Context, step Step, rec Recorder) (Result, erro
 				}
 				return fail(FailTimeout)
 			}
+			waited = wait
 			kind = KindRetry
 		}
 	}
@@ -354,31 +408,7 @@ func (r *Runner) call(ctx, stepCtx context.Context, step Step, user string) (Att
 	ans.text = text.String()
 	a.RawOutput = textx.TruncateBytes(ans.text, MaxRawOutput)
 
-	switch msg.StopReason {
-	case anthropic.BetaStopReasonRefusal:
-		a.Outcome = OutcomeRefusal
-		a.RefusalCategory = string(msg.StopDetails.Category)
-		if a.RefusalCategory == "" {
-			a.RefusalCategory = "unspecified"
-		}
-	case anthropic.BetaStopReasonMaxTokens:
-		// Even a complete-looking output is not used (R26c).
-		a.Outcome = OutcomeMaxTokens
-		a.Issues = []jsonx.Issue{{Code: CodeTruncated, Params: map[string]any{"max_tokens": step.MaxTokens}}}
-	case anthropic.BetaStopReasonEndTurn:
-		v := step.Validate(ans.text)
-		switch {
-		case len(v.Issues) > 0:
-			a.Outcome, a.Issues = OutcomeInvalid, v.Issues
-		case v.Final:
-			a.Outcome, ans.value = OutcomeUninterpretable, v.Value
-		default:
-			a.Outcome, ans.value = OutcomeValid, v.Value
-		}
-	default:
-		a.Outcome = OutcomeInvalid
-		a.Issues = []jsonx.Issue{{Code: jsonx.CodeSchemaViolation, Params: map[string]any{"stop_reason": a.StopReason}}}
-	}
+	r.finish(&a, &ans, step, msg.StopReason, string(msg.StopDetails.Category))
 	return a, ans
 }
 

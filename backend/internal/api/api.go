@@ -26,6 +26,8 @@ type Deps struct {
 	LLM llmprovider.Resolution
 	// Runner calls the resolved LLM (mock-llm or Claude).
 	Runner *llm.Runner
+	// Messages configures rendering: SMS footer and unsubscribe links.
+	Messages campaign.MessageConfig
 	// LiveInterval is the dashboard poll interval; 500 ms when zero (D7).
 	LiveInterval time.Duration
 }
@@ -60,7 +62,7 @@ func NewHandler(d Deps) http.Handler {
 		llm:       d.LLM,
 		runner:    d.Runner,
 		catalog:   catalog,
-		campaigns: campaign.NewService(d.DB, catalog, d.Runner),
+		campaigns: campaign.NewService(d.DB, catalog, d.Runner, d.Messages),
 		hub:       live.NewHub(d.DB, interval, d.Log),
 	}
 
@@ -86,6 +88,9 @@ func (a *API) routes() []route {
 		{http.MethodPatch, "/api/campaigns/{id}", a.patchCampaign},
 		{http.MethodPost, "/api/campaigns/{id}/segment", a.generateSegment},
 		{http.MethodPut, "/api/campaigns/{id}/segment", a.putSegment},
+		{http.MethodPost, "/api/campaigns/{id}/content", a.generateContent},
+		{http.MethodPut, "/api/campaigns/{id}/content", a.putContent},
+		{http.MethodGet, "/api/campaigns/{id}/preview", a.preview},
 		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},
 		{http.MethodGet, "/api/campaigns/{id}/events", a.events},
 	}

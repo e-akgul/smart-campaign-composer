@@ -102,6 +102,13 @@ const (
 	LLMAuthFailed          = "LLM_AUTH_FAILED"
 )
 
+// Content codes (R8–R11).
+const (
+	ContentInvalid  = "CONTENT_INVALID"
+	SegmentRequired = "SEGMENT_REQUIRED"
+	ContentRequired = "CONTENT_REQUIRED"
+)
+
 var statuses = map[string]int{
 	HostNotAllowed:         http.StatusForbidden,
 	OriginNotAllowed:       http.StatusForbidden,
@@ -136,6 +143,10 @@ var statuses = map[string]int{
 	LLMTimeout:             http.StatusGatewayTimeout,
 	LLMRequestRejected:     http.StatusBadGateway,
 	LLMAuthFailed:          http.StatusBadGateway,
+
+	ContentInvalid:  http.StatusUnprocessableEntity,
+	SegmentRequired: http.StatusConflict,
+	ContentRequired: http.StatusConflict,
 }
 
 // FieldCodes are the codes that appear in Error.Fields (from jsonx and the
@@ -147,6 +158,8 @@ var FieldCodes = []string{
 	"SEGMENT_EMPTY", "DUPLICATE_CONDITION", "CONDITION_ALWAYS_TRUE", "CONDITIONS_NOT_ALLOWED",
 	"REASON_MISSING", "UNKNOWN_CITY",
 	"OUTPUT_TRUNCATED", "NUL_CHARACTER",
+	"SMS_EMPTY", "SMS_TOO_LONG", "SUBJECT_EMPTY", "SUBJECT_TOO_LONG", "BODY_EMPTY", "BODY_TOO_LONG",
+	"UNKNOWN_VARIABLE", "BROKEN_VARIABLE",
 }
 
 // Codes returns every top-level code, sorted.

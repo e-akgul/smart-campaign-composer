@@ -47,6 +47,8 @@ func NewClient(cfg ClientConfig) anthropic.Client {
 		option.WithBaseURL(cfg.BaseURL),
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(0),
+		// Streamed calls count every byte read, pings included (R26a).
+		option.WithMiddleware(activityMiddleware),
 	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))

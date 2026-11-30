@@ -92,6 +92,7 @@ func setBrief(v string) assign           { return assign{"brief", v} }
 func setChannels(v []string) assign      { return assign{"channels", v} }
 func setCTAURL(v *string) assign         { return assign{"cta_url", v} }
 func setSegmentVersion(id string) assign { return assign{"segment_version_id", id} }
+func setContentVersion(id string) assign { return assign{"content_version_id", id} }
 
 // edit applies an Edit transition with one conditional UPDATE (D8, D13): the
 // row changes only if it still has the version the client saw and a status
@@ -144,26 +145,35 @@ func update(ctx context.Context, tx pgx.Tx, id string, version int, token string
 	return c, nil
 }
 
+// lease is what a generation works on, read in the statement that took the
+// lease: nothing can change it while the lease and the version hold.
+type lease struct {
+	brief            string
+	channels         []string
+	cta              *string
+	segmentVersionID *string
+}
+
 // acquireLease takes the generation lease (R33d) at the version the client
-// saw, if the status allows editing and no live lease exists. It returns the
-// brief the generation works on.
-func acquireLease(ctx context.Context, q Query, id string, version int, token string) (string, error) {
-	var brief string
+// saw, if the status allows editing and no live lease exists.
+func acquireLease(ctx context.Context, q Query, id string, version int, token string) (lease, error) {
+	var l lease
 	err := q.QueryRow(ctx, `UPDATE campaigns
 		SET gen_lease_token = $3, gen_lease_until = clock.app_now() + make_interval(secs => $4)
 		WHERE id = $1 AND version = $2 AND status = ANY($5::text[])
 		  AND (gen_lease_until IS NULL OR gen_lease_until <= clock.app_now())
-		RETURNING brief`, id, version, token, LeaseDuration, fromStates(Edit)).Scan(&brief)
+		RETURNING brief, channels, cta_url, segment_version_id::text`, id, version, token, LeaseDuration, fromStates(Edit)).
+		Scan(&l.brief, &l.channels, &l.cta, &l.segmentVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := diagnose(ctx, q, id, version, Edit); err != nil {
-			return "", err
+			return lease{}, err
 		}
-		return "", apperr.New(apperr.GenerationInProgress, "a generation is already running for this campaign")
+		return lease{}, apperr.New(apperr.GenerationInProgress, "a generation is already running for this campaign")
 	}
 	if err != nil {
-		return "", fmt.Errorf("acquire generation lease: %w", err)
+		return lease{}, fmt.Errorf("acquire generation lease: %w", err)
 	}
-	return brief, nil
+	return l, nil
 }
 
 // releaseLease frees the lease if this generation still holds it.

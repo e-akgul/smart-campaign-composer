@@ -1,8 +1,9 @@
 // Package mockllm imitates the Anthropic Messages API on the wire (D6, D21):
-// the request checks of the real API, its response and error shapes, and a
-// small Turkish "brain" that turns a brief into a segment rule. Scenarios
-// make it fail in each documented way; a brief picks one with a
-// [mock:<name>] directive, MOCK_LLM_SCENARIO sets the default.
+// the request checks of the real API, its response, stream and error shapes,
+// and small Turkish "brains" that turn a brief into a segment rule and into
+// campaign texts. Scenarios make it fail in each documented way; a brief
+// picks one with a [mock:<name>] directive, MOCK_LLM_SCENARIO sets the
+// default.
 package mockllm
 
 import (
@@ -10,10 +11,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	mrand "math/rand/v2"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,6 +46,9 @@ var Scenarios = []string{
 	"max_tokens", "refusal", "fallback",
 	"rate_limited", "rate_limited_once", "rate_limited_long", "overloaded", "server_error", "flaky",
 	"slow", "uninterpretable",
+	// Content (R12, R8c, R10b) and streams (R7d, R26a).
+	"wrong_discount", "invented_link", "sms_too_long", "sms_too_long_once", "unknown_variable",
+	"stream_error", "stream_error_once", "cut", "slow_stream", "slow_thinking", "stall", "ping_gap",
 }
 
 // Deps are the mock LLM's dependencies.
@@ -49,9 +56,11 @@ type Deps struct {
 	Log *slog.Logger
 	// Scenario is the default scenario (MOCK_LLM_SCENARIO).
 	Scenario string
-	// SlowDelay is how long the slow scenario holds a request; zero means
-	// two minutes.
+	// SlowDelay is how long the slow scenarios hold a request or a stream;
+	// zero means two minutes.
 	SlowDelay time.Duration
+	// ChunkDelay is the pause between streamed chunks (MOCK_LLM_CHUNK_DELAY_MS).
+	ChunkDelay time.Duration
 	// OnRequest, when set, receives the body of every authenticated
 	// /v1/messages request before it is answered (tests: golden request,
 	// R30d).
@@ -91,8 +100,7 @@ func NewHandler(d Deps) http.Handler {
 }
 
 // sighting counts how often this exact body arrived (1 for the first time).
-func (m *mock) sighting(body []byte) int {
-	key := sha256.Sum256(body)
+func (m *mock) sighting(key [32]byte) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.seen) >= maxSeen {
@@ -122,6 +130,18 @@ func authorized(r *http.Request) bool {
 		return k == llm.MockAPIKey
 	}
 	return r.Header.Get("Authorization") == "Bearer "+llm.MockAPIKey
+}
+
+// envelope is the user message the backend sends: the brief and, for
+// content, the limits it has to respect.
+type envelope struct {
+	Brief     string          `json:"brief"`
+	Repair    json.RawMessage `json:"repair"`
+	SMSFooter string          `json:"sms_footer"`
+	Variables []struct {
+		Name      string `json:"name"`
+		MaxLength int    `json:"max_length"`
+	} `json:"variables"`
 }
 
 func (m *mock) messages(w http.ResponseWriter, r *http.Request) {
@@ -154,15 +174,13 @@ func (m *mock) messages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, apiErr)
 		return
 	}
+	stream, _ := doc["stream"].(bool)
 
 	// The user message is the JSON envelope the backend sends; a plain
 	// text message is treated as the brief.
-	var env struct {
-		Brief  string          `json:"brief"`
-		Repair json.RawMessage `json:"repair"`
-	}
+	var env envelope
 	if json.Unmarshal([]byte(req.userText), &env) != nil {
-		env.Brief = req.userText
+		env = envelope{Brief: req.userText}
 	}
 	scenario := m.d.Scenario
 	if mm := directive.FindStringSubmatch(env.Brief); mm != nil {
@@ -173,134 +191,237 @@ func (m *mock) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repair := len(env.Repair) > 0 && string(env.Repair) != "null"
-	n := m.sighting(body)
-	m.d.Log.Info("mock-llm request", "scenario", scenario, "sighting", n, "repair", repair)
-	m.answer(r.Context(), w, req, scenario, env.Brief, n, repair)
+	key := sha256.Sum256(body)
+	n := m.sighting(key)
+	m.d.Log.Info("mock-llm request", "scenario", scenario, "sighting", n, "repair", repair, "stream", stream)
+
+	p := m.plan(req, env, scenario, n, repair, stream)
+	if p.delay > 0 && !pause(r.Context(), p.delay) {
+		return
+	}
+	if p.status != 0 {
+		for k, v := range p.headers {
+			w.Header().Set(k, v)
+		}
+		writeError(w, &apiError{status: p.status, errType: p.errType, message: p.message})
+		return
+	}
+	if stream {
+		m.stream(r.Context(), w, req, p, binary.BigEndian.Uint64(key[:8]))
+		return
+	}
+	m.reply(w, req, p)
 }
 
-// answer plays a scenario. A repair carries its own marker, so the repair
-// scenarios break every call that is not a repair. A retry repeats the same
-// body, so rate_limited_once breaks every odd sighting of a body: the first
-// call of each generation, not its retry.
-func (m *mock) answer(ctx context.Context, w http.ResponseWriter, req *request, scenario, brief string, n int, repair bool) {
-	firstCall := n%2 == 1 && !repair
-	good := func() string { return m.output(req, brief, false) }
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// plan is what the mock answers: an HTTP error before any stream, or a
+// message, and how a stream of it misbehaves.
+type plan struct {
+	status  int
+	errType string
+	message string
+	headers map[string]string
+	delay   time.Duration // before the answer (slow)
+
+	model   string
+	blocks  []block
+	stop    string
+	details map[string]any
+
+	errorMid, cutMid bool          // an error event, or a cut, halfway
+	firstDelay       time.Duration // before the first byte of the stream
+	thinkDelay       time.Duration // silence after message_start
+	stallAt, pingAt  int           // after this chunk: a silent gap, or a gap with pings
+	gap              time.Duration
+}
+
+type block struct {
+	fallback bool
+	text     string
+}
+
+const brokenJSON = `{"status": "ok", "conditions": [`
+
+func (p *plan) text(s string) { p.blocks = []block{{text: s}} }
+
+func (p *plan) fail(status int, errType, message string) {
+	p.status, p.errType, p.message = status, errType, message
+}
+
+// plan turns a scenario into an answer. first is the first call of a
+// generation (an odd sighting that is no repair); a repair carries its own
+// marker.
+func (m *mock) plan(req *request, env envelope, scenario string, n int, repair, stream bool) plan {
+	first := n%2 == 1 && !repair
+	task := taskOf(req.schema)
+	p := plan{model: req.model, stop: "end_turn"}
+	good := func() string { return m.output(req, env, scenario, task, false) }
+	p.text(good())
+
+	refuse := func() {
+		p.stop = "refusal"
+		p.details = map[string]any{"type": "refusal", "category": "general_harms", "explanation": "The request was declined (mock)."}
+		partial := []rune(good())
+		cut := string(partial[:len(partial)*2/5])
+		switch {
+		case req.fallbacks: // the fallback model declined too
+			p.model = FallbackModel
+			p.blocks = []block{{text: cut}, {fallback: true}}
+		case stream:
+			p.blocks = []block{{text: cut}}
+		default:
+			p.blocks = nil
+		}
+	}
+
 	switch scenario {
 	case "invalid_json":
-		m.text(w, req, `{"status": "ok", "conditions": [`, "end_turn")
+		p.text(brokenJSON)
 	case "invalid_json_once":
 		if !repair {
-			m.text(w, req, `{"status": "ok", "conditions": [`, "end_turn")
-			return
+			p.text(brokenJSON)
 		}
-		m.text(w, req, good(), "end_turn")
 	case "markdown_fence":
-		m.text(w, req, "```json\n"+good()+"\n```", "end_turn")
+		p.text("```json\n" + good() + "\n```")
 	case "extra_text":
-		m.text(w, req, good()+"\nUmarım işinize yarar.", "end_turn")
+		p.text(good() + "\nUmarım işinize yarar.")
 	case "empty":
-		m.reply(w, req, req.model, []any{}, "end_turn", nil)
+		p.blocks = nil
 	case "schema_violation":
-		out := strings.TrimSuffix(good(), "}") + `,"sql":"SELECT * FROM users"}`
-		m.text(w, req, out, "end_turn")
+		extra := `"sql":"SELECT * FROM users"`
+		if task == taskContent {
+			extra = `"html":"<b>indirim</b>"`
+		}
+		p.text(strings.TrimSuffix(good(), "}") + "," + extra + "}")
 	case "empty_rule":
-		m.text(w, req, `{"status":"ok","reason":"","conditions":[],"unmapped":[],"channel_hint":"none"}`, "end_turn")
+		if task == taskContent {
+			p.text(`{"sms_text":"","email_subject":"","email_body":""}`)
+		} else {
+			p.text(`{"status":"ok","reason":"","conditions":[],"unmapped":[],"channel_hint":"none"}`)
+		}
+	case "sms_too_long_once":
+		if !repair {
+			p.text(m.output(req, env, "sms_too_long", task, false))
+		}
 	case "sql_injection":
-		m.text(w, req, m.output(req, brief, true), "end_turn")
+		p.text(m.output(req, env, scenario, task, true))
 	case "sql_injection_once":
-		m.text(w, req, m.output(req, brief, !repair), "end_turn")
+		p.text(m.output(req, env, scenario, task, !repair))
 	case "max_tokens":
 		// A complete-looking answer, but cut: it must still not be used.
-		m.text(w, req, good(), "max_tokens")
+		p.stop = "max_tokens"
 	case "refusal":
-		m.refuse(w, req)
+		refuse()
 	case "fallback":
 		if !req.fallbacks {
-			m.refuse(w, req)
-			return
+			refuse()
+			break
 		}
-		m.reply(w, req, FallbackModel, []any{
-			fallbackBlock(req.model),
-			map[string]any{"type": "text", "text": good()},
-		}, "end_turn", nil)
+		p.model = FallbackModel
+		text := []rune(good())
+		if stream { // the fallback model continues the text after the hand-over
+			half := len(text) / 2
+			p.blocks = []block{{text: string(text[:half])}, {fallback: true}, {text: string(text[half:])}}
+		} else {
+			p.blocks = []block{{fallback: true}, {text: string(text)}}
+		}
 	case "rate_limited":
-		m.fail(w, 429, "rate_limit_error", "rate limited (mock)")
+		p.fail(429, "rate_limit_error", "rate limited (mock)")
+		p.headers = map[string]string{"Retry-After": "1"}
 	case "rate_limited_once":
-		if firstCall {
-			m.fail(w, 429, "rate_limit_error", "rate limited (mock)")
-			return
+		if first {
+			p.fail(429, "rate_limit_error", "rate limited (mock)")
+			p.headers = map[string]string{"Retry-After": "1"}
 		}
-		m.text(w, req, good(), "end_turn")
 	case "rate_limited_long":
 		// A wait longer than any step, as an HTTP date: the step must end
 		// instead of retrying early (D20).
-		w.Header().Set("Retry-After", time.Now().Add(2*time.Minute).UTC().Format(http.TimeFormat))
-		writeError(w, &apiError{status: 429, errType: "rate_limit_error", message: "rate limited for two minutes (mock)"})
+		p.fail(429, "rate_limit_error", "rate limited for two minutes (mock)")
+		p.headers = map[string]string{"Retry-After": time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat)}
 	case "overloaded":
-		m.fail(w, 529, "overloaded_error", "overloaded (mock)")
+		p.fail(529, "overloaded_error", "overloaded (mock)")
 	case "server_error":
-		m.fail(w, 500, "api_error", "internal server error (mock)")
+		p.fail(500, "api_error", "internal server error (mock)")
 	case "flaky":
 		// Odd sightings overload, even ones answer broken JSON: retries and
 		// repairs alternate until the call budget ends (D6).
 		if n%2 == 1 {
-			m.fail(w, 529, "overloaded_error", "overloaded (mock)")
-			return
+			p.fail(529, "overloaded_error", "overloaded (mock)")
+		} else {
+			p.text(brokenJSON)
 		}
-		m.text(w, req, `{"status": "ok", "conditions": [`, "end_turn")
 	case "slow":
-		t := time.NewTimer(m.d.SlowDelay)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+		p.delay = m.d.SlowDelay
+	// The stream scenarios touch streamed calls only: the audience step is
+	// not streamed and answers normally, so the scenario shows in the content
+	// step of the UI.
+	case "stream_error", "stream_error_once":
+		if stream && (scenario == "stream_error" || first) {
+			p.errorMid = true
 		}
-		m.text(w, req, good(), "end_turn")
-	case "uninterpretable":
-		r := rule{Status: "uninterpretable", Reason: uninterpretableReason, Conditions: []condition{}, Unmapped: []string{}, ChannelHint: "none"}
-		b, _ := json.Marshal(r)
-		m.text(w, req, string(b), "end_turn")
-	default: // ok
-		m.text(w, req, good(), "end_turn")
+	case "cut":
+		if stream {
+			p.cutMid = true
+		}
+	case "slow_stream":
+		if stream {
+			p.firstDelay = m.d.SlowDelay
+		}
+	case "slow_thinking":
+		if stream {
+			p.thinkDelay = m.d.SlowDelay
+		}
+	case "stall":
+		p.stallAt, p.gap = 3, m.d.SlowDelay
+	case "ping_gap":
+		p.pingAt, p.gap = 3, m.d.SlowDelay
 	}
+	return p
 }
 
 // output is the brain's answer for the request's task; inject replaces the
-// first city value with SQL (or adds a city condition carrying it).
-func (m *mock) output(req *request, brief string, inject bool) string {
-	if req.schema == nil || prop(req.schema, "conditions") == nil {
-		return "{}"
-	}
-	r := segmentRule(brief, cityCodes(req.schema))
-	if inject {
-		r.Status, r.Reason = "ok", ""
-		if len(r.Conditions) > 0 && r.Conditions[0].Field == "city" {
-			r.Conditions[0].Values = []string{InjectedCity}
-		} else {
-			r.Conditions = append([]condition{{Field: "city", Op: "in", Values: []string{InjectedCity}}}, r.Conditions...)
+// first city value of a segment rule with SQL.
+func (m *mock) output(req *request, env envelope, scenario, task string, inject bool) string {
+	var v any
+	switch task {
+	case taskSegment:
+		r := segmentRule(env.Brief, cityCodes(req.schema))
+		if scenario == "uninterpretable" {
+			r = rule{Status: "uninterpretable", Reason: uninterpretableReason, Conditions: []condition{}, Unmapped: []string{}, ChannelHint: "none"}
 		}
+		if inject {
+			r.Status, r.Reason = "ok", ""
+			if len(r.Conditions) > 0 && r.Conditions[0].Field == "city" {
+				r.Conditions[0].Values = []string{InjectedCity}
+			} else {
+				r.Conditions = append([]condition{{Field: "city", Op: "in", Values: []string{InjectedCity}}}, r.Conditions...)
+			}
+		}
+		v = r
+	case taskContent:
+		v = contentAnswer(env, scenario)
+	default:
+		return "{}"
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(r)
+	_ = enc.Encode(v)
 	return strings.TrimSpace(b.String())
 }
 
-func (m *mock) text(w http.ResponseWriter, req *request, text, stop string) {
-	m.reply(w, req, req.model, []any{map[string]any{"type": "text", "text": text}}, stop, nil)
-}
-
-func (m *mock) refuse(w http.ResponseWriter, req *request) {
-	content, model := []any{}, req.model
-	if req.fallbacks {
-		// The fallback model declined too.
-		content, model = []any{fallbackBlock(req.model)}, FallbackModel
-	}
-	m.reply(w, req, model, content, "refusal", map[string]any{
-		"type": "refusal", "category": "general_harms", "explanation": "The request was declined (mock).",
-	})
+func thinkingBlock() map[string]any {
+	return map[string]any{"type": "thinking", "thinking": "", "signature": "bW9jay1zaWduYXR1cmU="}
 }
 
 func fallbackBlock(from string) map[string]any {
@@ -312,40 +433,175 @@ func fallbackBlock(from string) map[string]any {
 	}
 }
 
-func (m *mock) fail(w http.ResponseWriter, status int, errType, message string) {
-	if status == 429 {
-		w.Header().Set("Retry-After", "1")
-	}
-	writeError(w, &apiError{status: status, errType: errType, message: message})
+func messageID() string {
+	id := make([]byte, 12)
+	_, _ = rand.Read(id)
+	return "msg_mock_" + hex.EncodeToString(id)
 }
+
+func tokens(s string) int { return len(s)/4 + 1 }
 
 // reply writes a Messages API response. An empty thinking block comes first,
 // as on claude-opus-5-5, whose thinking is adaptive and not displayed.
-func (m *mock) reply(w http.ResponseWriter, req *request, model string, content []any, stop string, details map[string]any) {
-	blocks := append([]any{map[string]any{"type": "thinking", "thinking": "", "signature": "bW9jay1zaWduYXR1cmU="}}, content...)
+func (m *mock) reply(w http.ResponseWriter, req *request, p plan) {
+	content := []any{thinkingBlock()}
 	out := 0
-	for _, c := range content {
-		if cm, ok := c.(map[string]any); ok {
-			if s, ok := cm["text"].(string); ok {
-				out += len(s)/4 + 1
-			}
+	for _, b := range p.blocks {
+		if b.fallback {
+			content = append(content, fallbackBlock(req.model))
+			continue
 		}
+		content = append(content, map[string]any{"type": "text", "text": b.text})
+		out += tokens(b.text)
 	}
-	id := make([]byte, 12)
-	_, _ = rand.Read(id)
-	var stopDetails any
-	if details != nil {
-		stopDetails = details
+	var details any
+	if p.details != nil {
+		details = p.details
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"id":            "msg_mock_" + hex.EncodeToString(id),
+		"id":            messageID(),
 		"type":          "message",
 		"role":          "assistant",
-		"model":         model,
-		"content":       blocks,
-		"stop_reason":   stop,
+		"model":         p.model,
+		"content":       content,
+		"stop_reason":   p.stop,
 		"stop_sequence": nil,
-		"stop_details":  stopDetails,
-		"usage":         map[string]any{"input_tokens": len(req.userText)/4 + 1, "output_tokens": out},
+		"stop_details":  details,
+		"usage":         map[string]any{"input_tokens": tokens(req.userText), "output_tokens": out},
 	})
+}
+
+// chunks cuts a text at random code point boundaries, 1 to 12 at a time,
+// so JSON escapes are split too.
+func chunks(s string, rng *mrand.Rand) []string {
+	runes := []rune(s)
+	var out []string
+	for len(runes) > 0 {
+		n := min(1+rng.IntN(12), len(runes))
+		out = append(out, string(runes[:n]))
+		runes = runes[n:]
+	}
+	return out
+}
+
+// stream writes the answer as the real API streams it: message_start, an
+// empty thinking block with its signature, text deltas with pings between
+// them, message_delta with the stop reason, message_stop.
+func (m *mock) stream(ctx context.Context, w http.ResponseWriter, req *request, p plan, seed uint64) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	send := func(event string, data map[string]any) bool {
+		data["type"] = event
+		b, _ := json.Marshal(data)
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	ping := func() bool { return send("ping", map[string]any{}) }
+
+	if p.firstDelay > 0 && !pause(ctx, p.firstDelay) {
+		return
+	}
+	if !send("message_start", map[string]any{"message": map[string]any{
+		"id": messageID(), "type": "message", "role": "assistant", "model": req.model, "content": []any{},
+		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]any{"input_tokens": tokens(req.userText), "output_tokens": 1},
+	}}) || !ping() {
+		return
+	}
+	if p.thinkDelay > 0 && !pause(ctx, p.thinkDelay) {
+		return
+	}
+	send("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "thinking", "thinking": "", "signature": ""}})
+	send("content_block_delta", map[string]any{"index": 0, "delta": map[string]any{"type": "signature_delta", "signature": "bW9jay1zaWduYXR1cmU="}})
+	send("content_block_stop", map[string]any{"index": 0})
+
+	rng := mrand.New(mrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	pieces := make([][]string, len(p.blocks))
+	total := 0
+	for i, b := range p.blocks {
+		if !b.fallback {
+			pieces[i] = chunks(b.text, rng)
+			total += len(pieces[i])
+		}
+	}
+	mid := max(1, total/2)
+	k, out := 0, 0
+	for i, b := range p.blocks {
+		index := i + 1
+		if b.fallback {
+			fb := fallbackBlock(req.model)
+			delete(fb, "type")
+			send("content_block_start", map[string]any{"index": index, "content_block": map[string]any{
+				"type": "fallback", "from": fb["from"], "to": fb["to"], "trigger": fb["trigger"],
+			}})
+			send("content_block_stop", map[string]any{"index": index})
+			continue
+		}
+		send("content_block_start", map[string]any{"index": index, "content_block": map[string]any{"type": "text", "text": ""}})
+		for _, piece := range pieces[i] {
+			k++
+			if m.d.ChunkDelay > 0 && !pause(ctx, m.d.ChunkDelay) {
+				return
+			}
+			if p.errorMid && k == mid {
+				send("error", map[string]any{"error": map[string]any{"type": "overloaded_error", "message": "overloaded (mock)"}})
+				return
+			}
+			if p.cutMid && k == mid {
+				return // the connection ends without message_stop
+			}
+			if !send("content_block_delta", map[string]any{"index": index, "delta": map[string]any{"type": "text_delta", "text": piece}}) {
+				return
+			}
+			out += tokens(piece)
+			if k%5 == 0 && !ping() {
+				return
+			}
+			switch k {
+			case p.stallAt:
+				if !pause(ctx, p.gap) {
+					return
+				}
+			case p.pingAt:
+				step := max(p.gap/10, time.Millisecond)
+				for waited := time.Duration(0); waited < p.gap; waited += step {
+					if !pause(ctx, step) || !ping() {
+						return
+					}
+				}
+			}
+		}
+		send("content_block_stop", map[string]any{"index": index})
+	}
+	var details any
+	if p.details != nil {
+		details = p.details
+	}
+	send("message_delta", map[string]any{
+		"delta": map[string]any{"stop_reason": p.stop, "stop_sequence": nil, "stop_details": details},
+		"usage": map[string]any{"output_tokens": out},
+	})
+	send("message_stop", map[string]any{})
+}
+
+// Tasks, told apart by the response schema.
+const (
+	taskSegment = "segment"
+	taskContent = "content"
+)
+
+func taskOf(schema map[string]any) string {
+	switch {
+	case schema == nil:
+		return ""
+	case prop(schema, "conditions") != nil:
+		return taskSegment
+	case prop(schema, "sms_text") != nil:
+		return taskContent
+	}
+	return ""
 }

@@ -76,13 +76,21 @@ export async function request<T>(path: string, opts: RequestOptions = {}, fetchI
       json = null
     }
   }
-  if (!res.ok) {
-    const err = (json as ErrorEnvelope | null)?.error
-    throw new ApiError(res.status, err?.code ?? 'INTERNAL', err?.message ?? res.statusText, err?.params ?? {}, err?.errors ?? [])
-  }
+  if (!res.ok) throw errorFromBody(res.status, res.statusText, json)
   const tag = res.headers.get('ETag')
   const version = tag ? Number(tag.replaceAll('"', '')) : null
   return { data: json as T, version: Number.isFinite(version) ? version : null }
+}
+
+/** The ApiError of an error envelope (or of a body that is not one). */
+export function errorFromBody(status: number, statusText: string, json: unknown): ApiError {
+  const err = (json as ErrorEnvelope | null)?.error
+  return new ApiError(status, err?.code ?? 'INTERNAL', err?.message ?? statusText, err?.params ?? {}, err?.errors ?? [])
+}
+
+/** An error event of a stream, in the envelope's shape. */
+export function errorFromEvent(data: unknown): ApiError {
+  return errorFromBody(0, 'stream error', { error: data })
 }
 
 /** Any thrown value as an ApiError (unexpected errors become INTERNAL). */

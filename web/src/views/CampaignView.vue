@@ -5,6 +5,7 @@ import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
+import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -161,6 +162,7 @@ async function reload() {
         :busy="saving"
         @apply-channels="saveChannels"
       />
+      <ContentPanel :busy="saving" />
     </template>
   </main>
 </template>

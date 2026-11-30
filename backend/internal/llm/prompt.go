@@ -11,6 +11,7 @@ import (
 // was sent with (CLAUDE.md recipe "Yeni prompt sürümü").
 const (
 	PromptSegmentV1 = "segment.v1"
+	PromptContentV1 = "content.v1"
 )
 
 //go:embed prompts/*.txt

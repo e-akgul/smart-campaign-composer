@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"scc/internal/api"
+	"scc/internal/campaign"
 	"scc/internal/config"
 	"scc/internal/db"
 	"scc/internal/httpx"
@@ -85,7 +86,11 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer pool.Close()
 
-	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: res, Runner: runner}), log); err != nil {
+	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: res, Runner: runner, Messages: campaign.MessageConfig{
+		SMSFooter:      env.String("SMS_FOOTER"),
+		PublicBaseURL:  env.String("PUBLIC_BASE_URL"),
+		UnsubscribeKey: env.String("UNSUBSCRIBE_HMAC_KEY"),
+	}}), log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}

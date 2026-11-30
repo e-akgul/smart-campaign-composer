@@ -1,6 +1,6 @@
 # Teknik Kararlar
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)). Mimari genişletmenin ardından D16 (çalışma zamanı sınırları) eklendi ve D13 revize edildi. Faz 3'te D17 (iskelet) ve D18 (gizli bilgi korumaları ve CI) eklendi; D16 uygulamadaki ölçümlerle düzeltildi. Faz 4'te D19 (API sözleşmesi), D20 (LLM istemcisi ve çalıştırma döngüsü) ve D21 (mock-llm ve api-smoke) eklendi; D3, D5, D6, D7, D10, D13 ve D14 revize edildi.
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28). D0–D15'in hepsi kabul edildi. D2'de veritabanı satırı bilinçli olarak tutuldu; review notu D2'de. 2026-11-29: D1–D4 revize edildi (kayıp ve çift gönderim senaryoları: architecture.md §10). Aynı gün bağımsız tasarım incelemesinin bulgularıyla D1–D6, D8–D10, D12, D13 ve D15 revize edildi (bölüm: [Bağımsız tasarım incelemesi](#bağımsız-tasarım-incelemesi-2026-11-29)). Mimari genişletmenin ardından D16 (çalışma zamanı sınırları) eklendi ve D13 revize edildi. Faz 3'te D17 (iskelet) ve D18 (gizli bilgi korumaları ve CI) eklendi; D16 uygulamadaki ölçümlerle düzeltildi. Faz 4'te D19 (API sözleşmesi), D20 (LLM istemcisi ve çalıştırma döngüsü), D21 (mock-llm ve api-smoke), D22 (içerik ve doğruluk kontrolleri) ve D23 (akışlı içerik üretimi) eklendi; D3, D5, D6, D7, D10, D13, D14, D15, D19, D20 ve D21 revize edildi.
 
 - Mimari: [docs/architecture.md](docs/architecture.md)
 - Gereksinimler: [docs/requirements.md](docs/requirements.md) (R1–R61, Y1–Y25)
@@ -33,6 +33,8 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | D19 | API sözleşmesi ve istek kapısı | ETag/If-Match, hata kodu kayıt defteri, alan bazlı hatalar, aynı origin, 405 | Kabul |
 | D20 | LLM istemcisi ve çalıştırma döngüsü | SDK v2 beta, ortamdan okumayan istemci; retry ≤ 2, onarım ≤ 2, ≤ 5 çağrı; refusal fallback açık; kira + CAS | Kabul |
 | D21 | mock-llm ve api-smoke | Wire uyumlu mock, gerçek API'nin 400'leri, Türkçe beyin, `[mock:<senaryo>]` yönergesi | Kabul |
+| D22 | İçerik ve doğruluk kontrolleri | Kitlenin en kötü durumunda sınırlar, tek geçişli render, normalleştirilmiş olgularla R12 uyarıları | Kabul |
+| D23 | Akışlı içerik üretimi | POST + SSE olay kataloğu, artımlı alan ayrıştırıcı, bayt sayan zamanlayıcılar | Kabul |
 
 ---
 
@@ -541,6 +543,11 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | Eşikler | R satırlarındaki öneriler aynen kabul (zaman aşımları, retry, kira, limitler); hız sınırı 90/sn (D2); adım başına ≤ 5 LLM çağrısı (D6); çökme sınırı 5 (D1) | — |
 
 - **Revizyon (2026-11-29, bağımsız inceleme):** Abonelikten çıkma token'ı deterministik oldu (B7); hız 90/sn'ye indi (B4); CTA bağlantısı eklendi (B15).
+- **Revizyon (2026-11-30, Faz 4 M3):** Uygulamada kesinleşenler:
+  - Bağlantı `{PUBLIC_BASE_URL}/abonelik-iptal/{token}`, token HMAC-SHA256(`UNSUBSCRIBE_HMAC_KEY`, `message_id(kampanya, 'email', alıcı)`) base64url; önizleme gönderimdeki bağlantının aynısını gösterir. `/abonelik-iptal/:token` şimdilik bilgi sayfasıdır.
+  - Satırın metni sabit: "Bu e-postaları almak istemiyorsanız aboneliğinizden çıkabilirsiniz: <bağlantı>". Kampanya bağlantısı "Kampanya sayfası: <bağlantı>" olarak ondan önce gelir; ikisi de gövde sınırına sayılmaz.
+  - Geri dönüş metinleri: `first_name` → "Değerli Müşterimiz", `last_name` → boş, `city` → "şehriniz". Süslü parantez içeren bir değer de geri dönüş metnini alır: tek geçişli render onu yorumlamaz, ama mesajda `{{` görünmemeli ve değer yanındaki parantezle de `{{` oluşturamaz (R10g).
+  - SMS altbilgisi (`SMS_FOOTER`) kendi satırında eklenir ve 160'a sayılır.
 - **İlgili:** R8, R9, R12, R15, R19, R21, R28, Y16.
 - **Durum:** Kabul (2026-11-28; 2026-11-29'da revize edildi).
 
@@ -708,7 +715,8 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | Kira ve yazım | Kira tek UPDATE'le alınır (sürüm, düzenlenebilir durum, boş kira). LLM çağrısı transaction dışında yapılır. Sonuç sürüm ve kira token'ıyla tek CAS'la yazılır; başarısızlıkta ya da istemci gidince kira bırakılır (5 sn süre sınırıyla). Kirası dolup başkasına geçen üretim yazamaz | Çağrı boyunca `SELECT … FOR UPDATE` | LLM süresince satır kilidi tutulmaz. Arada yapılan düzenleme kazanır, sonuç atılır (D13) |
 
 - **Bedel:** Fallback alanı, yanıtı veren modelin bildirimi ve `usage` ayrıntıları gerçek API'de doğrulanamadı; mock'un `fallback` senaryosu SDK'nın ayrıştırmasını sınar. `retry-after` testi gerçek zamanda en az 1 sn bekler.
-- **İlgili:** R2, R24–R26, R28, R30, R32, R33d; D5, D6, D13, D21.
+- **Revizyon (2026-11-30, M3):** Akışlı çağrılar (D23) aynı döngüden geçer: retry, onarım ve beş çağrılık bütçe ortaktır; bir `Observer` metni geldikçe alır. Akışa özgü sonuçlar: akış ortasındaki hata olayı türüne göre sınıflanır (200 durumundan sonra gelir); `message_stop` olmadan kopan akış `stream_incomplete` olur ve yeniden denenir, metni doğrulanmaz; zamanlayıcıların kestiği çağrı `first_event_timeout`, `idle_timeout` ya da `total_timeout` kaydıyla zaman aşımıdır. Akış çağrılarında SDK'ya istek süresi verilmez: gövdenin okunmasını da kısıtlardı.
+- **İlgili:** R2, R24–R26, R28, R30, R32, R33d; D5, D6, D13, D21, D23.
 - **Durum:** Kabul (2026-11-30; Faz 4 planının 3. ve 6. kararları).
 
 ## D21 — mock-llm ve api-smoke
@@ -726,9 +734,60 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
 | Test kancası | `Deps.OnRequest` gelen gövdeleri testlere verir | — | Golden request (R28e) ve kişisel veri kontrolü (R30d) |
 | api-smoke | v2: kural üretimi; birebir kural (jsonb eşitliği) ve sayılar = referans SQL; elle düzeltme; injection → 422, `users` sayısı aynı, sürüm yok. Değerler psql'e değişken olarak bağlanır, SQL metnine girmez. LLM çağrılarına adım bütçesine uyan 110 sn verilir. Sağlayıcı `claude` ise birebir kontroller ve mock senaryoları atlanır | Go istemcisi | Faz 4 planının 4. kararı: host'ta yalnızca sh, curl ve psql (container'da) |
 
+- **Revizyon (2026-11-30, M3):**
+  - Mock `stream: true` isteklerini gerçek olay dizisiyle yanıtlar: `message_start`, `ping`, boş düşünme bloğu ve `signature_delta`, rastgele kod noktası sınırlarında (JSON kaçışlarının içinden de) bölünmüş `text_delta`'lar, araya `ping`'ler, `message_delta`, `message_stop`; parçalar arası gecikme `MOCK_LLM_CHUNK_DELAY_MS` (80).
+  - Her senaryo önce bir yanıt planına dönüşür; plan JSON ya da SSE olarak yazılır. Akıştan önceki hatalar (429, 529, 5xx) iki biçimde de HTTP hatasıdır.
+  - İçerik beyni: brief'in tonu ("samimi" → sen, "resmi" ya da hiçbiri → siz), sepet ifadesi ve indirimi; SMS ve konu, zarftaki en uzun değerlerle sınıra sığan ilk şablon. İndirimi SMS'te "%30", gövdede "yüzde 30" diye yazar.
+  - Yeni senaryolar: `wrong_discount` ve `invented_link` (R12 uyarılarını canlı göstermek için, kullanıcı isteği), `sms_too_long`, `sms_too_long_once`, `unknown_variable`, `stream_error`, `stream_error_once`, `cut`, `slow_stream`, `slow_thinking`, `stall`, `ping_gap`.
+  - Akış senaryoları yalnızca akışlı çağrıyı etkiler; stream'siz kitle adımı normal yanıt alır. Böylece senaryo, arayüzde içerik adımına kadar gelinip görülebilir.
+  - api-smoke v3: nginx üzerinden içerik akışı (en az 5 `field_delta`, ilk ve son bayt arasında ≥ 1 sn), örnek brief'te uyarı 0, en kötü durumda SMS ≤ 160 ve konu ≤ 80, iki R12 senaryosunun uyarıları.
 - **Bedel:** Beyin bir model değildir; README sınırlarını yazar. Mock'un kuralları gerçek API'den ayrışabilir; ayrışma ancak key'le koşan canlı smoke testinde (R28f, Faz 6) görülür.
 - **İlgili:** R2b, R24b, R27, R28e, R29, R30, R42c; D6, D9, D20.
 - **Durum:** Kabul (2026-11-30; Faz 4 planının 4. ve 7. kararları).
+
+## D22 — İçerik ve doğruluk kontrolleri
+
+- **Bağlam:** SMS 160, konu 80, gövde 5.000 karakteri aşmamalı (R8, R9). Sınır render edilmiş metne uygulanır (Y4), ama içerik yazılırken alıcı belli değildir. LLM içeriğinde uydurma oran, bağlantı ya da tarih olabilir (R12). Faz 4 M3 planının kararları geçerli: içerik kitle ister (1), ton brief'le gider (2), geçersiz içerik `CONTENT_INVALID` (3), yazıyla sayı tanınmaz (4), önizlemede gerçek abonelik bağlantısı (5).
+- **Karar ve alternatifler:**
+
+| Konu | Karar | Alternatif | Neden |
+|---|---|---|---|
+| En kötü durum | Şablonun düz kod noktaları ve her değişken için kitlenin kanal bazında erişilebilir kişileri içindeki en uzun değer ya da daha uzunsa geri dönüş metni; SMS'e altbilgi ve satır sonu eklenir. Gövde yazıldığı hâliyle de sınıra sığmalı. Arayüzün sayacı aynı ölçümü yapar (`FieldLength` ve `fieldLength`, ortak test vektörleri) | Yer tutucuyu sabit bir uzunlukla saymak | Seed'deki 40 kod noktalı ad gerçekten kitlede; sınır gerçek alıcıya göre tutar (R10e) |
+| Kitle şartı | İçerik üretimi ve elle kayıt kitle ister (409 `SEGMENT_REQUIRED`) | Bütün kullanıcıların en uzun değerleri | En kötü durum kitleye bağlı; kitle değişirse onay (M4) yeniden ölçer |
+| Değişkenler | Beyaz liste `first_name`, `last_name`, `city`; `{{ ad }}` kanonik `{{ad}}` olur; liste dışı `UNKNOWN_VARIABLE`, eşleşmeyen süslü parantez `BROKEN_VARIABLE` | Serbest değişken | Y15 |
+| Render | Tek geçiş; boş ya da süslü parantez içeren değer geri dönüş metnini alır, böylece değer yanındaki parantezle de `{{` oluşturamaz | Değeri aynen yazmak | R10c ve R10g birlikte: değer yorumlanmaz ve mesajda `{{` görünmez |
+| Normalleştirme | NFC, kenar boşlukları (`textx.TrimSpace`), konu tek satır. Boşluk kuralı render sonrası da: yalnızca soyadından oluşan metin boş sayılır, çünkü soyadının geri dönüş metni boş | — | Sayım ve kırpma iki tarafta aynı; soyadı olmayan alıcıya boş metin gitmez (R9a, R9b) |
+| Uyarıların tespiti | Metin NFKC'ye çevrilir; rune rune hizalı, Türkçe katlanmış bir kopyada aranır, değer özgün metinden gösterilir. Sıra: bağlantı, tutar, yüzde, kupon, tarih, son gün, abonelik ifadesi; her çıkarıcı bulduğunu maskeler ("%12.5" tarih, "99.90 TL" yüzde sayılmaz) | Tek bir düzenli ifade | Biçimler birbirine karışmaz; her biçim fikstürle sınanır |
+| Eşdeğerlik | Yüzde ve tutar sayıya (binlik nokta düşer, ondalık virgül nokta olur), tarih (gün, ay)'a, son gün ifadeleri kanonik Türkçe ifadeye, bağlantılar şemasız ana makine ve yola çevrilip karşılaştırılır. `%30`, `% 30`, `30%`, `30 %`, `yüzde 30` aynı değer (kullanıcı isteği) | Metin eşitliği | Brief'te "%30", içerikte "yüzde 30" uyarı vermez; "%50" verir |
+| Teklif | Brief'teki her yüzde ve tutar açık her kanalın metninde aranır; yoksa `OFFER_MISSING` | Yalnızca fazlasını aramak | R12d |
+| Güncellik | Uyarılar her okumada güncel brief ve bağlantıyla yeniden hesaplanır; sürüm satırı yazıldığı anınkileri denetim için saklar | Yalnızca saklananı göstermek | Brief değişince ekran bayat uyarı göstermez; onay da güncelini kabul eder |
+| Kimlik | `kod:alan:değer` | Sıra numarası | Onay uyarıyı kimliğiyle kabul eder; yeniden hesaplamada değişmez |
+
+- **Bedel:** Yanlış alarm ve kaçırma riskleri:
+  - Yazıyla sayı ("yüzde otuz") ve çıplak sayılar ("2 al 1 öde") denetlenmez.
+  - "18.12" gibi bir ondalık tarih sanılabilir; tamamı büyük harfli bir model adı ("IPHONE15") kupon sanılabilir.
+  - Brief'teki kitle penceresi ("son 30 gün") içerikte tekrarlanırsa son gün ifadesi olarak susar.
+- **İlgili:** R7–R12, R13g, Y4, Y14–Y16, Y25; D5, D15, D23.
+- **Durum:** Kabul (2026-11-30; Faz 4 M3 planı).
+
+## D23 — Akışlı içerik üretimi
+
+- **Bağlam:** İçerik ekrana akarak gelmeli (R7b), ama yalnızca doğrulanmış sonuç kaydedilir (R7c). Akış yarıda kesilirse hiçbir şey kaydedilmez (R7d). İstemci giderse çağrı iptal edilir (R26e, Y13). Key olmadığı için gerçek akışın zamanlaması ölçülemiyor.
+- **Karar ve alternatifler:**
+
+| Konu | Karar | Alternatif | Neden |
+|---|---|---|---|
+| Taşıma | `POST /content` yanıtı SSE; tarayıcı `fetch` ve `ReadableStream` ile okur. Akıştan önceki hatalar normal JSON zarfı; sonrakiler `error` olayı. `retry:` satırı yok | EventSource ile GET | EventSource'un kendiliğinden yeniden bağlanması ücretli çağrıyı yeniden başlatır (D7) |
+| Olaylar | `started`, `attempt`, `field_delta`, `fallback`, `draft_discarded`, sonda tam bir `result` ya da `error`; 15 sn'de bir `: ping`. Hatalarda alan yolu, kod ve parametreler gider; ayrıştırıcının serbest metinli açıklaması (`detail`) gitmez, `llm_calls`'ta kalır. Kapanış ya da yazma hatası akışı `UNAVAILABLE` ile bitirir | Yalnızca metin parçaları | Arayüz taslağın atıldığını, retry'ı ve onarımı bilir; ham çıktı hiç gitmez |
+| Yeniden deneme | Arayüzün "Tekrar dene"si önce kampanyayı okur. Sürüm çakışmasında ya da kopan akışın sonucu kaydedilmiş çıkarsa yeni üretim başlatmaz; yoksa okunan sürümle üretir | Aynı sürümle yeniden POST | Eski sürüm 409 döngüsüne girer; kaydedilmiş bir sonuç için ücretli çağrı boşuna tekrarlanır |
+| Alan ayrıştırıcı | `jsonx.FieldStream`: üst düzey metin alanlarının çözülmüş parçaları; bölünmüş kaçışlar, `\uXXXX` ve vekil çiftleri tamamlanana kadar tutulur; eşi olmayan vekil U+FFFD (`encoding/json` gibi); bozuk girdi, akışı "bozuk" yapar | Taslakta ham JSON göstermek | Her bölünme noktasında `json.Unmarshal` ile aynı sonuç (test) |
+| Zamanlayıcılar | İlk bayt 20 sn; ilk metin parçasından sonra iki bayt arası 15 sn; çağrı başına toplam 90 sn ve adımın kalanı. Bayt, istek bağlamıyla taşınan bir SDK ara katmanında sayılır (SDK `ping`'i olay olarak vermez) | Boşta kalmayı ilk bayttan saymak | Gerçek modelin düşünürken ping gönderip göndermediği key olmadan doğrulanamadı; sessiz düşünmeyi kesmemek için boşta kalma ilk metinle başlar. Mantık `testing/synctest` ile sahte saatte sınanır |
+| Yazma | Yalnızca istek goroutine'i yanıta yazar; üretim kendi goroutine'inde, olaylar tamponlu kanaldan gelir; her yazmaya 10 sn süre sınırı | Üretim goroutine'inin yazması | Takılan tarayıcı akışı kilitlemez ve modelin susması gibi görünmez |
+| Kira | Kitle üretimindeki kira ve CAS; kitle yoksa akış başlamadan 409 | — | D13, R33d |
+
+- **Bedel:** Gerçek API'de yedek modelin metni nasıl sürdürdüğü ve sessiz düşünmede ping gelip gelmediği doğrulanamadı; mock iki durumu da taklit eder. Taslak kullanıcıya gösterildikten sonra atılabilir; arayüz bunu açıkça söyler.
+- **İlgili:** R7, R26, R39; D6, D7, D13, D20, D21, D22.
+- **Durum:** Kabul (2026-11-30; Faz 4 M3 planı).
 
 ---
 

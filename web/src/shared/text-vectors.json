@@ -60,5 +60,34 @@
     { "name": "zero_width_space_is_not_space", "input": "\u200babc", "output": "\u200babc" },
     { "name": "inner_space_kept", "input": "  a  b  ", "output": "a  b" },
     { "name": "only_space", "input": " \u00a0\u2003 ", "output": "" }
+  ],
+  "content_variables": [
+    { "name": "first_name", "fallback": "Değerli Müşterimiz" },
+    { "name": "last_name", "fallback": "" },
+    { "name": "city", "fallback": "şehriniz" }
+  ],
+  "worst_case": [
+    { "name": "plain", "template": "Merhaba", "bounds": {}, "footer": "", "length": 7 },
+    { "name": "first_name_takes_its_bound", "template": "{{first_name}}, sepet", "bounds": { "first_name": 40 }, "footer": "", "length": 47 },
+    { "name": "fallback_longer_than_bound", "template": "{{first_name}}", "bounds": { "first_name": 5 }, "footer": "", "length": 18 },
+    { "name": "spaces_inside_braces", "template": "{{ first_name }}!", "bounds": { "first_name": 30 }, "footer": "", "length": 31 },
+    { "name": "every_occurrence_counts", "template": "{{city}} {{city}}", "bounds": { "city": 10 }, "footer": "", "length": 21 },
+    { "name": "footer_on_its_own_line", "template": "abc", "bounds": {}, "footer": "RET yaz", "length": 11 },
+    { "name": "empty_fallback", "template": "{{last_name}}", "bounds": {}, "footer": "", "length": 0 },
+    { "name": "turkish_and_emoji", "template": "ş🌸{{city}}", "bounds": { "city": 10 }, "footer": "", "length": 12 },
+    { "name": "unknown_variable_counts_as_written", "template": "{{phone}}", "bounds": {}, "footer": "", "length": 9 },
+    { "name": "nfd_is_composed_first", "template": "s\u0327{{city}}", "bounds": { "city": 3 }, "footer": "", "length": 9 }
+  ],
+  "field_length": [
+    { "name": "sms_is_trimmed", "field": "sms_text", "text": "  Merhaba \u00a0", "bounds": {}, "footer": "", "length": 7 },
+    { "name": "sms_footer_on_its_own_line", "field": "sms_text", "text": "Merhaba", "bounds": {}, "footer": "RET yaz 4609", "length": 20 },
+    { "name": "sms_nfd_counts_as_nfc", "field": "sms_text", "text": "s\u0327s\u0327", "bounds": {}, "footer": "", "length": 2 },
+    { "name": "subject_on_one_line", "field": "email_subject", "text": " Sepette\n %30  indirim ", "bounds": {}, "footer": "", "length": 19 },
+    { "name": "subject_variable_with_spaces", "field": "email_subject", "text": "{{ first_name }}, sepetin", "bounds": { "first_name": 40 }, "footer": "", "length": 49 },
+    { "name": "body_at_least_as_written", "field": "email_body", "text": "{{last_name}}", "bounds": { "last_name": 9 }, "footer": "", "length": 13 },
+    { "name": "body_written_form_is_canonical", "field": "email_body", "text": "{{ last_name }}", "bounds": { "last_name": 9 }, "footer": "", "length": 13 },
+    { "name": "body_bound_longer_than_written", "field": "email_body", "text": "{{first_name}}", "bounds": { "first_name": 40 }, "footer": "", "length": 40 },
+    { "name": "next_line_inside_braces_is_space", "field": "sms_text", "text": "{{\u0085first_name}}", "bounds": { "first_name": 20 }, "footer": "", "length": 20 },
+    { "name": "byte_order_mark_inside_braces_is_not_space", "field": "sms_text", "text": "{{\ufefffirst_name}}", "bounds": { "first_name": 20 }, "footer": "", "length": 15 }
   ]
 }

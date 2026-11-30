@@ -71,6 +71,12 @@ EOF
 cat >"$work/injection.json" <<'EOF'
 {"brief": "İstanbul'daki kullanıcılara indirim hatırlatması gönder [mock:sql_injection]"}
 EOF
+cat >"$work/wrong_discount.json" <<'EOF'
+{"brief": "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. [mock:wrong_discount]"}
+EOF
+cat >"$work/invented_link.json" <<'EOF'
+{"brief": "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. [mock:invented_link]"}
+EOF
 printf '{"channels":["sms","email"]}' >"$work/patch.json"
 printf '{}' >"$work/empty.json"
 # The agreed rule of the sample brief (Y2), compared as jsonb (R2b).
@@ -152,7 +158,50 @@ if [ "$provider" = mock ]; then
 	expect "users unchanged ($users), no segment version written" sh -c "[ -n '$users' ] && [ '$after' = '$users' ] && [ '$versions' = 0 ]"
 fi
 
-# 8. Live status, through nginx: the first snapshot arrives at once (R21b).
+# stream <campaign id> <version>: POSTs /content and keeps the whole event
+# stream in $work/stream; prints "time to first byte, total time" (curl).
+stream() {
+	curl -sS -N --max-time "$llm_max_time" -o "$work/stream" -w '%{time_starttransfer} %{time_total}' -X POST \
+		-H 'Content-Type: application/json' -H "Idempotency-Key: $(newkey)" -H "If-Match: \"$2\"" \
+		--data-binary "@$work/empty.json" "$base/api/campaigns/$1/content"
+}
+
+# 8. The SMS and the e-mail stream through nginx, unbuffered (R7b, R7e): many
+# pieces, the first byte well before the last; the stream ends with the
+# validated result (R7c).
+timing=$(stream "$id" 4)
+deltas=$(grep -c '^event: field_delta' "$work/stream")
+expect "the content streams in pieces ($deltas field deltas) and ends with a result" sh -c \
+	"[ '$deltas' -ge 5 ] && tail -n 3 '$work/stream' | grep -q '^event: result'"
+set -- $timing
+expect "nginx does not buffer the stream (first byte at ${1:-?} s, last at ${2:-?} s)" \
+	awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN { exit !(b - a >= 1) }'
+if [ "$provider" = mock ]; then
+	got=$(sql "SELECT warnings = '[]'::jsonb FROM content_versions WHERE campaign_id = :'id' ORDER BY seq DESC LIMIT 1" id="$id")
+	expect "the sample brief's content raises no R12 warning" sh -c "[ '$got' = t ]"
+fi
+code=$(call GET "/api/campaigns/$id/preview" -)
+smslen=$(grep -o '"sms_length":[0-9]*' "$work/out" | head -n 1 | cut -d: -f2)
+subjlen=$(grep -o '"subject_length":[0-9]*' "$work/out" | head -n 1 | cut -d: -f2)
+expect "in the worst case the SMS fits 160 (${smslen:-?}) and the subject 80 (${subjlen:-?})" sh -c \
+	"[ '$code' = 200 ] && [ -n '$smslen' ] && [ '$smslen' -le 160 ] && [ -n '$subjlen' ] && [ '$subjlen' -le 80 ]"
+
+# 9. The two R12 scenarios: a discount the brief does not give and a made-up
+# link are saved with warnings the UI shows (R12a, R12b).
+if [ "$provider" = mock ]; then
+	for pair in wrong_discount:PERCENT_NOT_IN_BRIEF invented_link:URL_NOT_IN_BRIEF; do
+		scenario=${pair%%:*}
+		warning=${pair#*:}
+		code=$(call POST /api/campaigns "$work/$scenario.json")
+		other=$(tr -d '\r' <"$work/headers" | sed -n 's#^[Ll]ocation: /api/campaigns/\([0-9a-f-]\{36\}\)$#\1#p')
+		code=$(call PUT "/api/campaigns/$other/segment" "$work/rule.json" -H 'If-Match: "1"')
+		stream "$other" 2 >/dev/null
+		expect "[mock:$scenario] warns $warning" sh -c \
+			"tail -n 3 '$work/stream' | grep -q '^event: result' && tail -n 3 '$work/stream' | grep -q '$warning'"
+	done
+fi
+
+# 10. Live status, through nginx: the first snapshot arrives at once (R21b).
 curl -sN --max-time 3 "$base/api/campaigns/$id/events" >"$work/events" 2>/dev/null
 expect "the event stream sends a snapshot" grep -q '^event: snapshot' "$work/events"
 code=$(call GET "/api/campaigns/$id/stats" -)

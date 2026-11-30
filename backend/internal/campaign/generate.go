@@ -55,18 +55,15 @@ func (s *Service) GenerateSegment(ctx context.Context, id string, version int) (
 		return Detail{}, err
 	}
 	token := ids.New()
-	brief, err := acquireLease(ctx, s.db, id, version, token)
+	l, err := acquireLease(ctx, s.db, id, version, token)
 	if err != nil {
 		return Detail{}, err
 	}
+	brief := l.brief
 	// The lease is released whatever happens to the request (the client may
 	// be gone), within a bound; the CAS below releases it in the same
 	// statement on success.
-	release := func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer cancel()
-		_ = releaseLease(rctx, s.db, id, token)
-	}
+	release := func() { s.release(ctx, id, token) }
 
 	res, err := s.runner.Run(ctx, SegmentStep(v, brief), s.recorder(id))
 	if err != nil {
@@ -103,6 +100,14 @@ func (s *Service) GenerateSegment(ctx context.Context, id string, version int) (
 		return Detail{}, err
 	}
 	return d, nil
+}
+
+// release frees a generation lease within a bound, even when the client is
+// gone.
+func (s *Service) release(ctx context.Context, id, token string) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	_ = releaseLease(rctx, s.db, id, token)
 }
 
 // recorder writes every attempt of a step to llm_calls (R32).
@@ -157,7 +162,7 @@ type repairInput struct {
 	Errors         []jsonx.Issue `json:"errors"`
 }
 
-func marshalEnvelope(e envelope) (string, error) {
+func marshalEnvelope(e any) (string, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

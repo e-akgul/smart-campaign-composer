@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"slices"
 	"syscall"
+	"time"
 
 	"scc/internal/config"
 	"scc/internal/httpx"
@@ -34,9 +35,14 @@ func run() int {
 		log.Error("invalid configuration", "error", "unknown MOCK_LLM_SCENARIO", "scenario", scenario)
 		return 1
 	}
-	log.Info("mock-llm scenario", "scenario", scenario)
+	delay, err := env.Int("MOCK_LLM_CHUNK_DELAY_MS")
+	if err != nil || delay < 0 {
+		log.Error("invalid configuration", "error", "MOCK_LLM_CHUNK_DELAY_MS must be a non-negative integer")
+		return 1
+	}
+	log.Info("mock-llm scenario", "scenario", scenario, "chunk_delay_ms", delay)
 
-	h := mockllm.NewHandler(mockllm.Deps{Log: log, Scenario: scenario})
+	h := mockllm.NewHandler(mockllm.Deps{Log: log, Scenario: scenario, ChunkDelay: time.Duration(delay) * time.Millisecond})
 	if err := httpx.ListenAndServe(ctx, ":8080", h, log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
