@@ -12,6 +12,15 @@ export const statusLabels: Record<CampaignStatus, string> = {
 
 export const channelLabels: Record<string, string> = { sms: 'SMS', email: 'E-posta' }
 
+/** Why a message failed (D12, R20e). */
+export const failureLabels: Record<string, string> = {
+  rejected: 'Sağlayıcı reddetti',
+  exhausted: 'Denemeler tükendi',
+  outcome_unknown: 'Belirsiz: sağlayıcıdan sonuç alınamadı',
+  render_limit: 'Kişiselleştirmeyle karakter sınırı aşıldı',
+  payload_mismatch: 'İçerik uyuşmazlığı (sistem hatası)',
+}
+
 export const providerLabels: Record<string, string> = { mock: 'Mock LLM', claude: 'Claude' }
 
 export const languageLabels: Record<string, string> = { tr: 'Türkçe', en: 'İngilizce' }

@@ -38,6 +38,9 @@ export const errorMessages: Record<string, string> = {
   CONTENT_INVALID: 'İçerik geçersiz.',
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
   CONTENT_REQUIRED: 'Önizleme için önce içerik üretin ya da yazın.',
+  AUDIENCE_EMPTY: 'Ulaşılabilecek kimse yok: kitlede izni ve geçerli adresi olan kişi kalmadı.',
+  WARNINGS_NOT_ACCEPTED: 'Onaylamadan önce bütün uyarıları tek tek kabul edin.',
+  APPROVAL_NOTE_REQUIRED: 'Uyarıları kabul ederken kısa bir gerekçe yazın.',
 }
 
 // Field-level codes (error.errors[].code).

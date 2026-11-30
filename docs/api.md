@@ -17,7 +17,7 @@ Her `/api/` isteği şu kontrollerden geçer; kontrolü geçemeyen istek işleyi
 | Gövde | En fazla 64 KiB; tek bir JSON değeri; yinelenen anahtar yok; geçerli UTF-8; metinlerde U+0000 yok | 413 `BODY_TOO_LARGE`, 400 `INVALID_JSON` |
 | Şema | Bilinmeyen alan yok, tipler doğru | 422 `VALIDATION_FAILED` |
 
-- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma isteği ilk yanıtı bayt bayt tekrarlar; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Yalnızca 2xx yanıtlar saklanır. Anahtar her veri değiştiren istekte zorunludur (CSRF); yanıtın tekrarı yalnızca oluşturmada yapılır (onay ve gönder sonraki adımlarda eklenecek).
+- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma, onay ya da gönder isteği ilk yanıtı bayt bayt tekrarlar ve ikinci bir etki yaratmaz; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Onay ve gönderde karşılaştırma `If-Match`'i de kapsar: aynı anahtar başka bir sürümle 422 alır. Anahtarın kapsamı uçtur; onay ve gönderde kampanya da kapsama girer. Yalnızca 2xx yanıtlar saklanır (24 saat). Anahtar her veri değiştiren istekte zorunludur (CSRF); diğer isteklerde yanıt tekrarlanmaz.
 - **Sürüm:** Kampanya yanıtları `ETag: "<version>"` taşır. Düzenlemeler `If-Match: "<version>"` ister: başlık yoksa 428 `IF_MATCH_REQUIRED`, biçimi yanlışsa 400 `IF_MATCH_INVALID`, sürüm eskiyse 409 `VERSION_CONFLICT` (`params.current_version` ile).
 - **İzleme:** Her yanıt `X-Request-ID` taşır; nginx'in verdiği kimlik korunur ve loglarda `request_id` alanında görünür.
 
@@ -51,9 +51,12 @@ Arayüzün sunucudan öğrendikleri: etkin LLM sağlayıcısı ve istenen model 
   "cities": [{ "code": "istanbul", "display": "İstanbul" }],
   "languages": ["tr", "en"],
   "segment_fields": [{ "name": "city", "kind": "set", "ops": ["in", "not_in"] }],
-  "segment_limits": { "conditions": 20, "window_days_min": 1, "window_days_max": 365, "count_max": 1000 }
+  "segment_limits": { "conditions": 20, "window_days_min": 1, "window_days_max": 365, "count_max": 1000 },
+  "send_rate_per_second": 90
 }
 ```
+
+`send_rate_per_second` kanal başına gönderim hızı sınırıdır (`SEND_RATE_PER_SECOND`, D2); dashboard hızları bu sınırın yanında gösterir.
 
 ### `POST /api/campaigns`
 
@@ -114,6 +117,22 @@ curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' 
 ```
 
 Kampanyanın içeriği varsa ayrıntıda `content` (üç metin şablonu, `warnings`, en kötü durum uzunlukları `lengths`, `digest`, LLM ürettiyse `llm`) ve kitlesi varsa `content_env` (SMS altbilgisi, değişkenler ve geri dönüş metinleri, kanal bazında kitlenin en uzun değerleri) bulunur. Düzenleyici sayaçları `content_env` ile sunucuyla aynı biçimde hesaplar. Uyarılar her okumada güncel brief'e ve kampanya bağlantısına göre yeniden hesaplanır.
+
+Taslakta ayrıntı `readiness` taşır: kampanya şu an onaylanabilir mi (R13a, D8). Kitle güncel veriyle yeniden sayılır, içerik güncel en uzun değerlerle yeniden ölçülür.
+
+```json
+"readiness": {
+  "ready": true,
+  "blockers": [],
+  "warnings": [{ "id": "PERCENT_NOT_IN_BRIEF:sms_text:percent:50", "source": "content", "code": "PERCENT_NOT_IN_BRIEF",
+                 "params": { "field": "sms_text", "value": "%50" } }]
+}
+```
+
+- `blockers[].code`: `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `AUDIENCE_EMPTY` (açık kanallarda ulaşılabilir kimse yok), `CONTENT_INVALID` (metin güncel kitleyle sınırı aşıyor; `errors[]` yalnızca açık kanalların alanları). Onay aynı kontrolleri yapar ve ilk engelin hatasını döner.
+- `warnings[]`: kitle (`source: "segment"`: `UNMAPPED_CRITERIA`, `BROAD_AUDIENCE`) ve içerik (`source: "content"`, R12) uyarıları; onayda kimlikleriyle kabul edilir.
+
+Onaylanmış kampanyada (gönderim başladıktan ve bittikten sonra da) `approval` onay kaydıdır (R13e): `approved_at`, `approved_by` (`demo-operator`), onaylanan `channels`, dondurulmuş `sms_footer`, `accepted_warnings` (kabul anındaki hâlleriyle) ve `note`. Kampanya düzenlenip taslağa dönünce `approval` boşalır.
 
 `segment.llm` yalnızca LLM'in ürettiği sürümlerde vardır: `attempts` onarımlar ve retry'lar dahil çağrı sayısı, `served_model` yanıtı veren model (sunucu tarafı yedek model devreye girdiyse onun adı, `fallback_used: true`). `generation.in_progress`, kampanya için bir LLM üretiminin kirası sürüyorsa `true`'dur (R33d).
 
@@ -221,7 +240,7 @@ Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş
 
 ### İçerik uyarıları (R12, R9e)
 
-Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). Her uyarının `id`'si kararlıdır (`kod:alan:değer`), `params.field` ya da `params.channel` ve `params.value` taşır. Bir olgu brief'te aynı değerle geçiyorsa uyarı verilmez; kampanya bağlantısı (`cta_url`) brief'te verilmiş sayılır (D15).
+Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). Her uyarının `id`'si kararlıdır (`kod:alan:tür:değer`, örneğin `PERCENT_NOT_IN_BRIEF:sms_text:percent:50`; 64 kod noktasından uzun bir değer kısaltılıp özetiyle tamamlanır, D22), `params.field` ya da `params.channel` ve `params.value` taşır. Bir olgu brief'te aynı değerle geçiyorsa uyarı verilmez; kampanya bağlantısı (`cta_url`) brief'te verilmiş sayılır (D15).
 
 | Kod | Anlamı |
 |---|---|
@@ -234,19 +253,57 @@ Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). He
 | `OFFER_MISSING` | Brief'teki teklif (yüzde ya da tutar) açık bir kanalın metninde yok (`params.channel`) |
 | `UNSUBSCRIBE_TEXT` | Gövdede modelin yazdığı bir abonelikten çıkma ifadesi; gerçek satırı sistem ekler |
 
-### `GET /api/campaigns/{id}/stats`
+### `POST /api/campaigns/{id}/approve`
 
-Gönderim durumunun anlık görüntüsü (R21a). Taslakta bütün sayılar sıfırdır.
+Taslağı gönderime hazır olarak kilitler (R13; `If-Match` gerekli). Gövde: kabul edilen uyarı kimlikleri ve gerekçe.
+
+```sh
+curl -sS -X POST "$BASE/api/campaigns/$ID/approve" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')" -H 'If-Match: "5"' \
+  --data-binary '{"acks": ["PERCENT_NOT_IN_BRIEF:sms_text:percent:50"], "note": "Yüzde elle düzeltilecek, şimdilik kabul"}'
+```
+
+- `readiness`'teki her uyarı `acks`'te olmalı; eksikse 422 `WARNINGS_NOT_ACCEPTED` (`params.missing`). Uyarı varken `note` boşsa 422 `APPROVAL_NOTE_REQUIRED`. Uyarı yoksa ikisi de boş gönderilebilir (`{}`).
+- `note` NFC'den sonra en fazla 500 kod noktasıdır; aşarsa 422 `VALIDATION_FAILED` (`errors[]`: `/note`, `OUT_OF_RANGE`). `acks` en fazla 500 kimlik alır.
+- Engeller: 409 `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `AUDIENCE_EMPTY`; 422 `CONTENT_INVALID` (alan hatalarıyla). Taslak olmayan kampanya 409 `INVALID_TRANSITION`, eski sürüm 409 `VERSION_CONFLICT`.
+- Onay; kitle ve içerik sürümlerini, kanalları, o anki SMS altbilgisini, onaylananın özetini (`approved_digest`), kabul edilen uyarıları ve gerekçeyi kaydeder. Sürüm artmaz (`ETag` aynı kalır). Sonraki her düzenleme onayı kaldırır ve kampanyayı taslağa döndürür (R13b).
+- Yanıt `200` ve kampanya ayrıntısı (`status: "approved"`, `approval` dolu). Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir.
+
+### `POST /api/campaigns/{id}/send`
+
+Onaylı kampanyanın mesajlarını kuyruğa alır (R14a; `If-Match` gerekli, gövde `{}`). Onaylanan her kanal için ulaşılabilir kitle o anki veriyle yeniden seçilir (sayımla aynı koşul); aynı adrese tek mesaj gider (Y8). Gönderim geri alınamaz.
 
 ```json
-{ "seq": 0, "campaign_id": "…", "status": "draft", "version": 2,
-  "totals": { "total": 0, "pending": 0, "in_flight": 0, "retry": 0, "sent": 0, "failed": 0, "skipped": 0 },
-  "channels": {}, "failure_reasons": {}, "skip_reasons": {}, "progress": 0, "as_of": "…" }
+{ "id": "…", "status": "sending", "version": 5, "send_started_at": "…", "queued": { "sms": 192, "email": 215 } }
 ```
+
+- Yanıt `202`; yanıt küçüktür, arayüz ardından kampanyayı okur. Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
+- Onaydan sonra herkesin izni kalktıysa hiçbir mesaj kuyruğa alınmaz: 409 `AUDIENCE_EMPTY`, kampanya onaylı kalır (R4e).
+- Onaysız kampanya 409 `INVALID_TRANSITION`; eski sürüm 409 `VERSION_CONFLICT`; üretim sürerken 409 `GENERATION_IN_PROGRESS`.
+- Mesajları worker gönderir: kanal başına saniyede en fazla `send_rate_per_second` istek, tekrar denemeler dahil (D2, D4). İzni gönderim sırasında kalkan alıcı atlanır (R6c).
+
+### `GET /api/campaigns/{id}/stats`
+
+Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan gelir, toplamlar tutarlıdır (R20c). Taslakta sayılar sıfırdır.
+
+```json
+{ "seq": 0, "campaign_id": "…", "status": "sending", "version": 5,
+  "totals": { "total": 407, "pending": 120, "in_flight": 64, "retry": 6, "sent": 210, "failed": 1, "skipped": 6 },
+  "channels": {
+    "sms": { "total": 192, "pending": 60, "in_flight": 32, "retry": 3, "sent": 94, "failed": 0, "skipped": 3,
+             "sent_per_s": 81.4, "requests_per_s": 89.8, "attempts": 104, "throttled": 3 },
+    "email": { "…": "…" } },
+  "failure_reasons": { "rejected": 1 }, "skip_reasons": { "no_consent": 6 },
+  "progress": 0.533, "as_of": "…" }
+```
+
+- `channels.<kanal>`: durum sayaçları, `sent_per_s` (son 5 sn'de kabul edilen / 5), `requests_per_s` (sağlayıcıya giden istekler, tekrarlar dahil; son 5 sn'lik pencere, kayıt yanıtla yazıldığı için 1 sn geriden), `attempts` (toplam istek) ve `throttled` (429 yanıtı alan istek). Hız sınırının saydığı `requests_per_s`'tir (D24).
+- `failure_reasons`: `rejected` (400/422), `exhausted` (denemeler ya da süre bitti), `outcome_unknown` (belirsiz ve sağlayıcıdan sonuç alınamadı), `render_limit` (kişiselleştirme sınırı aştı), `payload_mismatch`. `skip_reasons`: `no_consent`, `invalid_contact`.
+- `progress` = (gönderildi + başarısız + atlandı) / toplam. Bütün mesajlar bitince durum `completed`, başarısız varsa `completed_with_failures` olur.
 
 ### `GET /api/campaigns/{id}/events`
 
-SSE akışı (R21b, D7). Bağlanınca güncel anlık görüntü hemen gelir, sonra yalnızca değiştiğinde. Sunucu 500 ms'de bir okur; 15 sn'de bir `: ping` gönderir; `retry: 1000` ile tarayıcıya yeniden bağlanma süresini bildirir. Kampanya yoksa akış başlamadan JSON 404 döner.
+SSE akışı (R21b, D7). Bağlanınca güncel anlık görüntü hemen gelir, sonra yalnızca değiştiğinde; olay gövdesi `/stats` ile aynıdır. Sunucu 500 ms'de bir okur; 15 sn'de bir `: ping` gönderir; `retry: 1000` ile tarayıcıya yeniden bağlanma süresini bildirir. Kampanya yoksa akış başlamadan JSON 404 döner.
 
 ```text
 retry: 1000
@@ -296,6 +353,9 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
 | `SEGMENT_REQUIRED` | 409 | İçerik üretmek için önce kitle gerekir |
 | `CONTENT_REQUIRED` | 409 | Önizleme için önce içerik gerekir |
+| `AUDIENCE_EMPTY` | 409 | Ulaşılabilir kitle yok: onay ve gönder reddedilir; gönderde hiçbir mesaj kuyruğa alınmaz, kampanya onaylı kalır (R4e) |
+| `WARNINGS_NOT_ACCEPTED` | 422 | Onayda kabul edilmemiş uyarılar var; `params.missing` eksik uyarı kimlikleri (R12c, R13g) |
+| `APPROVAL_NOTE_REQUIRED` | 422 | Uyarı varken onay gerekçesi (`note`) boş (R13g) |
 
 ### Alan kodları (`errors[].code`)
 

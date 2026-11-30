@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -17,22 +18,27 @@ import (
 
 // Campaign is one campaigns row.
 type Campaign struct {
-	ID               string     `json:"id"`
-	Brief            string     `json:"brief"`
-	Channels         []string   `json:"channels"`
-	CTAURL           *string    `json:"cta_url"`
-	Status           Status     `json:"status"`
-	Version          int        `json:"version"`
-	SegmentVersionID *string    `json:"-"`
-	ContentVersionID *string    `json:"-"`
-	ApprovedVersion  *int       `json:"-"`
-	ApprovedAt       *time.Time `json:"-"`
-	GenLeaseUntil    *time.Time `json:"-"`
-	GenInProgress    bool       `json:"-"`
-	SendStartedAt    *time.Time `json:"send_started_at"`
-	CompletedAt      *time.Time `json:"completed_at"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID               string         `json:"id"`
+	Brief            string         `json:"brief"`
+	Channels         []string       `json:"channels"`
+	CTAURL           *string        `json:"cta_url"`
+	Status           Status         `json:"status"`
+	Version          int            `json:"version"`
+	SegmentVersionID *string        `json:"-"`
+	ContentVersionID *string        `json:"-"`
+	ApprovedVersion  *int           `json:"-"`
+	ApprovedAt       *time.Time     `json:"-"`
+	ApprovedChannels []string       `json:"-"`
+	ApprovedFooter   *string        `json:"-"`
+	ApprovedBy       *string        `json:"-"`
+	ApprovalNote     *string        `json:"-"`
+	AcceptedWarnings []ReadyWarning `json:"-"`
+	GenLeaseUntil    *time.Time     `json:"-"`
+	GenInProgress    bool           `json:"-"`
+	SendStartedAt    *time.Time     `json:"send_started_at"`
+	CompletedAt      *time.Time     `json:"completed_at"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
 }
 
 // Query is satisfied by pgxpool.Pool and pgx.Tx.
@@ -42,18 +48,24 @@ type Query interface {
 }
 
 const campaignColumns = `id::text, brief, channels, cta_url, status, version, segment_version_id::text,
-	content_version_id::text, approved_version, approved_at, gen_lease_until, send_started_at, completed_at,
+	content_version_id::text, approved_version, approved_at, approved_channels, approved_sms_footer, approved_by,
+	approval_note, accepted_warnings, gen_lease_until, send_started_at, completed_at,
 	created_at, updated_at, coalesce(gen_lease_until > clock.app_now(), false)`
 
 func scanCampaign(row pgx.Row) (Campaign, error) {
 	var (
-		c      Campaign
-		status string
+		c        Campaign
+		status   string
+		accepted []byte
 	)
 	err := row.Scan(&c.ID, &c.Brief, &c.Channels, &c.CTAURL, &status, &c.Version, &c.SegmentVersionID,
-		&c.ContentVersionID, &c.ApprovedVersion, &c.ApprovedAt, &c.GenLeaseUntil, &c.SendStartedAt, &c.CompletedAt,
+		&c.ContentVersionID, &c.ApprovedVersion, &c.ApprovedAt, &c.ApprovedChannels, &c.ApprovedFooter, &c.ApprovedBy,
+		&c.ApprovalNote, &accepted, &c.GenLeaseUntil, &c.SendStartedAt, &c.CompletedAt,
 		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress)
 	c.Status = Status(status)
+	if err == nil && accepted != nil {
+		err = json.Unmarshal(accepted, &c.AcceptedWarnings)
+	}
 	return c, err
 }
 

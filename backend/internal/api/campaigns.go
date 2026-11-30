@@ -70,10 +70,122 @@ func (a *API) meta(w http.ResponseWriter, r *http.Request) {
 			"conditions": segment.MaxConditions, "window_days_min": segment.MinWindowDays,
 			"window_days_max": segment.MaxWindowDays, "count_max": segment.MaxCount,
 		},
+		"send_rate_per_second": a.sendRate,
 	})
 }
 
 const createScope = "POST /api/campaigns"
+
+// approveSchema: the accepted warning ids and the reason (R13g).
+var approveSchema = mustSchema(map[string]any{
+	"type": "object", "additionalProperties": false,
+	"properties": map[string]any{
+		"acks": map[string]any{"type": "array", "maxItems": 500, "items": map[string]any{"type": "string", "maxLength": 200}},
+		"note": map[string]any{"type": "string", "maxLength": campaign.MaxApprovalNote},
+	},
+})
+
+// withReplay runs a side effect and its idempotency record in one
+// transaction (D13): a repeated request with the same key gets the stored
+// response again, the same key with another request is refused. The version
+// the client sent is part of the request.
+func (a *API) withReplay(w http.ResponseWriter, r *http.Request, scope string, body []byte, run func(tx pgx.Tx) (idem.Stored, error)) {
+	key := r.Header.Get("Idempotency-Key")
+	hash := idem.Hash(scope, append([]byte(r.Header.Get("If-Match")+"\n"), body...))
+	var resp idem.Stored
+	err := pgx.BeginFunc(r.Context(), a.db, func(tx pgx.Tx) error {
+		outcome, stored, err := idem.Begin(r.Context(), tx, scope, key, hash)
+		if err != nil {
+			return err
+		}
+		switch outcome {
+		case idem.Replay:
+			resp = *stored
+			return nil
+		case idem.Mismatch:
+			return apperr.New(apperr.IdempotencyKeyReused, "this Idempotency-Key was used with a different request")
+		}
+		if resp, err = run(tx); err != nil {
+			return err
+		}
+		return idem.Complete(r.Context(), tx, scope, key, resp)
+	})
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	for k, v := range resp.Headers {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(resp.Status)
+	_, _ = w.Write(resp.Body)
+}
+
+// storedJSON is a response to record: status, ETag and the JSON body.
+func storedJSON(status, version int, v any) (idem.Stored, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return idem.Stored{}, err
+	}
+	return idem.Stored{Status: status, Headers: map[string]string{"ETag": etag(version)}, Body: append(b, '\n')}, nil
+}
+
+// approveCampaign locks the campaign for sending (R13). The version the
+// person saw goes in If-Match; a repeated request gets the same answer.
+func (a *API) approveCampaign(w http.ResponseWriter, r *http.Request) {
+	version, err := ifMatch(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	body, err := readBody(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	var in campaign.ApproveInput
+	if err := decodeBody(body, approveSchema, &in); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	id := r.PathValue("id")
+	a.withReplay(w, r, "POST /api/campaigns/"+id+"/approve", body, func(tx pgx.Tx) (idem.Stored, error) {
+		d, err := a.campaigns.Approve(r.Context(), tx, id, version, in)
+		if err != nil {
+			return idem.Stored{}, err
+		}
+		return storedJSON(http.StatusOK, d.Version, d)
+	})
+}
+
+// sendCampaign queues the messages of an approved campaign and answers 202
+// with the number queued per channel (R14a, D13).
+func (a *API) sendCampaign(w http.ResponseWriter, r *http.Request) {
+	version, err := ifMatch(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	body, err := readBody(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if err := decodeBody(body, generateSchema, &struct{}{}); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	id := r.PathValue("id")
+	a.withReplay(w, r, "POST /api/campaigns/"+id+"/send", body, func(tx pgx.Tx) (idem.Stored, error) {
+		res, err := a.campaigns.Send(r.Context(), tx, id, version)
+		if err != nil {
+			return idem.Stored{}, err
+		}
+		return storedJSON(http.StatusAccepted, res.Version, res)
+	})
+}
 
 // createCampaign stores a draft. A repeated request with the same
 // Idempotency-Key gets the first response again (D13, S1).

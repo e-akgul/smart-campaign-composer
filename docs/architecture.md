@@ -83,21 +83,22 @@ Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olaylar
    - Her değişiklik `campaigns.version`'ı artırır; onaylı kampanya `draft`'a döner (D8).
    - LLM üretimleri de birer değişikliktir: sonuç yazılırken sürüm yeniden kontrol edilir; arada başka bir değişiklik olduysa sonuç atılır ve 409 döner (D13).
    - Önizleme (`GET /api/campaigns/{id}/preview?user_id=`) gönderimdeki render'ı kullanır. En kötü durumu ya da kitleden seçilen bir alıcıyı gösterir; altbilgi, kampanya bağlantısı ve abonelik satırı da eklenir (D15, D22).
-5. **Onay:** `POST /api/campaigns/{id}/approve {version, acks}` → istek, kullanıcının gördüğü kampanya sürümünü taşır.
-   - Koşullar: sürüm güncel; segment ve içerik geçerli; kitle > 0; kitlenin en uzun değerleri ve altbilgiyle render limiti aşmıyor (Y4); yumuşak uyarılar güncel brief'e göre hesaplanmış ve kabul edilmiş.
-   - Koşullar sağlanırsa durum `WHERE status = 'draft' AND version = $v` ile `approved` olur. Segment ve içerik sürümleri, özetleri ve kanal seti kilitlenir.
-6. **Gönder:** `POST /api/campaigns/{id}/send {version}` → işlerin hepsi tek bir transaction'da yapılır, ardından 202 döner:
-   - `WHERE status = 'approved' AND version = $v` ile `approved → sending`;
-   - `INSERT … SELECT` ile onaylanan kanallar için mesaj satırları. Sayımla aynı koşul üreticisi kullanılır; izin filtrelenir, adres tekilleştirilir, kişiselleştirme değerlerinin anlık görüntüsü alınır, çakışmada `ON CONFLICT DO NOTHING`;
-   - 0 satır oluşursa transaction geri alınır ve 409 döner (R4e).
-7. **Dağıtım:** Her worker döngüsü sırayla:
-   - zamanı gelen mesajları tek bir `UPDATE … SKIP LOCKED` ile kiralar ve commit eder;
-   - izni yeniden kontrol eder: izni kalkanları `skipped(no_consent)` yapar, henüz render edilmemiş olanları render edip tek bir toplu yazımla saklar (geri dönüş metniyle de limiti aşan `failed(render_limit)` olur, §6);
-   - kanalın hız sınırı satırından gönderilecek mesaj sayısı kadar slot alır;
-   - her mesaj için slotunu bekler ve `Idempotency-Key` ile mock-provider'a gönderir; slot ile HTTP çağrısı arasında DB işi yapılmaz;
-   - sonucu kira token'ıyla korunan bir yazımla kaydeder (`sent` / `retry` / `failed`).
-8. **Tamamlama:** Finalizer her saniye, bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar.
-9. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir.
+5. **Onay:** `POST /api/campaigns/{id}/approve` (`If-Match`; gövde `{acks, note}`) → ayrıntıdaki `readiness` onay anında aynı kontrollerle yeniden ölçülür (D8).
+   - Engeller: süren üretim; kitle ya da içerik yok; açık kanallarda ulaşılabilir kimse yok (R4e); içerik kitlenin güncel en uzun değerleri ve altbilgiyle sınırı aşıyor (Y4).
+   - Kitle ve içerik uyarıları güncel brief'e göre hesaplanır ve kimlikleriyle kabul edilmiş olmalıdır; uyarı varsa gerekçe zorunludur (R12c, R13g).
+   - Koşullar sağlanırsa tek CAS: `WHERE version = $v AND status = 'draft'`, süren üretim kirası yok ve sürüm kimlikleri okunanla aynı. Segment ve içerik sürümleri, kanal seti, o anki SMS altbilgisi, özet, kabuller ve gerekçe kilitlenir; `version` artmaz.
+6. **Gönder:** `POST /api/campaigns/{id}/send` (`If-Match`; gövde `{}`) → işlerin hepsi tek bir transaction'da yapılır, ardından 202 ve kanal başına kuyruğa alınan sayılar döner:
+   - `WHERE status = 'approved' AND version = $v` (süren üretim kirası yok) ile `approved → sending`; `send_started_at` kitlenin seçildiği andır;
+   - `dispatch.Enqueue`: onaylanan her kanal için `INSERT … SELECT`. Sayımla aynı koşul üreticisi kullanılır; izin filtrelenir, adres tekilleştirilir (aynı adreste en küçük kullanıcı kimliği), kişiselleştirme değerlerinin anlık görüntüsü alınır, çakışmada `ON CONFLICT DO NOTHING`;
+   - 0 satır oluşursa transaction geri alınır ve 409 `AUDIENCE_EMPTY` döner; kampanya onaylı kalır (R4e).
+7. **Dağıtım:** Worker'da kanal başına bir döngü (`internal/dispatch`; D2, D4, D24):
+   - zamanı gelen en fazla 64 mesajı (düşük hızda bir kiraya sığan slot kadarını) tek bir `UPDATE … FOR UPDATE SKIP LOCKED` ile 30 sn'lik kirayla alır ve commit eder; kanal başına en fazla 128 mesaj elde tutar, son slot 250 ms'ye yaklaşınca yeni parti kiralar;
+   - hazırlık: 5 kez çöken mesajı göndermez, belirsiz sonuç kuralına verir (D4); izni ve adresi yeniden okur, kalkanları `skipped(no_consent | invalid_contact)` yapar (R6c). Belirsiz denemesi olan mesaj yeniden gönderilmez, sağlayıcının kaydı karar verir: kabul edilmişse `sent`, kaydı yoksa `skipped` (D4); henüz render edilmemiş olanları onaylanan içerik, `vars`, dondurulmuş altbilgi, kampanya bağlantısı ve abonelik bağlantısıyla bir kez render edip tek toplu yazımla saklar (geri dönüş metniyle de limiti aşan `failed(render_limit)` olur, §6);
+   - partinin bütün mesajları için kanalın hız sınırı satırından tek ifadeyle slot alır; ifade kendi gecikmesini döndürür ve worker bunu beklemeden düşer. Slotu kiranın bitişine sığmayan mesaj temiz bırakılır (S37);
+   - her mesaj slotunu zamanlayıcıyla bekler; kanal başına en fazla 64 eşzamanlı istek açılır; istek hakkı alındıktan sonra 5 ms'den geç kalan yeni slot alır. Slot ile HTTP çağrısı arasında DB işi yapılmaz. `Idempotency-Key` mesaj kimliği, gövde saklanan baytlardır;
+   - sonucu D4'e göre sınıflar ve kira token'ıyla korunan tek ifadeyle yazar (`sent` / `retry` / `failed`); aynı ifade `send_attempts`'e deneme satırını ekler. SIGTERM'de gönderilmemiş kiralar sayaç artmadan bırakılır.
+8. **Tamamlama:** Worker'daki finalizer her saniye, bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
+9. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
 10. **Gözlem:** api ve worker'da `/metrics`, `/healthz`, `/readyz`.
 
 **Hazırlık: brief'ten onaya**
@@ -151,10 +152,10 @@ sequenceDiagram
     Note over A,D: Eski If-Match ile gelen kayıt 409 alır
   end
   P->>W: Önizler, uyarıları kabul eder, onaylar
-  W->>A: POST /approve<br/>version, acks, Idempotency-Key
+  W->>A: POST /approve (If-Match)<br/>acks, note, Idempotency-Key
   A->>D: Kitle sayımı ve en uzun<br/>değerlerle render kontrolü
   A->>D: CAS draft → approved<br/>sürümler ve kanal seti kilitlenir
-  A-->>W: 200, onaylı version
+  A-->>W: 200, onay kaydı (version aynı)
 ```
 
 **Gönderim: onaydan sağlayıcıya ve dashboard'a**
@@ -168,7 +169,7 @@ sequenceDiagram
   participant K as worker (N replika)
   participant S as mock-provider
   Note over W: Pazarlamacı Gönder'e basar
-  W->>A: POST /send (version, Idempotency-Key)
+  W->>A: POST /send (If-Match, Idempotency-Key)
   A->>D: CAS approved → sending<br/>INSERT … SELECT mesajlar<br/>idempotency kaydı
   alt Mesaj satırı oluşmadı
     A->>D: ROLLBACK
@@ -192,13 +193,13 @@ sequenceDiagram
       K->>S: POST mesaj<br/>Idempotency-Key, aynı baytlar
       alt Kabul ya da önceki kabulün tekrarı
         S-->>K: 200 ve sağlayıcı kimliği
-        K->>D: sent, kira token'ıyla
+        K->>D: sent ve deneme kaydı, kira token'ıyla
       else Geçici ya da belirsiz sonuç
         S-->>K: 5xx, 429, 409, bağlantı hatası<br/>ya da zaman aşımı
-        K->>D: retry<br/>next_attempt_at = app_now() + backoff
+        K->>D: retry ve deneme kaydı<br/>next_attempt_at = app_now() + max(backoff, Retry-After)
       else Kalıcı hata
         S-->>K: 400 ya da 422
-        K->>D: failed<br/>rejected ya da payload_mismatch
+        K->>D: failed ve deneme kaydı<br/>rejected ya da payload_mismatch
       end
       opt Denemeler bitti ve en az biri belirsizdi
         K->>S: Anahtar sorgusu
@@ -230,6 +231,7 @@ erDiagram
   campaigns ||--o{ content_versions : "içerik sürümü"
   campaigns ||--o{ messages : "mesaj"
   campaigns ||--o{ llm_calls : "LLM kaydı"
+  messages ||--o{ send_attempts : "deneme"
   campaigns {
     uuid id PK
     text status
@@ -293,6 +295,13 @@ erDiagram
     text prompt_version
     text outcome
   }
+  send_attempts {
+    uuid message_id PK "messages.id"
+    int attempt PK
+    text channel
+    timestamptz started_at
+    text outcome
+  }
   rate_limits {
     text channel PK
     timestamptz tat "GCRA"
@@ -313,6 +322,7 @@ erDiagram
 | `segment_versions` | Değişmez segment sürümleri | `id`, `campaign_id`, `seq`, `rule` (`segment.v1`), `source` (`llm` ya da `human`), `llm_call_id`, `counts` (kanal bazında erişilebilir ve hariç sayılar), `warnings`, `created_at` |
 | `content_versions` | Değişmez içerik sürümleri | `id`, `campaign_id`, `seq`, `sms_text`, `email_subject`, `email_body`, `source`, `llm_call_id`, `warnings`, `digest` (SHA-256), `created_at` |
 | `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (SQL'deki `message_id()` ile UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `content_version_id`, `vars` (kişiselleştirme anlık görüntüsü), `rendered` (abonelikten çıkma bağlantısı dahil; token mesaj kimliğinden HMAC ile türetilir, ayrı saklanmaz). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
+| `send_attempts` | Sağlayıcıya giden her istek (R17d, D24) | `message_id`, `attempt` (1–6; `message_id` ile birlikte birincil anahtar), `campaign_id`, `channel`, `started_at` (DB saati), `latency_ms`, `http_status`, `outcome` (`accepted`, `replayed`, `retryable`, `ambiguous`, `rejected`, `payload_mismatch`), `provider_code`, `created_at`. Sonuç yazımıyla aynı ifadede, yalnızca token'lı yazım bir satır değiştirirse eklenir |
 | `rate_limits` | Kanal başına GCRA durumu (D2) | `channel`, `tat` (teorik varış zamanı); hız env'den |
 | `idempotency_keys` | Tekrarlanan isteğin kayıtlı yanıtı (D13) | `scope`, `key`, `request_hash`, `response_status` (yalnızca 2xx), `response_headers`, `response_body` (bayt olarak), `created_at` |
 | `llm_calls` | Her LLM çağrısının kaydı (R32) | `id`, `campaign_id`, `step`, `run_id`, `attempt` (adım içinde 1–5), `kind` (`initial`, `retry`, `repair`), `provider`, `prompt_version`, `model`, `served_model` ve `fallback_used` (refusal fallback), `effort`, `stream`, `latency_ms`, `first_event_ms`, `http_status`, `input_tokens`, `output_tokens`, `stop_reason`, `refusal_category`, `outcome`, `error_code`, `validation_errors`, `raw_output` (64 KiB ile sınırlı), `created_at`. Key ve istek başlıkları saklanmaz |
@@ -322,7 +332,7 @@ erDiagram
 | `seed_meta` | Seed sürümü ve zaman kaydırma çapası | Tek satır: `version`, `seed`, `user_count`, `anchor_at`, `loaded_at` |
 | `clock.app_clock` | Test saati (D9); ayrı `clock` şemasında, uygulama ve mock rolü okuyabilir | Tek satır: `skew` (üretimde 0). `clock.app_now()` = `now()` + `skew` |
 | `mock_provider.reservations` | Sağlayıcının anahtar kaydı (D3) | `key`, `channel`, `reservation_token`, `reserved_at`, `status` (`processing` ya da `accepted`), `payload_hash`, `to_address`, `payload`, `provider_message_id`, `accepted_at` |
-| `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `attempt` (anahtarın kaçıncı isteği), `received_at`, `outcome` |
+| `mock_provider.request_log` | Sağlayıcıya gelen her istek | `id`, `key`, `channel`, `attempt` (anahtarın kaçıncı isteği), `received_at` (varış zamanı), `outcome`. Sağlayıcının kendi hız sınırı `rate_limited`, bilerek ürettiği hatalar `fault_429` ve `fault_5xx` olarak ayrı yazılır (D24) |
 
 **CHECK kısıtları** (değişmezlerin veritabanındaki karşılığı):
 
@@ -353,6 +363,7 @@ erDiagram
 | `segment_versions`, `content_versions` | (`campaign_id`, `seq`) | Tekil | Sürüm numarası kampanya içinde tekil |
 | `idempotency_keys` | (`scope`, `key`) | Birincil anahtar | Tekrarlanan istek aynı yanıtı alır; eşzamanlı ikinci istek ilkinin commit'ini bekler (D13, S1) |
 | `idempotency_keys` | `created_at` | İndeks | 24 saatlik temizlik |
+| `send_attempts` | (`campaign_id`, `started_at`), (`channel`, `started_at`) | İndeks | Dashboard'un istek/sn'si; kanal başına deneme sayıları (D24) |
 | `rate_limits` | `channel` | Birincil anahtar | Kanal başına tek GCRA satırı (D2) |
 | `user_events` | (`user_id`, `type`, `occurred_at`) | İndeks | "Son N günde" koşulları (D5) |
 | `users` | `city_code` | İndeks | Şehir koşulu |
@@ -368,7 +379,7 @@ erDiagram
 
 | Alan | Tablo | Ne zaman değişir | Kim kontrol eder | Neyi önler |
 |---|---|---|---|---|
-| `version` | `campaigns` | Brief, kanal seti, segment ya da içerik değişince (LLM üretimi dahil) artar; onay artırmaz | `If-Match`; onay ve gönder CAS'ı (`WHERE version = $v`) | Sessiz ezilme; onaylanmamış içeriğin gitmesi (S5–S7) |
+| `version` | `campaigns` | Brief, kanal seti, segment ya da içerik değişince (LLM üretimi dahil) artar; onay ve gönder artırmaz | `If-Match`; onay ve gönder CAS'ı (`WHERE version = $v`) | Sessiz ezilme; onaylanmamış içeriğin gitmesi (S5–S7) |
 | `approved_version`, `approved_digest` | `campaigns` | Onayda yazılır, düzenlemede silinir | Gönder; render edilen içeriğin özet eşitliği (R13d) | Onaylanandan farklı içeriğin gitmesi |
 | `seq` | `segment_versions`, `content_versions` | Her yeni sürümde, kampanya içinde | Arayüz ve onay kaydı | Hangi sürümün onaylandığının belirsiz kalması |
 | `gen_lease_token`, `gen_lease_until` | `campaigns` | Üretim başında alınır, bitince bırakılır | İkinci üretim isteği 409 alır (R33d) | Aynı anda iki LLM üretimi |
@@ -378,7 +389,7 @@ erDiagram
 | `tat` | `rate_limits` | Her slot ayırtmada | GCRA ifadesi | Kanal başına 100/sn'nin aşılması (R15) |
 | (`scope`, `key`) | `idempotency_keys` | İstek başına | API | Tekrarlanan isteğin ikinci etkisi (S1) |
 
-**Değişmezlik:** `segment_versions`, `content_versions` ve `llm_calls` yalnızca INSERT alır; uygulama rolünün bu tablolarda UPDATE ve DELETE yetkisi yoktur. `messages.rendered` bir kez yazılır (`WHERE rendered IS NULL`) ve her denemede aynı baytlar gönderilir (D3).
+**Değişmezlik:** `segment_versions`, `content_versions`, `llm_calls` ve `send_attempts` yalnızca INSERT alır; uygulama rolünün bu tablolarda UPDATE ve DELETE yetkisi yoktur. `messages.rendered` bir kez yazılır (`WHERE rendered IS NULL`) ve her denemede aynı baytlar gönderilir (D3).
 
 ## 5. Durum makineleri
 
@@ -451,11 +462,11 @@ stateDiagram-v2
 | Postgres | Erişilemez | `/readyz` 503; worker'lar bekler. Sonuç yazımı kira bitene kadar yeniden denenir; bitince mesaj geri alınıp idempotent biçimde yeniden gönderilir (R35e). |
 | Takılan (zombi) worker | Kirası dolan worker uyanıp daha yeni bir sonucu ezer | Her sonuç yazımı `WHERE lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır. Metrikler commit'ten sonra artar. |
 | Worker çökmesi | Kiralı mesajlar sahipsiz kalır | Kira 30 sn'de dolar ve mesaj yeniden "zamanı gelmiş" sayılır. Kirası dolan mesaj yeniden kiralanınca `crash_count` artar; normal kiralama, retry ve temiz bırakma bu sayacı artırmaz. Sayaç 5'e ulaşınca belirsiz sonuç kuralı uygulanır (D4). Sağlayıcı deneme sayısı çökmeyle değil, sınıflandırılmış sonuçla artar (R35b–c). |
-| Hız sınırı ile hat | Slotlar düzgün aralıklı ama gönderimler kümelenir (GC, yeni bağlantı, DB tur süresi) | Slot zamanı DB saatinden ve göreli; slotunu 5 ms'den fazla kaçıran gönderim yeni slot alır. Retry'lar da slot alır. İzin kontrolü ve render slottan önce toplu yapılır; slot ile HTTP arasında DB işi yok. Hız 90/sn: gecikme dalgalanması 100 ms'yi aşmadıkça her 1 sn'de en fazla 100 gönderim (D2). Bağlantı havuzu kanal başına 64 eşzamanlı istek kaldıracak boyutta; slot kaçırma metrikle izlenir. |
+| Hız sınırı ile hat | Slotlar düzgün aralıklı ama gönderimler kümelenir (GC, yeni bağlantı, DB tur süresi) | Slot zamanı DB saatinden ve göreli; slotunu 5 ms'den fazla kaçıran gönderim yeni slot alır. Retry'lar da slot alır. İzin kontrolü ve render slottan önce toplu yapılır; slot ile HTTP arasında DB işi yok. Hız 90/sn: gecikme dalgalanması 100 ms'yi aşmadıkça her 1 sn'de en fazla 100 gönderim (D2). Slot ifadesi kendi gecikmesini döndürür; satır kilidinde bekleyen ifade partiyi geç göndermez. Sağlayıcı istemcisi bağlantı sınırı koymaz (sınır istekleri `net/http` içinde bekletip birlikte bırakırdı) ve `net/http`'nin isteği kendiliğinden yeniden göndermesi kapalıdır. Kanıt: sağlayıcının kendi sınırı (100/sn) aşılırsa `rate_limited` 429'u kaydeder; `make send-check` bunun 0 olduğunu ve en yoğun 1 sn'yi denetler (D24). |
 | Sayı ile oluşan mesaj farkı | Sayım ve kuyruğa alma farklı SQL kullanır; NULL adres ve izinler farklı işlenir; zaman penceresi kayar | Sayım ve kuyruğa alma tek koşul üreticisinden çıkar. NULL adres tekilleştirmeden önce elenir. İzin koşulu `IS TRUE`; ayrı bir "izin bilinmiyor" sepeti tutulur. Test: eşleşen = erişilebilir + Σ hariç. |
 | Kampanyanın bitmemesi | Son iki mesaj aynı anda biter, iki worker da diğerini bitmemiş görür | Ayrı, idempotent finalizer süpürmesi (CAS); kitle `sending` transaction'ı içinde oluşturulur. |
 | Limitin hatta aşılması | NFD karakterler, altbilgi ya da uzun ad doğrulamadan sonra eklenir | Girdi NFC'ye normalize edilir; kod noktası sayılır. Ortak test vektörleri kullanılır. Kitledeki en uzun değerler ve altbilgiyle render edilmiş hâl onayda doğrulanır (Y4). Gönderimde mesaj başına son kontrol Y4'teki sırayla yapılır: aşan alıcı için önce değişkenin geri dönüş metni kullanılır; o da aşarsa `failed(render_limit)`. |
-| Sağlayıcı | 5xx, gecikme, 429, kabulden sonra zaman aşımı | Hata sınıfları ayrılır; bağlantı hataları da deneme sayılır. Backoff + jitter; 429'da max(`Retry-After`, backoff), toplam bekleme en fazla 5 dk. Retry'larda aynı anahtar ve aynı baytlar gönderilir; aynı anahtara farklı içerik 422'si `failed(payload_mismatch)` olur (R17, Y9). |
+| Sağlayıcı | 5xx, gecikme, 429, kabulden sonra zaman aşımı | Hata sınıfları ayrılır; bağlantı hataları da deneme sayılır. Backoff + jitter; 429'da max(`Retry-After`, backoff), toplam bekleme en fazla 5 dk. Retry'larda aynı anahtar ve aynı baytlar gönderilir; aynı anahtara farklı içerik 422'si `failed(payload_mismatch)` olur (R17, Y9). `Retry-After` yanıtın `Date` başlığına göre okunur; 409 (anahtar işleniyor) belirsiz sayılır; durum sorgusu slot almaz. |
 | Sağlayıcı tamamen kapalı | Uzun kesinti | Bağlantı hataları deneme sayıldığı için backoff büyür; ilk hatadan son denemeye 50–75 sn. Sonra `failed`, kampanya `completed_with_failures` (R35d, R35f). |
 | Canlı akış kopması | Backend yeniden başlarken proxy 502 döner; tarayıcının EventSource'u 200 dışı yanıtta yeniden bağlanmayı bırakır | Küçük bir sarmalayıcı backoff ile yeniden bağlanır; ilk olay tam anlık görüntüdür (R20d). |
 | Başlatma sırası | Şema yokken servis başlar | compose'ta `service_completed_successfully` bağımlılığı. |

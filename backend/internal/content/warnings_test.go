@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"scc/internal/content"
 )
@@ -215,5 +216,38 @@ func TestWarningIDsAreStable(t *testing.T) {
 			t.Fatalf("duplicate or empty id %q: %s", w.ID, describe(a))
 		}
 		seen[w.ID] = true
+	}
+}
+
+// R13g, D22: a warning's id stays short and stable whatever its value, so a
+// long tracking link can be accepted at approval like any other warning;
+// two long links still get two ids, and the full link is still shown.
+func TestWarningIDsStayShort(t *testing.T) {
+	link := "https://kampanya.example.com/sepet?utm_source=email&utm_campaign=" + strings.Repeat("a", 300)
+	other := link + "b"
+	c := content.Content{
+		SMSText:      "{{first_name}}, sepetinde %30 indirim!",
+		EmailSubject: "Sepetinde %30 indirim",
+		EmailBody:    "Merhaba {{first_name}},\n\nBurada: " + link + "\nYa da burada: " + other,
+	}
+	brief := "Sepetine ürün ekleyip almayanlara %30 indirim hatırlatması gönder."
+	ws := find(warningsOf(brief, c), content.WarnURL)
+	if len(ws) != 2 || ws[0].ID == ws[1].ID {
+		t.Fatalf("link warnings %s", describe(ws))
+	}
+	again := find(warningsOf(brief, c), content.WarnURL)
+	for i, w := range ws {
+		if n := utf8.RuneCountInString(w.ID); n > 120 {
+			t.Errorf("id of %d code points: %s", n, w.ID)
+		}
+		if !strings.HasPrefix(w.ID, content.WarnURL+":email_body:url:kampanya.example.com/sepet") {
+			t.Errorf("id %s does not start with what it is about", w.ID)
+		}
+		if again[i].ID != w.ID {
+			t.Errorf("id changed between two readings: %s, %s", w.ID, again[i].ID)
+		}
+		if v, _ := w.Params["value"].(string); !strings.HasPrefix(v, "kampanya.example.com/sepet") || utf8.RuneCountInString(v) < 300 {
+			t.Errorf("the warning shows %q, not the whole link", v)
+		}
 	}
 }

@@ -1,9 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import { ApiError, errorFromEvent, request, toApiError, type FieldError } from '../api/client'
+import { ApiError, errorFromEvent, newIdempotencyKey, request, toApiError, type FieldError } from '../api/client'
 import { postSSE } from '../api/sse'
-import type { CampaignDetail, ChannelName, ContentField, ContentTexts, Preview, SegmentInput } from '../api/types'
+import type {
+  CampaignDetail,
+  ChannelName,
+  ContentField,
+  ContentTexts,
+  Preview,
+  SegmentInput,
+  SendResult,
+} from '../api/types'
 
 /** A content generation as the page follows it (R7b–d). */
 export interface ContentRun {
@@ -175,6 +183,53 @@ export const useCampaignStore = defineStore('campaign', () => {
     return false
   }
 
+  // One Idempotency-Key per action, kept until the action succeeds: a retry
+  // after a lost answer repeats the same request and gets the server's first
+  // answer instead of acting twice (R39b, D13).
+  const actionKeys = new Map<string, string>()
+  function actionKey(action: string): string {
+    let key = actionKeys.get(action)
+    if (!key) {
+      key = newIdempotencyKey()
+      actionKeys.set(action, key)
+    }
+    return key
+  }
+
+  // Approval locks the campaign at the version the person saw; every
+  // warning is accepted by its id, with the reason (R13, R13g).
+  async function approve(acks: string[], note: string): Promise<void> {
+    const current = detail.value
+    if (!current) return
+    const body = note === '' ? { acks } : { acks, note }
+    const action = `approve:${current.id}:${current.version}:${JSON.stringify(body)}`
+    const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/approve`, {
+      method: 'POST',
+      body,
+      ifMatch: current.version,
+      idempotencyKey: actionKey(action),
+    })
+    actionKeys.delete(action)
+    detail.value = r.data
+  }
+
+  // Send queues the approved campaign (R14a); the page reads it again for the
+  // dashboard.
+  async function send(): Promise<SendResult | null> {
+    const current = detail.value
+    if (!current) return null
+    const action = `send:${current.id}:${current.version}`
+    const r = await request<SendResult>(`/api/campaigns/${current.id}/send`, {
+      method: 'POST',
+      body: {},
+      ifMatch: current.version,
+      idempotencyKey: actionKey(action),
+    })
+    actionKeys.delete(action)
+    await refresh()
+    return r.data
+  }
+
   // Texts written or edited by a person go through the same checks (R11).
   async function putContent(texts: ContentTexts): Promise<void> {
     const current = detail.value
@@ -198,5 +253,6 @@ export const useCampaignStore = defineStore('campaign', () => {
     detail, loading, error, load, refresh, patch,
     generating, generateSegment, putSegment,
     content, generateContent, refreshForContentRetry, putContent, loadPreview,
+    approve, send,
   }
 })

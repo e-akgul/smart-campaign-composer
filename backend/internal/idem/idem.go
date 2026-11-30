@@ -12,8 +12,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Outcome of Begin.
@@ -102,4 +104,16 @@ func Complete(ctx context.Context, tx pgx.Tx, scope, key string, st Stored) erro
 		return errors.New("idempotency key was not claimed in this transaction")
 	}
 	return nil
+}
+
+// Sweep deletes the records older than olderThan (D13: 24 h).
+func Sweep(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, olderThan time.Duration) (int64, error) {
+	tag, err := db.Exec(ctx, `DELETE FROM idempotency_keys
+		WHERE created_at < clock.app_now() - $1::bigint * interval '1 microsecond'`, olderThan.Microseconds())
+	if err != nil {
+		return 0, fmt.Errorf("sweep idempotency keys: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

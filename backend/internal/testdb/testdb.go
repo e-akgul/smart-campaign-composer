@@ -358,3 +358,40 @@ func trimSlash(p string) string {
 	}
 	return p
 }
+
+// Connect opens another pool of maxConns connections as info's role, for
+// tests that run several services (api, worker, mock provider) side by side.
+func (d *DB) Connect(t testing.TB, info db.ConnInfo, maxConns int32) *pgxpool.Pool {
+	t.Helper()
+	return connect(t, info, maxConns)
+}
+
+// FastForward moves the shared clock to the next due retry while nothing is
+// in flight, by at most max (shorter than a lease), and returns the jump.
+// Backoffs and Retry-After windows then pass without real waiting (D9); a
+// jump never cuts a lease short because no message holds one.
+func (d *DB) FastForward(t testing.TB, max time.Duration) time.Duration {
+	t.Helper()
+	jump, err := d.FastForwardOnce(max)
+	if err != nil {
+		t.Fatalf("fast forward: %v", err)
+	}
+	return jump
+}
+
+// FastForwardOnce is FastForward for background goroutines: it reports the
+// error instead of failing the test.
+func (d *DB) FastForwardOnce(max time.Duration) (time.Duration, error) {
+	var us int64
+	err := d.Admin.QueryRow(context.Background(), `WITH step AS (
+		SELECT least($1::bigint * interval '1 microsecond',
+		             greatest(interval '0', (SELECT min(next_attempt_at) FROM messages WHERE status = 'retry') - clock.app_now())) AS by
+		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE status = 'in_flight'))
+		UPDATE clock.app_clock SET skew = skew + step.by FROM step
+		WHERE id = 1 AND step.by > interval '0'
+		RETURNING (extract(epoch FROM step.by) * 1e6)::bigint`, max.Microseconds()).Scan(&us)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+	return time.Duration(us) * time.Microsecond, nil
+}

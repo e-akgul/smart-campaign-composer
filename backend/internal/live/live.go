@@ -46,10 +46,15 @@ func (c *Counters) add(status string, n int) {
 	}
 }
 
-// Channel is one channel's counters and its current send rate.
+// Channel is one channel's counters and its rates (R20a, D24): sent per
+// second, provider requests per second (retries included: what the rate
+// limit counts), the attempts and the 429s so far.
 type Channel struct {
 	Counters
-	RatePerSecond float64 `json:"rate_per_s"`
+	SentPerSecond     float64 `json:"sent_per_s"`
+	RequestsPerSecond float64 `json:"requests_per_s"`
+	Attempts          int     `json:"attempts"`
+	Throttled         int     `json:"throttled"`
 }
 
 // Snapshot is the full campaign status. Seq numbers the distinct snapshots
@@ -80,21 +85,36 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// rateWindow is the window of the per-channel send rate.
-const rateWindow = 5
+// rateWindow is the window of the per-channel rates; requestLag ends the
+// request window a second ago, because an attempt is recorded only once its
+// answer is in (D24).
+const (
+	rateWindow = 5
+	requestLag = 1
+)
 
-const snapshotSQL = `SELECT c.status, c.version, clock.app_now(), g.channel, g.status, g.reason, g.n, g.recent
+// snapshotSQL is one statement, so every number comes from one MVCC snapshot
+// and the counters always add up (R20c): the messages by channel, status and
+// reason, and the attempts by channel.
+const snapshotSQL = `SELECT c.status, c.version, clock.app_now(), g.kind, g.channel, g.status, g.reason, g.n, g.recent, g.throttled
 FROM campaigns c
 LEFT JOIN LATERAL (
-    SELECT m.channel, m.status, m.reason, count(*) AS n,
-           count(*) FILTER (WHERE m.sent_at > clock.app_now() - make_interval(secs => $2)) AS recent
-    FROM messages m WHERE m.campaign_id = c.id GROUP BY 1, 2, 3
+    SELECT 'm' AS kind, m.channel, m.status, m.reason, count(*) AS n,
+           count(*) FILTER (WHERE m.sent_at > clock.app_now() - make_interval(secs => $2)) AS recent,
+           0::bigint AS throttled
+    FROM messages m WHERE m.campaign_id = c.id GROUP BY m.channel, m.status, m.reason
+    UNION ALL
+    SELECT 'a', a.channel, NULL, NULL, count(*),
+           count(*) FILTER (WHERE a.started_at > clock.app_now() - make_interval(secs => $2 + $3)
+                              AND a.started_at <= clock.app_now() - make_interval(secs => $3)),
+           count(*) FILTER (WHERE a.http_status = 429)
+    FROM send_attempts a WHERE a.campaign_id = c.id GROUP BY a.channel
 ) g ON true
 WHERE c.id = $1`
 
 // Read returns the current snapshot of a campaign (Seq 0).
 func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
-	rows, err := q.Query(ctx, snapshotSQL, campaignID, float64(rateWindow))
+	rows, err := q.Query(ctx, snapshotSQL, campaignID, float64(rateWindow), float64(requestLag))
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
 	}
@@ -108,10 +128,10 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 	found := false
 	for rows.Next() {
 		var (
-			channel, mstatus, reason *string
-			n, recent                *int
+			kind, channel, mstatus, reason *string
+			n, recent, throttled           *int
 		)
-		if err := rows.Scan(&s.Status, &s.Version, &s.AsOf, &channel, &mstatus, &reason, &n, &recent); err != nil {
+		if err := rows.Scan(&s.Status, &s.Version, &s.AsOf, &kind, &channel, &mstatus, &reason, &n, &recent, &throttled); err != nil {
 			return Snapshot{}, fmt.Errorf("scan snapshot: %w", err)
 		}
 		found = true
@@ -119,8 +139,15 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 			continue
 		}
 		ch := s.Channels[*channel]
+		if *kind == "a" {
+			ch.Attempts += *n
+			ch.RequestsPerSecond += float64(*recent) / rateWindow
+			ch.Throttled += *throttled
+			s.Channels[*channel] = ch
+			continue
+		}
 		ch.add(*mstatus, *n)
-		ch.RatePerSecond += float64(*recent) / rateWindow
+		ch.SentPerSecond += float64(*recent) / rateWindow
 		s.Channels[*channel] = ch
 		s.Totals.add(*mstatus, *n)
 		if reason != nil {

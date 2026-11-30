@@ -109,6 +109,13 @@ const (
 	ContentRequired = "CONTENT_REQUIRED"
 )
 
+// Approval and send codes (R4e, R13).
+const (
+	AudienceEmpty        = "AUDIENCE_EMPTY"
+	WarningsNotAccepted  = "WARNINGS_NOT_ACCEPTED"
+	ApprovalNoteRequired = "APPROVAL_NOTE_REQUIRED"
+)
+
 var statuses = map[string]int{
 	HostNotAllowed:         http.StatusForbidden,
 	OriginNotAllowed:       http.StatusForbidden,
@@ -124,6 +131,9 @@ var statuses = map[string]int{
 	NotFound:               http.StatusNotFound,
 	MethodNotAllowed:       http.StatusMethodNotAllowed,
 	Internal:               http.StatusInternalServerError,
+	AudienceEmpty:          http.StatusConflict,
+	WarningsNotAccepted:    http.StatusUnprocessableEntity,
+	ApprovalNoteRequired:   http.StatusUnprocessableEntity,
 	Unavailable:            http.StatusServiceUnavailable,
 
 	BriefEmpty:        http.StatusUnprocessableEntity,

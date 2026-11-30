@@ -49,6 +49,8 @@ type Detail struct {
 	Segment    *SegmentVersion `json:"segment"`
 	Content    *ContentVersion `json:"content"`
 	ContentEnv *ContentEnv     `json:"content_env"`
+	Readiness  *Readiness      `json:"readiness"`
+	Approval   *Approval       `json:"approval"`
 }
 
 // Generation tells whether an LLM generation holds the campaign's lease.
@@ -124,6 +126,25 @@ func (s *Service) detail(ctx context.Context, q Query, id string) (Detail, error
 		cv.Warnings = content.Warnings(c.Brief, c.CTAURL, c.Channels, cv.Content)
 		cv.Lengths.SMS, cv.Lengths.Subject, cv.Lengths.Body = content.Lengths(cv.Content, env)
 		d.Content = &cv
+	}
+	if c.Status == Draft {
+		r, err := s.readiness(ctx, q, c, d.Segment, d.Content, env)
+		if err != nil {
+			return Detail{}, err
+		}
+		d.Readiness = r
+	}
+	if c.ApprovedAt != nil {
+		d.Approval = &Approval{
+			ApprovedAt: *c.ApprovedAt, Channels: c.ApprovedChannels, Note: c.ApprovalNote,
+			AcceptedWarnings: c.AcceptedWarnings,
+		}
+		if c.ApprovedBy != nil {
+			d.Approval.ApprovedBy = *c.ApprovedBy
+		}
+		if c.ApprovedFooter != nil {
+			d.Approval.SMSFooter = *c.ApprovedFooter
+		}
 	}
 	return d, nil
 }

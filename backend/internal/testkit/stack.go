@@ -124,6 +124,7 @@ func StartStack(t testing.TB, pool *pgxpool.Pool, o Options) Stack {
 			SMSFooter: o.SMSFooter, PublicBaseURL: "http://127.0.0.1:8088", UnsubscribeKey: TestUnsubscribeKey,
 		},
 		LiveInterval: 20 * time.Millisecond,
+		SendRate:     90,
 	})
 	if o.Shutdown != nil {
 		return Stack{URL: serve(t, o.Shutdown, h), MockLLMURL: llmURL}

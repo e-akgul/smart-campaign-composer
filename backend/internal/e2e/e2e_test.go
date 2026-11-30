@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"scc/internal/content"
 	"scc/internal/testdb"
 	"scc/internal/testkit"
 )
@@ -79,7 +81,8 @@ type detail struct {
 
 func TestSampleBriefEndToEnd(t *testing.T) {
 	d := testdb.Seeded(t)
-	stack := testkit.StartStack(t, d.App, testkit.Options{})
+	// The mock provider fails now and then, as compose does (R18f).
+	stack := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: testkit.DefaultFaults(), FastForward: true})
 	c := client{t: t, base: stack.URL}
 
 	// 1. The marketer writes the brief.
@@ -147,7 +150,139 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 	if w := preview.WorstCase; w.SMSLength == 0 || w.SMSLength > 160 || w.SubjectLen == 0 || w.SubjectLen > 80 {
 		t.Fatalf("worst case: %+v", w)
 	}
-	// M4: approval, sending, dashboard, completed.
+
+	// 5. The person approves; there is nothing to accept (R13a, R13e).
+	var approved struct {
+		Status   string `json:"status"`
+		Version  int    `json:"version"`
+		Approval *struct {
+			ApprovedBy string `json:"approved_by"`
+		} `json:"approval"`
+	}
+	if code, _ := c.call("POST", "/api/campaigns/"+created.ID+"/approve", `{}`, `"3"`, &approved); code != 200 ||
+		approved.Status != "approved" || approved.Version != 3 || approved.Approval == nil {
+		t.Fatalf("approve: %d %+v", code, approved)
+	}
+
+	// 6. Send: the reachable audience is queued (R4c, R14a).
+	var queued struct {
+		Status string         `json:"status"`
+		Queued map[string]int `json:"queued"`
+	}
+	if code, _ := c.call("POST", "/api/campaigns/"+created.ID+"/send", `{}`, `"3"`, &queued); code != 202 ||
+		queued.Status != "sending" || queued.Queued["sms"] != sms || queued.Queued["email"] != email {
+		t.Fatalf("send: %d %+v", code, queued)
+	}
+
+	// 7. The dashboard's numbers add up at every moment (R20c) until the
+	// campaign completes (R20e).
+	type counters struct {
+		Total, Pending, InFlight, Retry, Sent, Failed, Skipped int
+	}
+	var stats struct {
+		Status string   `json:"status"`
+		Totals counters `json:"totals"`
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		var raw struct {
+			Status string `json:"status"`
+			Totals struct {
+				Total    int `json:"total"`
+				Pending  int `json:"pending"`
+				InFlight int `json:"in_flight"`
+				Retry    int `json:"retry"`
+				Sent     int `json:"sent"`
+				Failed   int `json:"failed"`
+				Skipped  int `json:"skipped"`
+			} `json:"totals"`
+		}
+		if code, _ := c.call("GET", "/api/campaigns/"+created.ID+"/stats", "", "", &raw); code != 200 {
+			t.Fatalf("stats: %d", code)
+		}
+		tt := raw.Totals
+		if tt.Pending+tt.InFlight+tt.Retry+tt.Sent+tt.Failed+tt.Skipped != tt.Total || tt.Total != sms+email {
+			t.Fatalf("the dashboard does not add up: %+v", tt)
+		}
+		stats.Status, stats.Totals = raw.Status, counters(tt)
+		if strings.HasPrefix(raw.Status, "completed") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still %s: %+v", raw.Status, tt)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if stats.Status != "completed" || stats.Totals.Sent != sms+email {
+		t.Fatalf("finished %s with %+v", stats.Status, stats.Totals)
+	}
+
+	// 8. The two checks of the send (user request, D24): what the dashboard
+	// calls sent is what the provider accepted, no message twice, and the
+	// provider never said "too fast" (its injected 429s are counted apart).
+	for _, ch := range testkit.SendCheck(t, d.Admin, created.ID) {
+		if ch.Sent != ch.Accepted || ch.DuplicateAddresses != 0 || ch.DoubleAccept != 0 || ch.RateLimited != 0 ||
+			ch.Peak > 100 || ch.Requests != ch.Attempts {
+			t.Errorf("send-check %+v", ch)
+		}
+	}
+
+	// 9. R44, R6d, R8, R9, R10g, R13d: nobody without consent got a message;
+	// every SMS fits 160 and every subject 80 as the provider got them; no
+	// template leftovers; each body is the approved version rendered again,
+	// byte for byte, and the provider got exactly those bytes.
+	ctx := context.Background()
+	var n int
+	if err := d.Admin.QueryRow(ctx, `SELECT count(*) FROM mock_provider.reservations r JOIN messages m ON m.id::text = r.key
+		JOIN users u ON u.id = m.user_id WHERE m.campaign_id = $1 AND
+		((m.channel = 'sms' AND u.sms_consent IS NOT TRUE) OR (m.channel = 'email' AND u.email_consent IS NOT TRUE))`, created.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d messages reached people without consent (%v)", n, err)
+	}
+	if err := d.Admin.QueryRow(ctx, `SELECT count(*) FROM mock_provider.reservations r JOIN messages m ON m.id::text = r.key
+		WHERE m.campaign_id = $1 AND (char_length(r.payload->>'text') > 160 OR char_length(r.payload->>'subject') > 80
+		  OR r.payload::text LIKE '%{{%' OR r.payload::text LIKE '%<no value>%' OR r.payload::text LIKE '%null%')`, created.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d payloads break a limit or leak a template (%v)", n, err)
+	}
+	rows, err := d.Admin.Query(ctx, `SELECT m.id::text, m.channel, m.vars, m.rendered, r.payload, cv.sms_text, cv.email_subject,
+		cv.email_body, c.approved_sms_footer, c.cta_url, m.content_version_id = c.approved_content_version_id
+		FROM messages m JOIN campaigns c ON c.id = m.campaign_id JOIN content_versions cv ON cv.id = m.content_version_id
+		JOIN mock_provider.reservations r ON r.key = m.id::text WHERE m.campaign_id = $1`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for rows.Next() {
+		var (
+			id, channel, footer string
+			vars                map[string]string
+			rendered, payload   map[string]string
+			tpl                 content.Content
+			cta                 *string
+			approvedVersion     bool
+		)
+		if err := rows.Scan(&id, &channel, &vars, &rendered, &payload, &tpl.SMSText, &tpl.EmailSubject, &tpl.EmailBody,
+			&footer, &cta, &approvedVersion); err != nil {
+			t.Fatal(err)
+		}
+		again, err := content.Message(channel, tpl, vars, footer, cta,
+			content.UnsubscribeURL("http://127.0.0.1:8088", testkit.TestUnsubscribeKey, id))
+		if err != nil || !approvedVersion {
+			t.Fatalf("%s: %v (approved version %v)", id, err, approvedVersion)
+		}
+		want := map[string]string{"text": again.Text}
+		if channel == "email" {
+			want = map[string]string{"subject": again.Subject, "body": again.Body}
+		}
+		for k, v := range want {
+			if rendered[k] != v || payload[k] != v {
+				t.Fatalf("%s: %s differs:\n rendered %q\n provider %q\n again    %q", id, k, rendered[k], payload[k], v)
+			}
+		}
+		checked++
+	}
+	if err := rows.Err(); err != nil || checked != sms+email {
+		t.Fatalf("checked %d of %d (%v)", checked, sms+email, err)
+	}
 }
 
 type event struct{ name, data string }

@@ -1,5 +1,7 @@
 // Shapes of the API responses (docs/api.md).
 
+import type { FieldError } from './client'
+
 export type CampaignStatus = 'draft' | 'approved' | 'sending' | 'completed' | 'completed_with_failures'
 export type ChannelName = 'sms' | 'email'
 
@@ -107,6 +109,31 @@ export interface ContentEnv {
   bounds: { sms: Record<string, number>; email: Record<string, number> }
 }
 
+/** A soft finding approval must accept by its id (R13g). */
+export interface ReadyWarning {
+  id: string
+  source: 'segment' | 'content'
+  code: string
+  params?: Record<string, unknown>
+}
+
+/** Whether a draft can be approved now, measured in the audience of now. */
+export interface Readiness {
+  ready: boolean
+  blockers: { code: string; params?: Record<string, unknown>; errors?: FieldError[] }[]
+  warnings: ReadyWarning[]
+}
+
+/** The approval record (R13e). */
+export interface Approval {
+  approved_at: string
+  approved_by: string
+  channels: ChannelName[]
+  sms_footer: string
+  accepted_warnings: ReadyWarning[]
+  note: string | null
+}
+
 export interface CampaignDetail {
   id: string
   brief: string
@@ -116,10 +143,55 @@ export interface CampaignDetail {
   version: number
   created_at: string
   updated_at: string
+  send_started_at: string | null
+  completed_at: string | null
   generation: { in_progress: boolean }
   segment: SegmentVersion | null
   content: ContentVersion | null
   content_env: ContentEnv | null
+  readiness: Readiness | null
+  approval: Approval | null
+}
+
+/** The answer of POST /send. */
+export interface SendResult {
+  id: string
+  status: CampaignStatus
+  version: number
+  send_started_at: string
+  queued: Partial<Record<ChannelName, number>>
+}
+
+export interface Counters {
+  total: number
+  pending: number
+  in_flight: number
+  retry: number
+  sent: number
+  failed: number
+  skipped: number
+}
+
+/** One channel of the live status (R20a). */
+export interface ChannelSnapshot extends Counters {
+  sent_per_s: number
+  requests_per_s: number
+  attempts: number
+  throttled: number
+}
+
+/** The live status of a send (D7, R21a). */
+export interface Snapshot {
+  seq: number
+  campaign_id: string
+  status: CampaignStatus
+  version: number
+  totals: Counters
+  channels: Partial<Record<ChannelName, ChannelSnapshot>>
+  failure_reasons: Record<string, number>
+  skip_reasons: Record<string, number>
+  progress: number
+  as_of: string
 }
 
 export interface Rendered {
@@ -159,4 +231,5 @@ export interface Meta {
   cities: City[]
   languages: string[]
   segment_fields: { name: string; kind: 'set' | 'count'; ops: string[] }[]
+  send_rate_per_second?: number
 }

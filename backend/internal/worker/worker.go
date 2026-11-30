@@ -1,20 +1,30 @@
-// Package worker is the background sender. In Phase 3 it only exposes health
-// endpoints; the queue loop arrives with the sending phase.
+// Package worker is the background sender: the dispatcher of every channel,
+// the finalizer that completes campaigns and the sweeper of old idempotency
+// records, next to the health endpoints.
 package worker
 
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"scc/internal/dispatch"
 	"scc/internal/httpx"
+	"scc/internal/provider"
 )
 
-// Deps are the worker's dependencies.
+// Deps are the worker's dependencies. DB is the control pool (leases, slots,
+// finalizer); Results is the pool of result writes (D2).
 type Deps struct {
-	Log *slog.Logger
-	DB  *pgxpool.Pool
+	Log           *slog.Logger
+	DB            *pgxpool.Pool
+	Results       *pgxpool.Pool
+	Provider      *provider.Client
+	Dispatch      dispatch.Config
+	FinalizeEvery time.Duration // 1 s
+	SweepEvery    time.Duration // 60 s
 }
 
 // NewHandler returns the worker's internal HTTP handler.

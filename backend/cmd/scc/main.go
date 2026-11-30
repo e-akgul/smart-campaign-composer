@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -17,11 +18,13 @@ import (
 	"scc/internal/campaign"
 	"scc/internal/config"
 	"scc/internal/db"
+	"scc/internal/dispatch"
 	"scc/internal/httpx"
 	"scc/internal/llm"
 	"scc/internal/llmprovider"
 	"scc/internal/logx"
 	"scc/internal/migrateseed"
+	"scc/internal/provider"
 	"scc/internal/worker"
 )
 
@@ -86,11 +89,16 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer pool.Close()
 
+	sendRate, err := strconv.ParseFloat(env.String("SEND_RATE_PER_SECOND"), 64)
+	if err != nil || sendRate < 1 || sendRate > 100 {
+		log.Error("SEND_RATE_PER_SECOND must be a number from 1 to 100")
+		return 1
+	}
 	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: res, Runner: runner, Messages: campaign.MessageConfig{
 		SMSFooter:      env.String("SMS_FOOTER"),
 		PublicBaseURL:  env.String("PUBLIC_BASE_URL"),
 		UnsubscribeKey: env.String("UNSUBSCRIBE_HMAC_KEY"),
-	}}), log); err != nil {
+	}, SendRate: sendRate}), log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}
@@ -128,14 +136,44 @@ func runWorker(ctx context.Context, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	pool, err := db.NewPool(ctx, db.Compose(db.RoleApp, env.String("APP_DB_PASSWORD")), 10)
+	rate, err := strconv.ParseFloat(env.String("SEND_RATE_PER_SECOND"), 64)
+	if err != nil || rate < 1 || rate > 100 {
+		log.Error("SEND_RATE_PER_SECOND must be a number from 1 to 100")
+		return 1
+	}
+	// Two pools (D2): leases, slots and the finalizer never wait behind
+	// result writes.
+	info := db.Compose(db.RoleApp, env.String("APP_DB_PASSWORD"))
+	control, err := db.NewPool(ctx, info, 4)
 	if err != nil {
 		log.Error("database pool", "error", err.Error())
 		return 1
 	}
-	defer pool.Close()
+	defer control.Close()
+	results, err := db.NewPool(ctx, info, 16)
+	if err != nil {
+		log.Error("database pool", "error", err.Error())
+		return 1
+	}
+	defer results.Close()
 
-	if err := httpx.ListenAndServe(ctx, ":8080", worker.NewHandler(worker.Deps{Log: log, DB: pool}), log); err != nil {
+	cfg := dispatch.DefaultConfig()
+	cfg.Rate = rate
+	cfg.Render = dispatch.RenderConfig{
+		PublicBaseURL: env.String("PUBLIC_BASE_URL"), UnsubscribeKey: env.String("UNSUBSCRIBE_HMAC_KEY"),
+	}
+	deps := worker.Deps{
+		Log: log, DB: control, Results: results,
+		Provider: provider.New(provider.ComposeBaseURL, cfg.ProviderTimeout), Dispatch: cfg,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = worker.Run(ctx, deps)
+	}()
+	err = httpx.ListenAndServe(ctx, ":8080", worker.NewHandler(deps), log)
+	<-done
+	if err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}

@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
+import ApprovalPanel from '../components/ApprovalPanel.vue'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
+import SendDashboard from '../components/SendDashboard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useCampaignStore, type CampaignChanges } from '../stores/campaign'
 import { useMetaStore } from '../stores/meta'
@@ -37,6 +39,9 @@ watch(
   },
   { immediate: true },
 )
+
+// From the send on the campaign cannot be edited (R13b, S8).
+const locked = computed(() => ['sending', 'completed', 'completed_with_failures'].includes(store.detail?.status ?? ''))
 
 const briefValid = computed(() => {
   const n = countRunes(trimSpace(draftBrief.value))
@@ -116,7 +121,7 @@ async function reload() {
           <div>
             <button
               type="button"
-              :disabled="saving"
+              :disabled="saving || locked"
               @click="startBrief"
             >
               Brief'i düzenle
@@ -147,7 +152,7 @@ async function reload() {
         </template>
         <ChannelToggles
           v-model="channels"
-          :disabled="saving"
+          :disabled="saving || locked"
           @update:model-value="saveChannels"
         />
         <p
@@ -159,10 +164,18 @@ async function reload() {
       </section>
 
       <SegmentPanel
-        :busy="saving"
+        :busy="saving || locked"
         @apply-channels="saveChannels"
       />
-      <ContentPanel :busy="saving" />
+      <ContentPanel :busy="saving || locked" />
+      <ApprovalPanel
+        v-if="store.detail.status === 'draft' || store.detail.status === 'approved'"
+        :busy="saving"
+      />
+      <SendDashboard
+        v-if="locked"
+        :key="store.detail.id"
+      />
     </template>
   </main>
 </template>

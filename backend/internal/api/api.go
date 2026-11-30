@@ -30,6 +30,9 @@ type Deps struct {
 	Messages campaign.MessageConfig
 	// LiveInterval is the dashboard poll interval; 500 ms when zero (D7).
 	LiveInterval time.Duration
+	// SendRate is the worker's limit per channel (SEND_RATE_PER_SECOND),
+	// shown next to the dashboard's rates.
+	SendRate float64
 }
 
 // API holds the handlers' shared state.
@@ -41,6 +44,7 @@ type API struct {
 	catalog   *segment.Catalog
 	campaigns *campaign.Service
 	hub       *live.Hub
+	sendRate  float64
 }
 
 type route struct {
@@ -64,6 +68,7 @@ func NewHandler(d Deps) http.Handler {
 		catalog:   catalog,
 		campaigns: campaign.NewService(d.DB, catalog, d.Runner, d.Messages),
 		hub:       live.NewHub(d.DB, interval, d.Log),
+		sendRate:  d.SendRate,
 	}
 
 	mux := http.NewServeMux()
@@ -91,6 +96,8 @@ func (a *API) routes() []route {
 		{http.MethodPost, "/api/campaigns/{id}/content", a.generateContent},
 		{http.MethodPut, "/api/campaigns/{id}/content", a.putContent},
 		{http.MethodGet, "/api/campaigns/{id}/preview", a.preview},
+		{http.MethodPost, "/api/campaigns/{id}/approve", a.approveCampaign},
+		{http.MethodPost, "/api/campaigns/{id}/send", a.sendCampaign},
 		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},
 		{http.MethodGet, "/api/campaigns/{id}/events", a.events},
 	}

@@ -40,17 +40,19 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   cmd/scrub, cmd/docscheck  geliştirici araçları (R50d, R49b)
   internal/config        env kayıt defteri: env'i okuyan tek yer
   internal/db            bağlantı bilgisi ve havuz; PG* ortam ayarları sıfırlanır
-  internal/httpx         sunucu, health, graceful shutdown, hata zarfı
+  internal/httpx         sunucu, health, graceful shutdown, hata zarfı, Retry-After okuma
   internal/logx          slog kurulumu; kimlik bilgisi ve kişisel veri maskeleme (R36e)
   internal/api           istek kapısı (Host, Origin, JSON, Idempotency-Key, gövde sınırı), kampanya uçları, SSE
-  internal/worker        worker'ın HTTP yüzeyi
+  internal/worker        worker: dağıtım döngüleri, finalizer (1 sn), idempotency temizliği (60 sn), HTTP yüzeyi
   internal/apperr        hata kodu kayıt defteri ve HTTP durumları (Y24)
   internal/jsonx         ham bayt kontrolleri, JSON Schema doğrulaması, Claude'a giden şemanın ayıklanması, akan JSON'dan metin alanları (FieldStream)
   internal/segment       segment.v1: alan kayıt defteri, doğrulayıcı, derleyici (parametreli SQL), sayım
-  internal/content       içerik: şablon ve değişkenler, tek geçişli render, en kötü durum ve sınırlar, R12 doğruluk uyarıları, abonelik bağlantısı
-  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis; kitle ve içerik üretimi, önizleme
-  internal/idem, live, ids  Idempotency-Key kayıtları; durum anlık görüntüleri ve SSE hub'ı; UUID üretimi
-  internal/mockprovider  mock sağlayıcının handler'ları
+  internal/content       içerik: şablon ve değişkenler, tek geçişli render, en kötü durum ve sınırlar, R12 doğruluk uyarıları, abonelik bağlantısı, gönderilecek mesajın render'ı (Message)
+  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis; kitle ve içerik üretimi, önizleme, hazır olma, onay, gönder, finalizer
+  internal/dispatch      gönderim hattı: kuyruğa alma (Enqueue), mesaj durum makinesi, kiralama, hazırlık, GCRA slotları, D4 sınıflandırma ve backoff, token'lı sonuç ve deneme yazımı, belirsiz sonuç sorgusu
+  internal/provider      worker'ın sağlayıcı istemcisi (yalnızca mock-provider adresi; yanıt sınırı, kendiliğinden yeniden gönderim kapalı)
+  internal/idem, live, ids  Idempotency-Key kayıtları ve temizliği; durum anlık görüntüleri (kanal hızları dahil) ve SSE hub'ı; UUID üretimi
+  internal/mockprovider  mock sağlayıcı: rezervasyon, deterministik hatalar, kendi hız sınırı, durum ve inceleme uçları
   internal/mockllm       mock-llm: gerçek API'nin istek denetimleri, JSON ve SSE yanıtları, Türkçe kitle ve içerik beyni, `[mock:<senaryo>]` senaryoları
   internal/llmprovider   LLM sağlayıcı seçimi (auto | mock | claude)
   internal/llm           Messages API istemcisi (Go SDK v2; ortamdan okumaz), adım döngüsü (retry, onarım, ≤ 5 çağrı), akışlı çağrı ve zamanlayıcıları (stream.go), prompts/
@@ -60,18 +62,18 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/seed          deterministik seed (yalnızca tamsayı) ve zaman kaydırma
   internal/migrateseed   tek seferlik kurulum işi
   internal/devtools      scrub ve docscheck paketleri
-  internal/testdb        test başına şablondan klon veritabanı; seed'li şablon (Seeded), saat ileri sarma (Advance)
-  internal/testkit       yalnızca testler: örnek brief'in referans SQL'i, süreç içi yığın (StartStack), ortak yardımcılar
+  internal/testdb        test başına şablondan klon veritabanı; seed'li şablon (Seeded), saat ileri sarma (Advance, FastForward)
+  internal/testkit       yalnızca testler: örnek ve demo brief'leri, referans SQL'i, süreç içi yığın (StartStack; worker ve mock-provider'la StartFullStack), send-check sorgusu (send_check.sql), ortak yardımcılar
   internal/policy        repo politika testleri (compose, Dockerfile, env, dokümanlar, hook'lar, CI)
   internal/skeleton      süreç içi uçtan uca iskelet testi
-  internal/e2e           R44: örnek brief'in uçtan uca testi (StartStack); her kilometre taşında bir adım uzar
+  internal/e2e           R44: örnek brief'in uçtan uca testi (StartFullStack): kitle, içerik, onay, gönderim, send-check
 web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
   src/text               karakter sayacı, en kötü durum uzunluğu ve SMS bilgisi (backend'deki textx ve content ile aynı kurallar)
-  src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı), yanıt tipleri, POST yanıtı SSE okuyucusu (sse.ts)
+  src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı), yanıt tipleri, POST yanıtı SSE okuyucusu (sse.ts), yeniden bağlanan canlı durum akışı (live.ts)
   src/i18n               Türkçe hata ve uyarı metinleri, etiketler; kural metni kuraldan üretilir
   src/stores, src/views, src/components  Pinia store'ları, ekranlar, bileşenler
   src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
-scripts/                 smoke.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
+scripts/                 smoke.sh, api-smoke.sh, send-check.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
 .githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
@@ -92,7 +94,8 @@ Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
 | `make test` | Backend (race, gerçek Postgres) ve frontend testleri; internetsiz test projesi |
 | `make lint` | golangci-lint, ESLint, vue-tsc ve workflow'lar için actionlint (`make actionlint`) |
 | `make smoke` | Çalışan yığını host'tan kontrol eder |
-| `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar; sayıları referans SQL'le karşılaştırır |
+| `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar: sayılar referans SQL'le, onay, gönderim ve `completed`; ardından demo brief'le hız sınırı; ikisinde de send-check |
+| `make send-check CAMPAIGN=<id>` | Biten gönderimi sağlayıcının kayıtlarıyla karşılaştırır: dashboard'daki gönderildi = sağlayıcının kabulü, çift yok, sağlayıcının kendi 429'u yok |
 | `make verify` | Faz sonu doğrulaması (`/verify`): lint, test, yığın sağlığı, API smoke; ilk hatada durur |
 | `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |
 | `make hooks` | Klona git pre-commit hook'unu kurar (gitleaks, Docker'da) |

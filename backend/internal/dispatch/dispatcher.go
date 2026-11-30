@@ -1,0 +1,366 @@
+package dispatch
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"scc/internal/ids"
+	"scc/internal/provider"
+)
+
+// Config tunes the dispatcher; Go-side durations are shortened in tests.
+type Config struct {
+	Rate            float64       // per channel per second (SEND_RATE_PER_SECOND)
+	Batch           int           // messages per lease
+	MaxOutstanding  int           // leased and not finished, per channel
+	Senders         int           // HTTP requests at once, per channel (D2: 64)
+	Lead            time.Duration // lease again when the last slot is this close
+	Poll            time.Duration // wait when nothing is due
+	LateTolerance   time.Duration // a send later than this takes a new slot
+	Lease           time.Duration
+	ProviderTimeout time.Duration
+	BackoffBase     time.Duration
+	BackoffCap      time.Duration
+	MaxAttempts     int
+	MaxWait         time.Duration // since the first attempt (K1)
+	Drain           time.Duration // SIGTERM budget (R35a)
+	Render          RenderConfig
+}
+
+// DefaultConfig is the configuration of compose (D1, D2, D4).
+func DefaultConfig() Config {
+	return Config{
+		Rate: 90, Batch: 64, MaxOutstanding: 128, Senders: 64, Lead: 250 * time.Millisecond, Poll: 250 * time.Millisecond,
+		LateTolerance: 5 * time.Millisecond, Lease: 30 * time.Second, ProviderTimeout: 5 * time.Second,
+		BackoffBase: 2 * time.Second, BackoffCap: 60 * time.Second, MaxAttempts: 6, MaxWait: 5 * time.Minute,
+		Drain: 10 * time.Second,
+	}
+}
+
+// Deps are the dispatcher's dependencies: a small pool for leasing and slots,
+// a larger one for result writes (D2).
+type Deps struct {
+	Log      *slog.Logger
+	Control  *pgxpool.Pool
+	Results  *pgxpool.Pool
+	Provider *provider.Client
+	Config   Config
+}
+
+// Dispatcher sends the queued messages of every channel.
+type Dispatcher struct {
+	d Deps
+}
+
+// New returns a dispatcher.
+func New(d Deps) *Dispatcher {
+	if d.Config.Senders <= 0 {
+		d.Config.Senders = 64
+	}
+	return &Dispatcher{d: d}
+}
+
+// Run sends until ctx ends, then drains (R35a): no new leases, the messages
+// still waiting for a slot are released as they were, the requests in flight
+// finish and write their results within the drain budget.
+func (x *Dispatcher) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	for _, ch := range []string{"sms", "email"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			x.channel(ctx, ch)
+		}()
+	}
+	wg.Wait()
+	return nil
+}
+
+// channelRun is the state of one channel's loop.
+type channelRun struct {
+	x           *Dispatcher
+	ch          string
+	interval    time.Duration
+	outstanding atomic.Int64
+	lastSlot    atomic.Int64 // unix nanoseconds of the latest reserved slot
+	senders     chan struct{}
+	wg          sync.WaitGroup
+}
+
+func (x *Dispatcher) channel(ctx context.Context, ch string) {
+	cfg := x.d.Config
+	c := &channelRun{x: x, ch: ch, interval: Interval(cfg.Rate), senders: make(chan struct{}, cfg.Senders)}
+	for ctx.Err() == nil {
+		// Stay about one batch ahead of the slots: lease again when few
+		// messages are outstanding and the last slot is near (D2).
+		if c.outstanding.Load() > int64(cfg.MaxOutstanding-cfg.Batch) || time.Until(time.Unix(0, c.lastSlot.Load())) > cfg.Lead {
+			sleep(ctx, 5*time.Millisecond)
+			continue
+		}
+		if !c.round(ctx) {
+			sleep(ctx, cfg.Poll)
+		}
+	}
+	done := make(chan struct{})
+	go func() { c.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(cfg.Drain):
+		x.d.Log.Warn("drain budget spent; leases will expire", "channel", ch)
+	}
+}
+
+// round leases, prepares and schedules one batch; false when nothing was due.
+func (c *channelRun) round(ctx context.Context) bool {
+	x, cfg := c.x, c.x.d.Config
+	token := ids.New()
+	leasedAt := time.Now()
+	// The lease statement runs to its end even when the worker is stopping:
+	// one canceled midway may still commit, and its messages would then
+	// wait for the lease to expire and count a crash (D1). Taken during a
+	// shutdown, they go back at once.
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	batch, err := Lease(lctx, x.d.Control, c.ch, batchFor(cfg, c.interval), token, cfg.Lease)
+	cancel()
+	if err != nil {
+		x.d.Log.Error("lease failed", "channel", c.ch, "error", err.Error())
+		return false
+	}
+	if len(batch) == 0 {
+		return false
+	}
+	if ctx.Err() != nil {
+		c.release(token, idsOf(batch))
+		return false
+	}
+	ready, settle, err := Prepare(ctx, x.d.Control, token, batch, cfg.Render)
+	if err != nil {
+		x.d.Log.Error("prepare failed", "channel", c.ch, "error", err.Error())
+		c.release(token, idsOf(batch))
+		return true
+	}
+	for _, s := range settle {
+		c.start()
+		go c.settle(ctx, token, s)
+	}
+	if len(ready) == 0 {
+		return true
+	}
+	slots, err := Reserve(ctx, x.d.Control, c.ch, len(ready), c.interval)
+	if err != nil {
+		x.d.Log.Error("reserve failed", "channel", c.ch, "error", err.Error())
+		ids := make([]string, len(ready))
+		for i, m := range ready {
+			ids[i] = m.ID
+		}
+		c.release(token, ids)
+		return true
+	}
+	base := time.Now()
+	for k, m := range ready {
+		deadline := base.Add(slots.Offset(k))
+		if !fits(deadline, cfg.ProviderTimeout, leasedAt.Add(m.LeaseLeft)) {
+			c.release(token, []string{m.ID})
+			continue
+		}
+		c.start()
+		go c.send(ctx, token, m, deadline, leasedAt)
+	}
+	c.lastSlot.Store(base.Add(slots.Offset(len(ready) - 1)).UnixNano())
+	return true
+}
+
+func (c *channelRun) start() {
+	c.outstanding.Add(1)
+	c.wg.Add(1)
+}
+
+func (c *channelRun) finish() {
+	c.outstanding.Add(-1)
+	c.wg.Done()
+}
+
+// send waits for the message's slot, sends it and records the result. A
+// send that would leave later than the tolerance takes a new slot, so no
+// burst ever reaches the provider (D2). On shutdown a message still waiting
+// is released as it was; one already sent finishes.
+func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, leasedAt time.Time) {
+	defer c.finish()
+	x, cfg := c.x, c.x.d.Config
+	for tries := 0; ; tries++ {
+		// A new slot can fall after the lease too (S37).
+		if !fits(deadline, cfg.ProviderTimeout, leasedAt.Add(m.LeaseLeft)) {
+			c.release(token, []string{m.ID})
+			return
+		}
+		if !wait(ctx, time.Until(deadline)) {
+			c.release(token, []string{m.ID})
+			return
+		}
+		select {
+		case c.senders <- struct{}{}:
+		case <-ctx.Done():
+			c.release(token, []string{m.ID})
+			return
+		}
+		if time.Since(deadline) <= cfg.LateTolerance {
+			break
+		}
+		<-c.senders
+		if tries >= 3 {
+			c.release(token, []string{m.ID})
+			return
+		}
+		s, err := Reserve(ctx, x.d.Control, c.ch, 1, c.interval)
+		if err != nil {
+			c.release(token, []string{m.ID})
+			return
+		}
+		deadline = time.Now().Add(s.Offset(0))
+	}
+	// From here the attempt is real: it finishes and is recorded even if
+	// the worker is shutting down.
+	sctx := context.WithoutCancel(ctx)
+	start := time.Now()
+	res := x.d.Provider.Send(sctx, c.ch, m.ID, m.Payload)
+	<-c.senders
+	o := Classify(res)
+	since := time.Since(start)
+	sinceFirst := since
+	if m.SinceFirst != nil {
+		sinceFirst = *m.SinceFirst + time.Since(leasedAt)
+	}
+	st := State{ID: m.ID, Attempts: m.Attempts + 1, Ambiguous: m.Ambiguous, CrashCount: m.CrashCount, SinceFirst: sinceFirst}
+	step := Decide(st, o, cfg)
+	f := Finish{
+		ID: m.ID, Token: token, Attempted: true, Ambiguous: o.Class == ClassRetryAmbiguous,
+		Since: time.Since(start), Latency: res.Latency, HTTPStatus: o.HTTPStatus, ProviderCode: o.Code, LastError: o.Detail,
+	}
+	switch o.Class {
+	case ClassSent:
+		f.Outcome = "accepted"
+		if o.Replayed {
+			f.Outcome = "replayed"
+		}
+	case ClassRejected:
+		f.Outcome = "rejected"
+	case ClassPayloadMismatch:
+		f.Outcome = "payload_mismatch"
+	case ClassRetryAmbiguous:
+		f.Outcome = "ambiguous"
+	default:
+		f.Outcome = "retryable"
+	}
+	switch step.Kind {
+	case StepDone:
+		switch o.Class {
+		case ClassSent:
+			f.Status, f.ProviderID, f.LastError = Sent, o.ProviderID, ""
+		case ClassPayloadMismatch:
+			f.Status, f.Reason = Failed, "payload_mismatch"
+		default:
+			f.Status, f.Reason = Failed, "rejected"
+		}
+	case StepRetry:
+		f.Status, f.Delay = Retry, step.Delay
+	case StepGiveUp:
+		f.Status, f.Reason = Failed, "exhausted"
+	case StepResolve:
+		f.Status, f.Reason, f.ProviderID = Resolve(sctx, x.d.Provider, m.ID, "")
+	}
+	f.Since = time.Since(start)
+	c.write(sctx, f, leasedAt.Add(m.LeaseLeft))
+}
+
+// settle ends a message without sending it again: it crashed too often
+// (S38), or its recipient withdrew after an ambiguous attempt (D4). The
+// provider's record of its key decides.
+func (c *channelRun) settle(ctx context.Context, token string, s Settle) {
+	defer c.finish()
+	sctx := context.WithoutCancel(ctx)
+	status, reason, id := Resolve(sctx, c.x.d.Provider, s.ID, s.Skip)
+	why := "crashed too often"
+	if s.Skip != "" {
+		why = "withdrawn after an ambiguous attempt"
+	}
+	c.write(sctx, Finish{ID: s.ID, Token: token, Status: status, Reason: reason, ProviderID: id, Ambiguous: true,
+		LastError: why}, time.Now().Add(s.LeaseLeft))
+}
+
+// fits reports whether a request leaving at slot can finish and have its
+// result written while the lease lasts (S37); a slot that does not fit is
+// given back for a later batch.
+func fits(slot time.Time, timeout time.Duration, leaseEnd time.Time) bool {
+	return !slot.Add(timeout + time.Second).After(leaseEnd)
+}
+
+// batchFor is the number of messages to lease at once: the configured batch,
+// but never more than the slots one lease can use (S37, R15d). At a low rate
+// a full batch would reserve slots it then has to give back.
+func batchFor(cfg Config, interval time.Duration) int {
+	room := cfg.Lease - cfg.ProviderTimeout - time.Second - cfg.Lead
+	n := 1
+	if interval > 0 && room > 0 {
+		n = int(room / interval)
+	}
+	return max(1, min(cfg.Batch, n))
+}
+
+// write applies a result, retrying a database failure until the lease ends
+// (R35e); after that the lease expires and the message is taken again.
+func (c *channelRun) write(ctx context.Context, f Finish, until time.Time) {
+	for {
+		ok, err := Apply(ctx, c.x.d.Results, f)
+		if err == nil {
+			if !ok {
+				c.x.d.Log.Warn("result dropped: the lease was lost", "message_id", f.ID)
+			}
+			return
+		}
+		if time.Now().After(until) {
+			c.x.d.Log.Error("result not written", "message_id", f.ID, "error", err.Error())
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// release gives messages back with a short context of its own: it also runs
+// while the worker shuts down.
+func (c *channelRun) release(token string, ids []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := Release(ctx, c.x.d.Control, token, ids); err != nil {
+		c.x.d.Log.Error("release failed", "channel", c.ch, "error", err.Error())
+	}
+}
+
+func idsOf(ms []Leased) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.ID
+	}
+	return out
+}
+
+// wait sleeps for d; false when ctx ended first.
+func wait(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) { wait(ctx, d) }

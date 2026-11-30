@@ -1,5 +1,13 @@
 package content
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"unicode/utf8"
+
+	"scc/internal/textx"
+)
+
 // Warning is a soft finding about the content (R12, R9e): it never blocks
 // saving, and approval needs it acknowledged (R13g).
 type Warning struct {
@@ -72,7 +80,7 @@ func Warnings(brief string, cta *string, channels []string, c Content) []Warning
 	out := []Warning{}
 	seen := map[string]bool{}
 	warn := func(code, where, key string, params map[string]any) {
-		id := code + ":" + where + ":" + key
+		id := code + ":" + where + ":" + idValue(key)
 		if !seen[id] {
 			seen[id] = true
 			out = append(out, Warning{ID: id, Code: code, Params: params})
@@ -115,4 +123,18 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// maxIDValue bounds the value part of a warning id (D22): approval accepts
+// warnings by id, and a long tracking link must not make one too long.
+const maxIDValue = 64
+
+// idValue is key itself when short; a longer one keeps its first code points
+// and gets a digest of the whole, so the id stays stable and distinct.
+func idValue(key string) string {
+	if utf8.RuneCountInString(key) <= maxIDValue {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return textx.Truncate(key, maxIDValue-17) + "~" + hex.EncodeToString(sum[:8])
 }
