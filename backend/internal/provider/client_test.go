@@ -135,3 +135,23 @@ func TestStatusNeedsTheProvidersNotFound(t *testing.T) {
 		t.Fatalf("a foreign 404 counted as no record: %+v", s)
 	}
 }
+
+// R17b, Y11, closing review of phase 4: a Retry-After given as an HTTP date
+// is read against the response's Date, not the worker's clock: a provider
+// whose clock runs an hour ahead still means "in 3 seconds".
+func TestRetryAfterDateIsReadAgainstTheResponseDate(t *testing.T) {
+	ahead := time.Now().Add(time.Hour).UTC()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		w.Header().Set("Date", ahead.Format(http.TimeFormat))
+		w.Header().Set("Retry-After", ahead.Add(3*time.Second).Format(http.TimeFormat))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":"fault_429"}`)
+	}))
+	defer srv.Close()
+	r := provider.New(srv.URL, time.Second).Send(context.Background(), "sms", "k1", []byte(`{}`))
+	if r.Status != 429 || r.RetryAfter < 2*time.Second || r.RetryAfter > 4*time.Second {
+		t.Fatalf("status %d, Retry-After %v, want about 3 s", r.Status, r.RetryAfter)
+	}
+}

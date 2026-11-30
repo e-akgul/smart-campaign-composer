@@ -15,6 +15,7 @@
 !.claude/
 !web/Dockerfile
 !web/.dockerignore
+!web/package.json
 !.github/
 !.githooks/
 !scripts/

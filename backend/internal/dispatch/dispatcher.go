@@ -307,18 +307,19 @@ func (c *channelRun) settle(ctx context.Context, token string, s Settle) {
 		LastError: why}, time.Now().Add(s.LeaseLeft))
 }
 
-// fits reports whether a request leaving at slot can finish and have its
+// fits reports whether a request leaving at slot can finish, be followed by
+// a status query when it was the last ambiguous attempt (D4), and have its
 // result written while the lease lasts (S37); a slot that does not fit is
 // given back for a later batch.
 func fits(slot time.Time, timeout time.Duration, leaseEnd time.Time) bool {
-	return !slot.Add(timeout + time.Second).After(leaseEnd)
+	return !slot.Add(2*timeout + time.Second).After(leaseEnd)
 }
 
 // batchFor is the number of messages to lease at once: the configured batch,
 // but never more than the slots one lease can use (S37, R15d). At a low rate
 // a full batch would reserve slots it then has to give back.
 func batchFor(cfg Config, interval time.Duration) int {
-	room := cfg.Lease - cfg.ProviderTimeout - time.Second - cfg.Lead
+	room := cfg.Lease - 2*cfg.ProviderTimeout - time.Second - cfg.Lead
 	n := 1
 	if interval > 0 && room > 0 {
 		n = int(room / interval)

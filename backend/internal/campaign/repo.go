@@ -14,6 +14,7 @@ import (
 	"scc/internal/apperr"
 	"scc/internal/llm"
 	"scc/internal/segment"
+	"scc/internal/textx"
 )
 
 // Campaign is one campaigns row.
@@ -302,7 +303,9 @@ func insertLLMCall(ctx context.Context, q Query, campaignID string, a llm.Attemp
 		}
 		issues = clean
 	}
-	a.RawOutput, a.ServedModel, a.StopReason = noNUL(a.RawOutput), noNUL(a.ServedModel), noNUL(a.StopReason)
+	// U+FFFD is three bytes: the raw output is cut again to the limit.
+	a.RawOutput = textx.TruncateBytes(noNUL(a.RawOutput), llm.MaxRawOutput)
+	a.ServedModel, a.StopReason = noNUL(a.ServedModel), noNUL(a.StopReason)
 	a.RefusalCategory, a.ErrorCode = noNUL(a.RefusalCategory), noNUL(a.ErrorCode)
 	var id string
 	err := q.QueryRow(ctx, `INSERT INTO llm_calls (id, campaign_id, step, run_id, attempt, kind, provider, prompt_version,

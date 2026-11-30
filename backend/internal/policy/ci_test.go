@@ -24,8 +24,8 @@ type workflow struct {
 
 var pinnedAction = regexp.MustCompile(`^\s*-?\s*uses:\s*[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$`)
 
-// R55, D18: CI runs lint, make test, the compose smoke test and the secret
-// scan on every push and pull request, with pinned actions, a read-only token
+// R55, D18, D26: CI runs lint, make test, the compose smoke test, the chaos
+// steps and the secret scan on every push and pull request, with pinned actions, a read-only token
 // and no secrets.
 func TestCIWorkflow(t *testing.T) {
 	text := readFile(t, ".github/workflows/ci.yml")
@@ -57,6 +57,7 @@ func TestCIWorkflow(t *testing.T) {
 		"lint":    {"make lint"},
 		"test":    {"make test"},
 		"smoke":   {"make up", "make smoke", "make api-smoke"},
+		"chaos":   {"make up", "make chaos"},
 		"secrets": {"make secrets-scan"},
 	}
 	for name, runs := range want {

@@ -65,7 +65,7 @@ COPY compose.yaml compose.test.yaml .env.example .gitignore Makefile README.md C
 COPY docs/ /src/docs/
 COPY ai-sessions/ /src/ai-sessions/
 COPY .claude/ /src/.claude/
-COPY web/Dockerfile web/.dockerignore /src/web/
+COPY web/Dockerfile web/.dockerignore web/package.json /src/web/
 COPY .github/ /src/.github/
 COPY .githooks/ /src/.githooks/
 COPY scripts/ /src/scripts/

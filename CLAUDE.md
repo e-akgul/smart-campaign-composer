@@ -75,7 +75,7 @@ web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/
   src/router             rotalar: liste, yeni kampanya, kampanya sayfası, abonelikten çıkma demo sayfası
   src/stores, src/views, src/components  Pinia store'ları, ekranlar, bileşenler
   src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
-scripts/                 smoke.sh, api-smoke.sh, send-check.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
+scripts/                 smoke.sh, api-smoke.sh, send-check.sh, chaos.sh, scale-check.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
 .githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
@@ -98,8 +98,11 @@ Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
 | `make lint` | golangci-lint, ESLint, vue-tsc ve workflow'lar için actionlint (`make actionlint`) |
 | `make smoke` | Çalışan yığını host'tan kontrol eder |
 | `make api-smoke` | Örnek brief'i çalışan yığında nginx üzerinden API'ye koşar: sayılar referans SQL'le, onay, gönderim ve `completed`; ardından demo brief'le hız sınırı; sonda bütün seed'e gönderin ≤ 500 ms olduğu (R14a); hepsinde send-check |
-| `make send-check CAMPAIGN=<id>` | Biten gönderimi sağlayıcının kayıtlarıyla karşılaştırır: dashboard'daki gönderildi = sağlayıcının kabulü, çift yok, sağlayıcının kendi 429'u yok |
+| `make send-check CAMPAIGN=<id>` | Biten gönderimi sağlayıcının kayıtlarıyla karşılaştırır: dashboard'daki gönderildi = sağlayıcının kabulü, çift yok, sağlayıcının kendi 429'u yok. Bir çökmeden sonra `CRASH=1`: sonucu yazılamamış istekler bilgi olarak gösterilir |
 | `make metrics` | Çalışan api ve worker'ın `scc_` metriklerini basar (iç ağ; seri listesi `docs/api.md`) |
+| `make chaos [STEP=...]` | Çalışan yığını bilerek bozar: hız ölçümü (iki worker, iki kampanya), worker'ı öldürme, sağlayıcı ve veritabanı kesintisi, %100 hata; her adım send-check'le biter (D26) |
+| `make provider-faults P5XX=40` | mock-provider'ı verilen hata yüzdeleriyle yeniden oluşturur (P5XX, P429, PTIMEOUT); verilmeyen varsayılana döner |
+| `make scale-check` | 100.000 kullanıcılık ayrı bir compose projesinde sayım ve kuyruğa alma sürelerini ölçer (R37b) |
 | `make verify` | Faz sonu doğrulaması (`/verify`): lint, test, yığın sağlığı, API smoke; ilk hatada durur |
 | `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |
 | `make hooks` | Klona git pre-commit hook'unu kurar (gitleaks, Docker'da) |

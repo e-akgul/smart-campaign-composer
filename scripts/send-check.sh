@@ -9,7 +9,8 @@
 #     window held more than 100 requests per channel.
 # The provider numbers come from backend/internal/testkit/send_check.sql, the
 # file the Go tests run, through psql in the postgres container; the host
-# parses no JSON. Usage: make send-check CAMPAIGN=<id> (honours WEB_PORT).
+# parses no JSON. Usage: make send-check CAMPAIGN=<id> [CRASH=1] (honours
+# WEB_PORT); CRASH=1 after a crashed worker, see below.
 # Exits 1 when a check fails, 2 on a bad argument.
 set -u
 
@@ -78,7 +79,15 @@ while read -r ch st total sent accepted dup dbl requests attempts own injected p
 	[ "$dup" = 0 ] || problems="$problems; $dup addresses accepted twice"
 	[ "$dbl" = 0 ] || problems="$problems; $dbl keys accepted twice"
 	[ "$own" = 0 ] || problems="$problems; $own own 429s (too fast)"
-	[ "$requests" = "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts reached it"
+	if [ -n "${CRASH:-}" ]; then
+		# After a crash a request may have reached the provider with its
+		# result never written; the retry under the same key was answered
+		# from the first acceptance (D26).
+		[ "$requests" -ge "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts reached it"
+		[ "$requests" = "$attempts" ] || echo "info $ch: $((requests - attempts)) requests reached the provider without a recorded result (crash)"
+	else
+		[ "$requests" = "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts reached it"
+	fi
 	[ "$peak" -le "$limit" ] || problems="$problems; $peak requests in one second"
 	if [ -n "$problems" ]; then
 		echo "FAIL $ch${problems}"

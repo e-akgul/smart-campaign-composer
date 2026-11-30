@@ -18,7 +18,7 @@ GO_IMAGE   := golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca
 NODE_IMAGE := node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
-.PHONY: help up down reset logs ps test lint actionlint smoke api-smoke send-check metrics verify docs-check scrub-check secrets-scan hooks go-tidy web-lock psql
+.PHONY: help up down reset logs ps test lint actionlint smoke api-smoke send-check metrics chaos provider-faults scale-check verify docs-check scrub-check secrets-scan hooks go-tidy web-lock psql
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_.-]+:[^=]*## / {printf "  %-12s %s\n", $$1, $$2}' Makefile
@@ -66,7 +66,7 @@ smoke: ## Check the running stack from the host (needs curl)
 api-smoke: ## Run the sample brief through the running stack via nginx (needs curl)
 	@sh scripts/api-smoke.sh
 
-send-check: ## Compare a finished send with the mock provider's records (CAMPAIGN=<id>)
+send-check: ## Compare a finished send with the mock provider's records (CAMPAIGN=<id>, CRASH=1 after a crash)
 	@sh scripts/send-check.sh "$$CAMPAIGN"
 
 metrics: ## Print the scc_* metrics of the running api and worker (inside the network)
@@ -75,6 +75,16 @@ metrics: ## Print the scc_* metrics of the running api and worker (inside the ne
 		out=$$($(COMPOSE) exec -T $$s /usr/local/bin/probe -body http://127.0.0.1:8080/metrics) || exit 1; \
 		printf '%s\n' "$$out" | grep '^scc_' || echo "(no scc_ samples yet)"; \
 	done
+
+chaos: ## Break the running stack on purpose (worker kill, outages, 100% faults, rate); STEP=<steps>
+	@sh scripts/chaos.sh $(STEP)
+
+scale-check: ## R37b: count and queuing times with 100,000 users in a separate compose project
+	@sh scripts/scale-check.sh
+
+provider-faults: ## Recreate the mock provider with fault percentages (P5XX, P429, PTIMEOUT; default 5 3 1)
+	MOCK_PROVIDER_5XX_PERCENT=$(or $(P5XX),5) MOCK_PROVIDER_429_PERCENT=$(or $(P429),3) \
+		MOCK_PROVIDER_TIMEOUT_PERCENT=$(or $(PTIMEOUT),1) $(COMPOSE) up -d --wait mock-provider
 
 verify: ## Phase check: lint, test, stack health and the API smoke test; stops at the first failure
 	@sh scripts/verify.sh

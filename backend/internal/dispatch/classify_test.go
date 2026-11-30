@@ -155,10 +155,12 @@ func TestIntervalRoundsUp(t *testing.T) {
 }
 
 // D2, S37, R15d: a batch is never larger than the slots one lease can use:
-// at a low rate a full batch would reserve slots it then gives back.
+// at a low rate a full batch would reserve slots it then gives back. Every
+// slot leaves room for the request and, when it is the last ambiguous
+// attempt, the status query after it (D4): two timeouts.
 func TestBatchFitsTheLease(t *testing.T) {
 	cfg := dispatch.DefaultConfig()
-	for rate, want := range map[float64]int{100: 64, 90: 64, 3: 64, 2: 47, 1: 23} {
+	for rate, want := range map[float64]int{100: 64, 90: 64, 3: 56, 2: 37, 1: 18} {
 		cfg.Rate = rate
 		if got := dispatch.BatchFor(cfg, dispatch.Interval(rate)); got != want {
 			t.Errorf("rate %v: batch %d, want %d", rate, got, want)
@@ -167,5 +169,19 @@ func TestBatchFitsTheLease(t *testing.T) {
 	cfg.Rate, cfg.Lease = 1, 5*time.Second
 	if got := dispatch.BatchFor(cfg, dispatch.Interval(1)); got != 1 {
 		t.Errorf("a lease too short for one slot still leases one: %d", got)
+	}
+}
+
+// S37, D4, closing review of phase 4: a slot fits only when the request and
+// a status query after it (one timeout each) end inside the lease, with a
+// second to write the result.
+func TestASlotLeavesRoomForTheStatusQuery(t *testing.T) {
+	now := time.Now()
+	lease := now.Add(30 * time.Second)
+	if !dispatch.Fits(now.Add(18*time.Second), 5*time.Second, lease) {
+		t.Error("a slot 12 s before the lease end does not fit")
+	}
+	if dispatch.Fits(now.Add(22*time.Second), 5*time.Second, lease) {
+		t.Error("a slot 8 s before the lease end fits: no room for the status query")
 	}
 }

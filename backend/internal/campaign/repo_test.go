@@ -47,3 +47,34 @@ func TestLLMCallRowsNeverFailOnNUL(t *testing.T) {
 		}
 	}
 }
+
+// R32, closing review of phase 4: a raw output already at the 64 KiB limit
+// that carries NULs grows when each NUL becomes U+FFFD (1 byte to 3); it is
+// cut again so the record still fits the column's limit.
+func TestLLMCallRawOutputFitsAfterNULReplacement(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	id := ids.New()
+	if err := pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
+		_, err := insert(ctx, tx, id, "İstanbul'daki kullanıcılar", []string{"sms"}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Repeat("a\x00", llm.MaxRawOutput/2)
+	a := llm.Attempt{
+		ID: ids.New(), RunID: ids.New(), Step: "segment", Number: 1, Kind: llm.KindInitial,
+		Provider: "mock", PromptVersion: llm.PromptSegmentV1, Model: "claude-opus-5-5", Effort: "low",
+		Outcome: llm.OutcomeInvalid, RawOutput: raw,
+	}
+	if err := insertLLMCall(ctx, d.App, id, a); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	var n int
+	if err := d.App.QueryRow(ctx, `SELECT octet_length(raw_output) FROM llm_calls WHERE id = $1`, a.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n > llm.MaxRawOutput || n < llm.MaxRawOutput-4 {
+		t.Fatalf("stored %d bytes, limit %d", n, llm.MaxRawOutput)
+	}
+}
