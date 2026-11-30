@@ -53,6 +53,7 @@ const TestUnsubscribeKey = "test-only-unsubscribe-key"
 type Stack struct {
 	URL        string // api
 	MockLLMURL string
+	DB         *pgxpool.Pool
 }
 
 // Discard is a logger that drops everything.
@@ -127,11 +128,11 @@ func StartStack(t testing.TB, pool *pgxpool.Pool, o Options) Stack {
 		SendRate:     90,
 	})
 	if o.Shutdown != nil {
-		return Stack{URL: serve(t, o.Shutdown, h), MockLLMURL: llmURL}
+		return Stack{URL: serve(t, o.Shutdown, h), MockLLMURL: llmURL, DB: pool}
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return Stack{URL: srv.URL, MockLLMURL: llmURL}
+	return Stack{URL: srv.URL, MockLLMURL: llmURL, DB: pool}
 }
 
 // serve runs h under httpx.Serve until shutdown ends (or the test does) and

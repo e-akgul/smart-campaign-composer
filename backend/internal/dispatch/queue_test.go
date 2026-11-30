@@ -23,7 +23,7 @@ func smsCampaign(t *testing.T) (*testdb.DB, string) {
 	t.Helper()
 	d := testdb.Seeded(t)
 	s := testkit.StartStack(t, d.App, testkit.Options{})
-	return d, testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	return d, testkit.SendingCampaign(t, s, []string{"sms"}, testkit.SampleRule)
 }
 
 func count(t *testing.T, d *testdb.DB, sql string, args ...any) int {

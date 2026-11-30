@@ -311,6 +311,7 @@ func TestSendQueuesTheReachableAudience(t *testing.T) {
 	if q["sms"] != float64(sms) || q["email"] != float64(email) {
 		t.Fatalf("queued %v, want %d %d", q, sms, email)
 	}
+	testkit.Expand(t, d.App, id)
 	if messages(t, d, id, "sms") != sms || messages(t, d, id, "email") != email {
 		t.Fatal("messages differ from the reachable audience")
 	}
@@ -323,6 +324,40 @@ func TestSendQueuesTheReachableAudience(t *testing.T) {
 		t.Fatalf("%d SMS for one shared number", n)
 	}
 	expectCode(t, s.do("PATCH", "/api/campaigns/"+id, `{"cta_url":"https://shop.example.com"}`, map[string]string{"If-Match": `"3"`}), 409, "INVALID_TRANSITION")
+}
+
+// R14a, D24: the send answers as soon as the campaign is sending, with the
+// audience it will queue; the worker creates the messages afterwards. Until
+// then the live status says so.
+func TestSendAnswersBeforeTheMessagesExist(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := start(t, d)
+	id := s.ready(sampleBrief, readySMS)
+	if r := s.approve(id, `"3"`, `{}`); r.status != 200 {
+		t.Fatalf("approve: %d %s", r.status, r.raw)
+	}
+	r := s.send(id, `"3"`)
+	if r.status != 202 {
+		t.Fatalf("send: %d %s", r.status, r.raw)
+	}
+	sms, email := testkit.SampleBriefReach(t, d.App)
+	q, _ := r.body["queued"].(map[string]any)
+	if q["sms"] != float64(sms) || q["email"] != float64(email) {
+		t.Fatalf("queued %v, want %d %d", q, sms, email)
+	}
+	if n := messages(t, d, id, "sms") + messages(t, d, id, "email"); n != 0 {
+		t.Fatalf("%d messages before the expansion", n)
+	}
+	if st := s.do("GET", "/api/campaigns/"+id+"/stats", "", nil); st.body["expanding"] != true || st.body["status"] != "sending" {
+		t.Fatalf("stats before the expansion: %s", st.raw)
+	}
+	testkit.Expand(t, d.App, id)
+	if messages(t, d, id, "sms") != sms || messages(t, d, id, "email") != email {
+		t.Fatal("the expansion did not queue the reachable audience")
+	}
+	if st := s.do("GET", "/api/campaigns/"+id+"/stats", "", nil); st.body["expanding"] != false {
+		t.Fatalf("stats after the expansion: %s", st.raw)
+	}
 }
 
 // R4f, Y6: a closed channel creates no messages.
@@ -344,6 +379,7 @@ func TestSendSkipsAClosedChannel(t *testing.T) {
 	if r := s.send(id, `"3"`); r.status != 202 {
 		t.Fatalf("send: %d %s", r.status, r.raw)
 	}
+	testkit.Expand(t, d.App, id)
 	sms, _ := testkit.SampleBriefReach(t, d.App)
 	if messages(t, d, id, "email") != 0 || messages(t, d, id, "sms") != sms {
 		t.Fatal("a closed channel got messages")
@@ -419,6 +455,7 @@ func TestParallelSendsMakeOneRun(t *testing.T) {
 	if len(status) != 20 || len(runs) != 1 || slices.ContainsFunc(status, func(c int) bool { return c != 202 && c != 409 }) {
 		t.Fatalf("statuses %v, %d distinct 202 bodies", status, len(runs))
 	}
+	testkit.Expand(t, d.App, id)
 	sms, email := testkit.SampleBriefReach(t, d.App)
 	if n := scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id); n != sms+email {
 		t.Fatalf("%d messages, want %d", n, sms+email)
@@ -426,11 +463,8 @@ func TestParallelSendsMakeOneRun(t *testing.T) {
 }
 
 // R14a: the send to the whole seed (5,000 people, about 7,000 messages)
-// queues every message in one statement per channel. The 500 ms of R14a is
-// measured by api-smoke on the production build (D24): here, under the race
-// detector and with the other packages sharing the database, wall-clock time
-// is only a guard against a gross regression, such as a round trip per
-// message.
+// answers within 500 ms, here under the race detector too: it counts the
+// audience and leaves the messages to the worker (D24).
 func TestSendOfTheWholeSeedIsQuick(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := start(t, d)
@@ -453,10 +487,16 @@ func TestSendOfTheWholeSeedIsQuick(t *testing.T) {
 	if r.status != 202 {
 		t.Fatalf("send: %d %s", r.status, r.raw)
 	}
-	n := scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id)
-	t.Logf("send took %v for %d messages", took, n)
-	if n < 5000 || took > 2*time.Second {
-		t.Fatalf("send took %v for %d messages", took, n)
+	q, _ := r.body["queued"].(map[string]any)
+	sms, _ := q["sms"].(float64)
+	email, _ := q["email"].(float64)
+	t.Logf("send took %v for %v messages", took, sms+email)
+	if sms+email < 5000 || took > 500*time.Millisecond {
+		t.Fatalf("send took %v for %v messages", took, sms+email)
+	}
+	testkit.Expand(t, d.App, id)
+	if n := scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id); n != int(sms+email) {
+		t.Fatalf("%d messages, %v queued", n, sms+email)
 	}
 }
 

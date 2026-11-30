@@ -16,7 +16,7 @@ import (
 func TestSnapshotCountsAttempts(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := testkit.StartStack(t, d.App, testkit.Options{})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s, []string{"sms"}, testkit.SampleRule)
 	ctx := context.Background()
 	for _, sql := range []string{
 		// 50 requests 3 s ago, 10 of them answered 429.

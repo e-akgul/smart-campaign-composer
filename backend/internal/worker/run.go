@@ -10,7 +10,7 @@ import (
 	"scc/internal/idem"
 )
 
-// Run sends, finalizes and sweeps until ctx ends, then drains: the
+// Run expands, sends, finalizes and sweeps until ctx ends, then drains: the
 // dispatcher gives back what waits for a slot and lets the requests in
 // flight finish (R35a).
 func Run(ctx context.Context, d Deps) error {
@@ -18,7 +18,10 @@ func Run(ctx context.Context, d Deps) error {
 	if results == nil {
 		results = d.DB
 	}
-	finalizeEvery, sweepEvery := d.FinalizeEvery, d.SweepEvery
+	expandEvery, finalizeEvery, sweepEvery := d.ExpandEvery, d.FinalizeEvery, d.SweepEvery
+	if expandEvery <= 0 {
+		expandEvery = 200 * time.Millisecond
+	}
 	if finalizeEvery <= 0 {
 		finalizeEvery = time.Second
 	}
@@ -27,10 +30,22 @@ func Run(ctx context.Context, d Deps) error {
 	}
 	disp := dispatch.New(dispatch.Deps{Log: d.Log, Control: d.DB, Results: results, Provider: d.Provider, Config: d.Dispatch})
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		_ = disp.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		every(ctx, expandEvery, func() {
+			done, err := campaign.Expand(ctx, results)
+			if err != nil && ctx.Err() == nil {
+				d.Log.Error("expansion failed", "error", err.Error())
+			}
+			for _, id := range done {
+				d.Log.Info("campaign expanded", "campaign_id", id)
+			}
+		})
 	}()
 	go func() {
 		defer wg.Done()

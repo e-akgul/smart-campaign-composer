@@ -1,5 +1,6 @@
-// Package worker is the background sender: the dispatcher of every channel,
-// the finalizer that completes campaigns and the sweeper of old idempotency
+// Package worker is the background sender: the expansion that creates the
+// messages of an accepted send, the dispatcher of every channel, the
+// finalizer that completes campaigns and the sweeper of old idempotency
 // records, next to the health endpoints.
 package worker
 
@@ -16,13 +17,15 @@ import (
 )
 
 // Deps are the worker's dependencies. DB is the control pool (leases, slots,
-// finalizer); Results is the pool of result writes (D2).
+// finalizer); Results is the pool of result writes and of the expansion
+// (D2).
 type Deps struct {
 	Log           *slog.Logger
 	DB            *pgxpool.Pool
 	Results       *pgxpool.Pool
 	Provider      *provider.Client
 	Dispatch      dispatch.Config
+	ExpandEvery   time.Duration // 200 ms
 	FinalizeEvery time.Duration // 1 s
 	SweepEvery    time.Duration // 60 s
 }

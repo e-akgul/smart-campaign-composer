@@ -271,13 +271,13 @@ curl -sS -X POST "$BASE/api/campaigns/$ID/approve" -H 'Content-Type: application
 
 ### `POST /api/campaigns/{id}/send`
 
-Onaylı kampanyanın mesajlarını kuyruğa alır (R14a; `If-Match` gerekli, gövde `{}`). Onaylanan her kanal için ulaşılabilir kitle o anki veriyle yeniden seçilir (sayımla aynı koşul); aynı adrese tek mesaj gider (Y8). Gönderim geri alınamaz.
+Onaylı kampanyanın gönderimini başlatır (R14a; `If-Match` gerekli, gövde `{}`). Kampanya `sending` olur ve onaylanan her kanalın ulaşılabilir kitlesi o anki veriyle dondurulur (Y5); aynı adrese tek mesaj gider (Y8). Mesaj satırlarını worker hemen ardından bu listeden oluşturur. Arada izni kalkan kişi gönderilmeden önce `skipped` (`no_consent`) olur (R6c). Gönderim geri alınamaz.
 
 ```json
 { "id": "…", "status": "sending", "version": 5, "send_started_at": "…", "queued": { "sms": 192, "email": 215 } }
 ```
 
-- Yanıt `202`; yanıt küçüktür, arayüz ardından kampanyayı okur. Bütün seed'e (5.000 kişi, 7.035 mesaj) gönder üretim derlemesinde yaklaşık 350 ms sürer; R14a'nın 500 ms sınırını api-smoke ölçer (D24). Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
+- Yanıt `202`; `queued` kanal başına dondurulan kişi, yani oluşacak mesaj sayısıdır. Yanıt küçüktür ve kitleyle büyümez: bütün seed'e (5.000 kişi, 7.035 mesaj) gönder birkaç milisaniye sürer. R14a'nın 500 ms sınırını hem `make test` hem api-smoke ölçer (D24). Arayüz ardından kampanyayı okur. Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
 - Onaydan sonra herkesin izni kalktıysa hiçbir mesaj kuyruğa alınmaz: 409 `AUDIENCE_EMPTY`, kampanya onaylı kalır (R4e).
 - Onaysız kampanya 409 `INVALID_TRANSITION`; eski sürüm 409 `VERSION_CONFLICT`; üretim sürerken 409 `GENERATION_IN_PROGRESS`.
 - Mesajları worker gönderir: kanal başına saniyede en fazla `send_rate_per_second` istek, tekrar denemeler dahil (D2, D4). İzni gönderim sırasında kalkan alıcı atlanır (R6c).
@@ -287,7 +287,7 @@ Onaylı kampanyanın mesajlarını kuyruğa alır (R14a; `If-Match` gerekli, gö
 Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan gelir, toplamlar tutarlıdır (R20c). Taslakta sayılar sıfırdır.
 
 ```json
-{ "seq": 0, "campaign_id": "…", "status": "sending", "version": 5,
+{ "seq": 0, "campaign_id": "…", "status": "sending", "version": 5, "expanding": false,
   "totals": { "total": 407, "pending": 120, "in_flight": 64, "retry": 6, "sent": 210, "failed": 1, "skipped": 6 },
   "channels": {
     "sms": { "total": 192, "pending": 60, "in_flight": 32, "retry": 3, "sent": 94, "failed": 0, "skipped": 3,
@@ -299,6 +299,7 @@ Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan g
 
 - `channels.<kanal>`: durum sayaçları, `sent_per_s` (son 5 sn'de kabul edilen / 5), `requests_per_s` (sağlayıcıya giden istekler, tekrarlar dahil; son 5 sn'lik pencere, kayıt yanıtla yazıldığı için 1 sn geriden), `attempts` (toplam istek) ve `throttled` (429 yanıtı alan istek). Hız sınırının saydığı `requests_per_s`'tir (D24).
 - `failure_reasons`: `rejected` (400/422), `exhausted` (denemeler ya da süre bitti), `outcome_unknown` (belirsiz ve sağlayıcıdan sonuç alınamadı), `render_limit` (kişiselleştirme sınırı aştı), `payload_mismatch`. `skip_reasons`: `no_consent`, `invalid_contact`.
+- `expanding`: kampanya `sending` ama worker mesajları henüz oluşturmadı. O kısa anda sayılar sıfırdır, arayüz "Mesajlar kuyruğa alınıyor…" der.
 - `progress` = (gönderildi + başarısız + atlandı) / toplam. Bütün mesajlar bitince durum `completed`, başarısız varsa `completed_with_failures` olur.
 
 ### `GET /api/campaigns/{id}/events`

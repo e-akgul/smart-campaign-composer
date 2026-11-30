@@ -92,7 +92,7 @@ func StartFullStack(t testing.TB, d *testdb.DB, o FullOptions) FullStack {
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	s := FullStack{Stack: Stack{URL: srv.URL, MockLLMURL: llmURL}, ProviderURL: mock.URL, stopWorker: func() {}}
+	s := FullStack{Stack: Stack{URL: srv.URL, MockLLMURL: llmURL, DB: d.App}, ProviderURL: mock.URL, stopWorker: func() {}}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup

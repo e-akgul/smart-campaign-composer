@@ -26,8 +26,8 @@ flowchart TB
       web["web: nginx<br/>SPA ve /api proxy<br/>iş mantığı ve secret yok"]
     end
     subgraph app["Uygulama: aynı Go imajı"]
-      api["api, durumsuz<br/>yaşam döngüsü, LLM,<br/>doğrulama, onay,<br/>kuyruğa alma, SSE"]
-      worker["worker, N replika<br/>kiralama, render,<br/>hız slotu, gönderim,<br/>finalizer"]
+      api["api, durumsuz<br/>yaşam döngüsü, LLM,<br/>doğrulama, onay,<br/>gönder, SSE"]
+      worker["worker, N replika<br/>genişletme, kiralama,<br/>render, hız slotu,<br/>gönderim, finalizer"]
     end
     subgraph data["Veri"]
       pg[("postgres<br/>public ve<br/>mock_provider şemaları")]
@@ -54,8 +54,8 @@ flowchart TB
 | Bileşen | Sorumluluk | Sınır | Ağ ve port |
 |---|---|---|---|
 | `web` (nginx + Vue SPA) | Arayüzü sunar; `/api` isteklerini aynı origin'den, SSE'yi tamponlamadan API'ye iletir. | İş mantığı ve secret yok; yalnızca `api`'ye proxy yapar. | `edge` ve `core`; host'a açık tek port, yalnızca `127.0.0.1` (port env ile değişir, R42f) |
-| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, kuyruğa alma, canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve dışarıya istek atan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
-| `worker` (Go, aynı imaj, N replika) | Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. | LLM'e erişmez, içerik üretmez; yalnızca onaylanan sürümü render eder. Yalnızca yapılandırılmış sağlayıcı adresine gider; ağında internet yok (R14d). | Yalnızca `core` |
+| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, gönder (durum geçişi ve kitle sayımı), canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve dışarıya istek atan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
+| `worker` (Go, aynı imaj, N replika) | Gönderi kabul edilen kampanyanın mesaj satırlarını oluşturur (genişletme). Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. | LLM'e erişmez, içerik üretmez; yalnızca onaylanan sürümü render eder. Yalnızca yapılandırılmış sağlayıcı adresine gider; ağında internet yok (R14d). | Yalnızca `core` |
 | `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları; ayrı şemada mock-provider kayıtları. | Port yayını yok. Her bileşen kendi rolüyle bağlanır (§7.4). | Yalnızca `core` |
 | `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama verisini okuyamaz ve yazamaz. Hata ayarı ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
 | `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. | Durumsuz; veritabanına ve internete erişmez. | Yalnızca `core` |
@@ -87,19 +87,21 @@ Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olaylar
    - Engeller: süren üretim; kitle ya da içerik yok; açık kanallarda ulaşılabilir kimse yok (R4e); içerik kitlenin güncel en uzun değerleri ve altbilgiyle sınırı aşıyor (Y4).
    - Kitle ve içerik uyarıları güncel brief'e göre hesaplanır ve kimlikleriyle kabul edilmiş olmalıdır; uyarı varsa gerekçe zorunludur (R12c, R13g).
    - Koşullar sağlanırsa tek CAS: `WHERE version = $v AND status = 'draft'`, süren üretim kirası yok ve sürüm kimlikleri okunanla aynı. Segment ve içerik sürümleri, kanal seti, o anki SMS altbilgisi, özet, kabuller ve gerekçe kilitlenir; `version` artmaz.
-6. **Gönder:** `POST /api/campaigns/{id}/send` (`If-Match`; gövde `{}`) → işlerin hepsi tek bir transaction'da yapılır, ardından 202 ve kanal başına kuyruğa alınan sayılar döner:
+6. **Gönder:** `POST /api/campaigns/{id}/send` (`If-Match`; gövde `{}`) → tek bir transaction, ardından 202 ve kanal başına kuyruğa alınacak sayılar. Yanıt kitleyle büyümez (R14a, D24):
    - `WHERE status = 'approved' AND version = $v` (süren üretim kirası yok) ile `approved → sending`; `send_started_at` kitlenin seçildiği andır;
-   - `dispatch.Enqueue`: onaylanan her kanal için `INSERT … SELECT`. Sayımla aynı koşul üreticisi kullanılır; izin filtrelenir, adres tekilleştirilir (aynı adreste en küçük kullanıcı kimliği), kişiselleştirme değerlerinin anlık görüntüsü alınır, çakışmada `ON CONFLICT DO NOTHING`;
-   - 0 satır oluşursa transaction geri alınır ve 409 `AUDIENCE_EMPTY` döner; kampanya onaylı kalır (R4e).
-7. **Dağıtım:** Worker'da kanal başına bir döngü (`internal/dispatch`; D2, D4, D24):
+   - `dispatch.Freeze`: onaylanan her kanalın kitlesi aynı transaction'da liste olarak dondurulur (`send_audiences`; Y5). Sayımla aynı koşul üreticisi `send_started_at` anıyla kullanılır, adres başına en küçük kimlikli kişi alınır, adresiyle birlikte. Listeler boşsa transaction geri alınır ve 409 `AUDIENCE_EMPTY` döner, kampanya onaylı kalır (R4e).
+7. **Genişletme:** Worker 200 ms'de bir `sending` olup `expanded_at`'i boş kampanyaları alır. Her kampanya kendi transaction'ında, `FOR UPDATE SKIP LOCKED` ile işlenir (`campaign.Expand`):
+   - `dispatch.Enqueue`: onaylanan her kanal için dondurulan listeden `INSERT … SELECT`. Kural yeniden çalışmaz; kişi başına, gönderdeki adresiyle bir mesaj; kişiselleştirme değerlerinin anlık görüntüsü alınır, çakışmada `ON CONFLICT DO NOTHING`. Arada izni kalkan kişiyi gönderim öncesi kontrol `skipped(no_consent)` yapar (R6c);
+   - ardından `expanded_at` yazılır ve commit edilir. Dashboard o ana kadar sayaçlar yerine "Mesajlar kuyruğa alınıyor…" gösterir (`expanding`). Hata veren kampanya geri alınır ve o geçişte atlanır.
+8. **Dağıtım:** Worker'da kanal başına bir döngü (`internal/dispatch`; D2, D4, D24):
    - zamanı gelen en fazla 64 mesajı (düşük hızda bir kiraya sığan slot kadarını) tek bir `UPDATE … FOR UPDATE SKIP LOCKED` ile 30 sn'lik kirayla alır ve commit eder; kanal başına en fazla 128 mesaj elde tutar, son slot 250 ms'ye yaklaşınca yeni parti kiralar;
    - hazırlık: 5 kez çöken mesajı göndermez, belirsiz sonuç kuralına verir (D4); izni ve adresi yeniden okur, kalkanları `skipped(no_consent | invalid_contact)` yapar (R6c). Belirsiz denemesi olan mesaj yeniden gönderilmez, sağlayıcının kaydı karar verir: kabul edilmişse `sent`, kaydı yoksa `skipped` (D4); henüz render edilmemiş olanları onaylanan içerik, `vars`, dondurulmuş altbilgi, kampanya bağlantısı ve abonelik bağlantısıyla bir kez render edip tek toplu yazımla saklar (geri dönüş metniyle de limiti aşan `failed(render_limit)` olur, §6);
    - partinin bütün mesajları için kanalın hız sınırı satırından tek ifadeyle slot alır; ifade kendi gecikmesini döndürür ve worker bunu beklemeden düşer. Slotu kiranın bitişine sığmayan mesaj temiz bırakılır (S37);
    - her mesaj slotunu zamanlayıcıyla bekler; kanal başına en fazla 64 eşzamanlı istek açılır; istek hakkı alındıktan sonra 5 ms'den geç kalan yeni slot alır. Slot ile HTTP çağrısı arasında DB işi yapılmaz. `Idempotency-Key` mesaj kimliği, gövde saklanan baytlardır;
    - sonucu D4'e göre sınıflar ve kira token'ıyla korunan tek ifadeyle yazar (`sent` / `retry` / `failed`); aynı ifade `send_attempts`'e deneme satırını ekler. SIGTERM'de gönderilmemiş kiralar sayaç artmadan bırakılır.
-8. **Tamamlama:** Worker'daki finalizer her saniye, bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
-9. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
-10. **Gözlem:** api ve worker'da `/metrics`, `/healthz`, `/readyz`.
+9. **Tamamlama:** Worker'daki finalizer her saniye, genişletilmiş ve bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
+10. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
+11. **Gözlem:** api ve worker'da `/metrics`, `/healthz`, `/readyz`.
 
 **Hazırlık: brief'ten onaya**
 
@@ -170,14 +172,15 @@ sequenceDiagram
   participant S as mock-provider
   Note over W: Pazarlamacı Gönder'e basar
   W->>A: POST /send (If-Match, Idempotency-Key)
-  A->>D: CAS approved → sending<br/>INSERT … SELECT mesajlar<br/>idempotency kaydı
-  alt Mesaj satırı oluşmadı
+  A->>D: CAS approved → sending<br/>kitle listesi dondurulur<br/>idempotency kaydı
+  alt Ulaşılabilir kimse yok
     A->>D: ROLLBACK
     A-->>W: 409, erişilebilir kitle yok
-  else Satırlar oluştu
+  else Kitle var
     A->>D: COMMIT
-    A-->>W: 202
+    A-->>W: 202, kuyruğa alınacak sayılar
   end
+  K->>D: Genişletme (SKIP LOCKED)<br/>INSERT … SELECT mesajlar<br/>expanded_at
   par Canlı durum
     W->>A: GET /events (EventSource)
     loop Her 500 ms
@@ -231,6 +234,7 @@ erDiagram
   campaigns ||--o{ content_versions : "içerik sürümü"
   campaigns ||--o{ messages : "mesaj"
   campaigns ||--o{ llm_calls : "LLM kaydı"
+  campaigns ||--o{ send_audiences : "dondurulan kitle"
   messages ||--o{ send_attempts : "deneme"
   campaigns {
     uuid id PK
@@ -295,6 +299,12 @@ erDiagram
     text prompt_version
     text outcome
   }
+  send_audiences {
+    uuid campaign_id PK
+    text channel PK
+    bigint_array user_ids
+    text_array addresses
+  }
   send_attempts {
     uuid message_id PK "messages.id"
     int attempt PK
@@ -318,11 +328,12 @@ erDiagram
 
 | Tablo | Amaç | Alanlar (taslak) |
 |---|---|---|
-| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_sms_footer` (altbilgi onayda dondurulur; worker onaylananı render eder), `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`, `approval_note`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `send_started_at`, `completed_at`, `created_at`, `updated_at` |
+| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_sms_footer` (altbilgi onayda dondurulur; worker onaylananı render eder), `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`, `approval_note`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `send_started_at`, `expanded_at` (worker mesajları oluşturunca; D24), `completed_at`, `created_at`, `updated_at` |
 | `segment_versions` | Değişmez segment sürümleri | `id`, `campaign_id`, `seq`, `rule` (`segment.v1`), `source` (`llm` ya da `human`), `llm_call_id`, `counts` (kanal bazında erişilebilir ve hariç sayılar), `warnings`, `created_at` |
 | `content_versions` | Değişmez içerik sürümleri | `id`, `campaign_id`, `seq`, `sms_text`, `email_subject`, `email_body`, `source`, `llm_call_id`, `warnings`, `digest` (SHA-256), `created_at` |
 | `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (SQL'deki `message_id()` ile UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `content_version_id`, `vars` (kişiselleştirme anlık görüntüsü), `rendered` (abonelikten çıkma bağlantısı dahil; token mesaj kimliğinden HMAC ile türetilir, ayrı saklanmaz). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
 | `send_attempts` | Sağlayıcıya giden her istek (R17d, D24) | `message_id`, `attempt` (1–6; `message_id` ile birlikte birincil anahtar), `campaign_id`, `channel`, `started_at` (DB saati), `latency_ms`, `http_status`, `outcome` (`accepted`, `replayed`, `retryable`, `ambiguous`, `rejected`, `payload_mismatch`), `provider_code`, `created_at`. Sonuç yazımıyla aynı ifadede, yalnızca token'lı yazım bir satır değiştirirse eklenir |
+| `send_audiences` | Gönderde dondurulan kitle (Y5, D24) | `campaign_id`, `channel` (ikisi birincil anahtar), `user_ids`, `addresses` (aynı uzunlukta), `created_at`. Gönder yazar, genişletme okur; yalnızca INSERT |
 | `rate_limits` | Kanal başına GCRA durumu (D2) | `channel`, `tat` (teorik varış zamanı); hız env'den |
 | `idempotency_keys` | Tekrarlanan isteğin kayıtlı yanıtı (D13) | `scope`, `key`, `request_hash`, `response_status` (yalnızca 2xx), `response_headers`, `response_body` (bayt olarak), `created_at` |
 | `llm_calls` | Her LLM çağrısının kaydı (R32) | `id`, `campaign_id`, `step`, `run_id`, `attempt` (adım içinde 1–5), `kind` (`initial`, `retry`, `repair`), `provider`, `prompt_version`, `model`, `served_model` ve `fallback_used` (refusal fallback), `effort`, `stream`, `latency_ms`, `first_event_ms`, `http_status`, `input_tokens`, `output_tokens`, `stop_reason`, `refusal_category`, `outcome`, `error_code`, `validation_errors`, `raw_output` (64 KiB ile sınırlı), `created_at`. Key ve istek başlıkları saklanmaz |
@@ -340,7 +351,7 @@ erDiagram
   - `status` yalnızca tanımlı beş durumdan biri; `version > 0`.
   - `channels` boş değil ve yalnızca `sms`, `email` içerir; `cta_url` NULL ya da `https://` ile başlar.
   - `(status = 'draft') = (approved_at IS NULL)`: onay kaydı olmayan kampanya gönderime geçemez (R13).
-  - Onay alanları ya hep birlikte dolu ya hep boş; üretim kirasının token'ı ile süresi birlikte; `send_started_at` yalnızca gönderim başlamışsa, `completed_at` yalnızca bitmişse dolu.
+  - Onay alanları ya hep birlikte dolu ya hep boş; üretim kirasının token'ı ile süresi birlikte; `send_started_at` yalnızca gönderim başlamışsa, `completed_at` yalnızca bitmişse dolu. `expanded_at` yalnızca gönderim başlamışsa dolu; tamamlanmış kampanyada zorunlu.
   - Kampanya yalnızca kendi sürümlerine işaret eder: `(id, sürüm kimliği)` yabancı anahtarları `DEFERRABLE`, böylece CAS ile sürüm eklemesi aynı transaction'da her sırayla yapılabilir.
 - `messages`:
   - `status` ve `reason` tanımlı listelerden; `(status IN ('failed', 'skipped')) = (reason IS NOT NULL)`.
@@ -364,6 +375,7 @@ erDiagram
 | `idempotency_keys` | (`scope`, `key`) | Birincil anahtar | Tekrarlanan istek aynı yanıtı alır; eşzamanlı ikinci istek ilkinin commit'ini bekler (D13, S1) |
 | `idempotency_keys` | `created_at` | İndeks | 24 saatlik temizlik |
 | `send_attempts` | (`campaign_id`, `started_at`), (`channel`, `started_at`) | İndeks | Dashboard'un istek/sn'si; kanal başına deneme sayıları (D24) |
+| `campaigns` | `send_started_at` WHERE `status = 'sending'` AND `expanded_at IS NULL` | Kısmi indeks | Genişletilecek kampanyalar, eskiden yeniye (D24) |
 | `rate_limits` | `channel` | Birincil anahtar | Kanal başına tek GCRA satırı (D2) |
 | `user_events` | (`user_id`, `type`, `occurred_at`) | İndeks | "Son N günde" koşulları (D5) |
 | `users` | `city_code` | İndeks | Şehir koşulu |
@@ -389,7 +401,7 @@ erDiagram
 | `tat` | `rate_limits` | Her slot ayırtmada | GCRA ifadesi | Kanal başına 100/sn'nin aşılması (R15) |
 | (`scope`, `key`) | `idempotency_keys` | İstek başına | API | Tekrarlanan isteğin ikinci etkisi (S1) |
 
-**Değişmezlik:** `segment_versions`, `content_versions`, `llm_calls` ve `send_attempts` yalnızca INSERT alır; uygulama rolünün bu tablolarda UPDATE ve DELETE yetkisi yoktur. `messages.rendered` bir kez yazılır (`WHERE rendered IS NULL`) ve her denemede aynı baytlar gönderilir (D3).
+**Değişmezlik:** `segment_versions`, `content_versions`, `llm_calls`, `send_attempts` ve `send_audiences` yalnızca INSERT alır; uygulama rolünün bu tablolarda UPDATE ve DELETE yetkisi yoktur. `messages.rendered` bir kez yazılır (`WHERE rendered IS NULL`) ve her denemede aynı baytlar gönderilir (D3).
 
 ## 5. Durum makineleri
 
@@ -416,9 +428,9 @@ stateDiagram-v2
 | `draft → draft` | Brief, kanal seti, segment ya da içerik değişikliği; LLM üretimi | `If-Match` güncel sürümle eşleşir | Yeni sürüm; `version` artar |
 | `draft → approved` | `POST /approve {version, acks}` | Sürüm güncel; segment ve içerik geçerli; kitle > 0; en uzun değerlerle render limiti aşmıyor (Y4); uyarılar kabul edilmiş | Onay alanları yazılır; sürümler ve kanal seti kilitlenir |
 | `approved → draft` | Herhangi bir değişiklik | `If-Match` güncel sürümle eşleşir | Onay alanları silinir; `version` artar |
-| `approved → sending` | `POST /send {version}` | Sürüm güncel; kitle oluşturma en az bir satır üretir (R4e) | Mesaj satırları aynı transaction'da yazılır |
-| `sending → completed` | Finalizer | Bitmemiş mesaj yok, `failed` yok | — |
-| `sending → completed_with_failures` | Finalizer | Bitmemiş mesaj yok, en az bir `failed` | — |
+| `approved → sending` | `POST /send` (`If-Match`) | Sürüm güncel; dondurulan kitle en az bir kişi (R4e) | Kanal başına kitle listesi (`send_audiences`) aynı transaction'da yazılır; mesajları worker'ın genişletmesi oluşturur (D24) |
+| `sending → completed` | Finalizer | Genişletilmiş (`expanded_at` dolu), bitmemiş mesaj yok, `failed` yok | — |
+| `sending → completed_with_failures` | Finalizer | Genişletilmiş, bitmemiş mesaj yok, en az bir `failed` | — |
 
 **Mesaj**
 
@@ -440,7 +452,7 @@ stateDiagram-v2
 
 | Geçiş | Tetikleyen | Koşul | Etki |
 |---|---|---|---|
-| `[*] → pending` | Gönder transaction'ı | İzinli, geçerli ve tekil adres | `next_attempt_at = app_now()` |
+| `[*] → pending` | Worker'ın genişletme transaction'ı | Gönderde dondurulan listede (o an izinli, geçerli ve tekil adres) | `next_attempt_at = app_now()` |
 | `pending → in_flight`, `retry → in_flight` | Kiralama | `next_attempt_at ≤ app_now()` | Yeni `lease_token`; kira 30 sn |
 | `in_flight → in_flight` | Kiralama | Kira dolmuş | Yeni `lease_token`; `crash_count` artar |
 | `in_flight → skipped` | Worker, toplu adım | İzin kalkmış ya da iletişim geçersiz | `reason` yazılır |
@@ -464,7 +476,7 @@ stateDiagram-v2
 | Worker çökmesi | Kiralı mesajlar sahipsiz kalır | Kira 30 sn'de dolar ve mesaj yeniden "zamanı gelmiş" sayılır. Kirası dolan mesaj yeniden kiralanınca `crash_count` artar; normal kiralama, retry ve temiz bırakma bu sayacı artırmaz. Sayaç 5'e ulaşınca belirsiz sonuç kuralı uygulanır (D4). Sağlayıcı deneme sayısı çökmeyle değil, sınıflandırılmış sonuçla artar (R35b–c). |
 | Hız sınırı ile hat | Slotlar düzgün aralıklı ama gönderimler kümelenir (GC, yeni bağlantı, DB tur süresi) | Slot zamanı DB saatinden ve göreli; slotunu 5 ms'den fazla kaçıran gönderim yeni slot alır. Retry'lar da slot alır. İzin kontrolü ve render slottan önce toplu yapılır; slot ile HTTP arasında DB işi yok. Hız 90/sn: gecikme dalgalanması 100 ms'yi aşmadıkça her 1 sn'de en fazla 100 gönderim (D2). Slot ifadesi kendi gecikmesini döndürür; satır kilidinde bekleyen ifade partiyi geç göndermez. Sağlayıcı istemcisi bağlantı sınırı koymaz (sınır istekleri `net/http` içinde bekletip birlikte bırakırdı) ve `net/http`'nin isteği kendiliğinden yeniden göndermesi kapalıdır. Kanıt: sağlayıcının kendi sınırı (100/sn) aşılırsa `rate_limited` 429'u kaydeder; `make send-check` bunun 0 olduğunu ve en yoğun 1 sn'yi denetler (D24). |
 | Sayı ile oluşan mesaj farkı | Sayım ve kuyruğa alma farklı SQL kullanır; NULL adres ve izinler farklı işlenir; zaman penceresi kayar | Sayım ve kuyruğa alma tek koşul üreticisinden çıkar. NULL adres tekilleştirmeden önce elenir. İzin koşulu `IS TRUE`; ayrı bir "izin bilinmiyor" sepeti tutulur. Test: eşleşen = erişilebilir + Σ hariç. |
-| Kampanyanın bitmemesi | Son iki mesaj aynı anda biter, iki worker da diğerini bitmemiş görür | Ayrı, idempotent finalizer süpürmesi (CAS); kitle `sending` transaction'ı içinde oluşturulur. |
+| Kampanyanın bitmemesi | Son iki mesaj aynı anda biter, iki worker da diğerini bitmemiş görür; ya da mesajlar henüz oluşmadan kampanya "bitmemiş mesajı yok" görünür | Ayrı, idempotent finalizer süpürmesi (CAS). Finalizer yalnızca `expanded_at`'i dolu kampanyayı tamamlar; veritabanı kısıtı da bunu ister. Genişletme kampanya başına tek transaction'dır, yarıda kalırsa geri alınır ve tekrar yapılır. |
 | Limitin hatta aşılması | NFD karakterler, altbilgi ya da uzun ad doğrulamadan sonra eklenir | Girdi NFC'ye normalize edilir; kod noktası sayılır. Ortak test vektörleri kullanılır. Kitledeki en uzun değerler ve altbilgiyle render edilmiş hâl onayda doğrulanır (Y4). Gönderimde mesaj başına son kontrol Y4'teki sırayla yapılır: aşan alıcı için önce değişkenin geri dönüş metni kullanılır; o da aşarsa `failed(render_limit)`. |
 | Sağlayıcı | 5xx, gecikme, 429, kabulden sonra zaman aşımı | Hata sınıfları ayrılır; bağlantı hataları da deneme sayılır. Backoff + jitter; 429'da max(`Retry-After`, backoff), toplam bekleme en fazla 5 dk. Retry'larda aynı anahtar ve aynı baytlar gönderilir; aynı anahtara farklı içerik 422'si `failed(payload_mismatch)` olur (R17, Y9). `Retry-After` yanıtın `Date` başlığına göre okunur; 409 (anahtar işleniyor) belirsiz sayılır; durum sorgusu slot almaz. |
 | Sağlayıcı tamamen kapalı | Uzun kesinti | Bağlantı hataları deneme sayıldığı için backoff büyür; ilk hatadan son denemeye 50–75 sn. Sonra `failed`, kampanya `completed_with_failures` (R35d, R35f). |
@@ -581,7 +593,7 @@ Gerekçe ve alternatifler: D16.
 | Ölçüt | A: Postgres merkezli | B: Postgres + Redis |
 |---|---|---|
 | Kalıcı bağımlılık | 1 | 2 |
-| Kuyruğa alma ile durum geçişi | Aynı transaction | Outbox + aktarıcı + mutabakat |
+| Kuyruğa alma ile durum geçişi | Kampanya satırı iş kaydıdır; worker aynı Postgres'te genişletir (outbox yok) | Outbox + aktarıcı + mutabakat |
 | Dashboard tutarlılığı (R20c) | Kuyruk durumu = dashboard durumu; tek sorgu | Redis ile Postgres arasında fark olabilir |
 | Global 100/sn | Postgres'te GCRA satırı | Redis'te Lua ile GCRA |
 | Garantilerin testi | Her biri gerçek Postgres'te test edilen bir SQL ifadesi | Redis ve aktarıcı da testlere girer |
@@ -632,7 +644,7 @@ Dördüncü katman bizim yazdığımız ve sistemle aynı Postgres'i paylaşan m
 | S6 | B düzenlerken A eski sürümü onaylar | Onaylanmamış içerik gider | Onay isteği kampanya sürümünü taşır; sürüm koşulu zorunludur, uyuşmazsa 409 (D8, D13) | Onay olmaz |
 | S7 | İki sekmede aynı içerik düzenlenir | Bir düzenleme sessizce ezilir | `If-Match`: eski sürümle kayıt 409 alır (D13) | Ezilme olmaz |
 | S8 | Gönderim başladıktan sonra düzenleme | Mesajlarda karışık içerik | Düzenleme 409 alır; mesajlar değişmez sürümden render edilir (R13b) | İçerik sabit |
-| S9 | API gönder transaction'ının ortasında çöker | Kayıp / çift | Durum geçişi, mesaj satırları ve idempotency kaydı aynı transaction'da; istemci aynı anahtarla tekrar dener | Tutarlı |
+| S9 | API gönder transaction'ının ortasında, ya da worker genişletmenin ortasında çöker | Kayıp / çift | Durum geçişi, dondurulan kitle ve idempotency kaydı aynı transaction'da; istemci aynı anahtarla tekrar dener. Genişletme kampanya başına tek transaction'dır; yarıda kalırsa geri alınır, `expanded_at` boş kalır ve başka bir worker baştan yapar | Tutarlı |
 | S10 | Tamamlanmış kampanya yeniden gönderilmek istenir | Çift | `completed` durumundan çıkış yok; 409 | Gönderim olmaz |
 | S11 | İki kullanıcı kaydı aynı telefonu ya da e-postayı paylaşır | Çift | (kampanya, kanal, normalize adres) tekil kısıtı (D3, Y8) | Adrese tek mesaj |
 

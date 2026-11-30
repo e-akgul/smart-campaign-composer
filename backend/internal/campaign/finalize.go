@@ -22,7 +22,7 @@ func Finalize(ctx context.Context, db interface {
 			failed = "NOT EXISTS"
 		}
 		rows, err := db.Query(ctx, `UPDATE campaigns c SET status = $1, completed_at = clock.app_now(), updated_at = clock.app_now()
-			WHERE c.status = ANY($2::text[])
+			WHERE c.status = ANY($2::text[]) AND c.expanded_at IS NOT NULL
 			  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.campaign_id = c.id AND m.status IN ('pending', 'retry', 'in_flight'))
 			  AND `+failed+` (SELECT 1 FROM messages m WHERE m.campaign_id = c.id AND m.status = 'failed')
 			RETURNING c.id::text`, string(Target(a)), fromStates(a))

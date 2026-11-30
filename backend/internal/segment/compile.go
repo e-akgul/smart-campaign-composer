@@ -104,8 +104,8 @@ func ChannelByName(name string) (Channel, bool) {
 	return Channel{}, false
 }
 
-// Reachable is the per-channel filter every count and the send transaction
-// add to Where: consent must be TRUE (NULL means no, R6e) and the normalized
+// Reachable is the per-channel filter every count and the frozen audience of
+// a send add to Where: consent must be TRUE (NULL means no, R6e) and the normalized
 // address must exist (R6a). It is not part of the rule, so a rule can never
 // lift it (R6b, R30c).
 func (c Channel) Reachable() string {

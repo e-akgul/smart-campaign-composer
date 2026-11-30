@@ -186,8 +186,9 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		var raw struct {
-			Status string `json:"status"`
-			Totals struct {
+			Status    string `json:"status"`
+			Expanding bool   `json:"expanding"`
+			Totals    struct {
 				Total    int `json:"total"`
 				Pending  int `json:"pending"`
 				InFlight int `json:"in_flight"`
@@ -201,8 +202,14 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 			t.Fatalf("stats: %d", code)
 		}
 		tt := raw.Totals
-		if tt.Pending+tt.InFlight+tt.Retry+tt.Sent+tt.Failed+tt.Skipped != tt.Total || tt.Total != sms+email {
-			t.Fatalf("the dashboard does not add up: %+v", tt)
+		// The worker creates the messages in one transaction (D24): every
+		// snapshot read here shows none of them or all of them.
+		want := sms + email
+		if raw.Expanding {
+			want = 0
+		}
+		if tt.Pending+tt.InFlight+tt.Retry+tt.Sent+tt.Failed+tt.Skipped != tt.Total || tt.Total != want {
+			t.Fatalf("the dashboard does not add up (expanding %v): %+v", raw.Expanding, tt)
 		}
 		stats.Status, stats.Totals = raw.Status, counters(tt)
 		if strings.HasPrefix(raw.Status, "completed") {

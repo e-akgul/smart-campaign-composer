@@ -73,8 +73,9 @@ type Approval struct {
 }
 
 // SendResult is the answer of POST /send: the campaign's new status and the
-// number of messages queued per channel. It stays small: the send must
-// answer quickly (R14a); the page reads the campaign afterwards.
+// frozen audience per approved channel, the messages the worker queues.
+// It stays small: the send must answer quickly (R14a); the page reads the
+// campaign afterwards.
 type SendResult struct {
 	ID            string         `json:"id"`
 	Status        Status         `json:"status"`
@@ -260,25 +261,26 @@ func approvalDigest(d Detail, footer string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Send queues the messages of an approved campaign in one transaction (D3,
-// D13): approved → sending at the version the person saw, then per approved
-// channel one INSERT … SELECT with the audience condition the counts use,
-// the personal values of now and the message ids of message_id(). Nobody
-// reachable rolls everything back (R4e).
+// Send starts an approved campaign in one transaction (D13, D24): approved
+// → sending at the version the person saw, and per approved channel the
+// audience of that moment frozen as a list (Y5): the reachable people, one
+// per address. Nobody reachable rolls it back (R4e). The worker creates the
+// messages from the lists afterwards (Expand), so the answer stays small
+// whatever the audience (R14a).
 func (s *Service) Send(ctx context.Context, tx pgx.Tx, id string, version int) (SendResult, error) {
 	if !ids.Valid(id) {
 		return SendResult{}, notFound()
 	}
 	var (
-		segID, contentID string
-		channels         []string
-		asOf             time.Time
+		segID    string
+		channels []string
+		asOf     time.Time
 	)
 	err := tx.QueryRow(ctx, `UPDATE campaigns SET status = $3, send_started_at = clock.app_now(), updated_at = clock.app_now()
 		WHERE id = $1 AND version = $2 AND status = ANY($4::text[])
 		  AND (gen_lease_until IS NULL OR gen_lease_until <= clock.app_now())
-		RETURNING approved_segment_version_id::text, approved_content_version_id::text, approved_channels, send_started_at`,
-		id, version, string(Target(Send)), fromStates(Send)).Scan(&segID, &contentID, &channels, &asOf)
+		RETURNING approved_segment_version_id::text, approved_channels, send_started_at`,
+		id, version, string(Target(Send)), fromStates(Send)).Scan(&segID, &channels, &asOf)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := diagnose(ctx, tx, id, version, Send); err != nil {
 			return SendResult{}, err
@@ -298,7 +300,7 @@ func (s *Service) Send(ctx context.Context, tx pgx.Tx, id string, version int) (
 		if !slices.Contains(channels, ch.Name) {
 			continue
 		}
-		n, err := dispatch.Enqueue(ctx, tx, id, contentID, ch, seg.Rule, asOf)
+		n, err := dispatch.Freeze(ctx, tx, id, ch, seg.Rule, asOf)
 		if err != nil {
 			return SendResult{}, err
 		}

@@ -186,6 +186,8 @@ export interface Snapshot {
   campaign_id: string
   status: CampaignStatus
   version: number
+  /** Sending, but the worker has not created the messages yet (R14a). */
+  expanding?: boolean
   totals: Counters
   channels: Partial<Record<ChannelName, ChannelSnapshot>>
   failure_reasons: Record<string, number>

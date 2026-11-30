@@ -6,8 +6,9 @@
 # Needs only docker and curl. Usage: make api-smoke (honours WEB_PORT and
 # COMPOSE_PROJECT_NAME). With the mock LLM it then approves and sends the
 # sample brief and the demo brief, and runs the send-check on both (D24).
-# Last, on the now quiet stack, it times a send to the whole seed: R14a is
-# measured here, on the production build, not under the race detector.
+# Last, on the now quiet stack, it times a send to the whole seed (R14a) on
+# the production build, through nginx; the send no longer grows with the
+# audience, the worker creates the messages (D24).
 set -u
 
 port="${WEB_PORT:-8088}"

@@ -87,7 +87,7 @@ func TestRetryUntilSent(t *testing.T) {
 		return mockprovider.FaultNone
 	}
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(plan), Dispatch: fast, FastForward: true})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 30*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
 	}
@@ -106,7 +106,7 @@ func TestPermanentFailureStopsAtSix(t *testing.T) {
 	d := testdb.Seeded(t)
 	plan := func(string, int) mockprovider.Fault { return mockprovider.Fault5xx }
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(plan), Dispatch: fast, FastForward: true})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed_with_failures" {
 		t.Fatalf("status %s", st)
 	}
@@ -129,7 +129,7 @@ func TestRetryAfterIsHonored(t *testing.T) {
 		Provider: func() mockprovider.Config { c := scripted(plan); c.RetryAfter = 20 * time.Second; return c }(),
 		Dispatch: fast, FastForward: true,
 	})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 30*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
 	}
@@ -152,7 +152,7 @@ func TestAmbiguousOutcomeResolution(t *testing.T) {
 		Provider: func() mockprovider.Config { c := scripted(plan); c.HoldMax = time.Second; return c }(),
 		Dispatch: fast, FastForward: true,
 	})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, `{"conditions":[{"field":"city","op":"in","values":["trabzon"]},
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, `{"conditions":[{"field":"city","op":"in","values":["trabzon"]},
 		{"field":"purchase_count","op":"gte","value":1,"window_days":30}]}`)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
@@ -169,7 +169,7 @@ func TestAmbiguousOutcomeResolution(t *testing.T) {
 func TestPayloadMismatchIsOurError(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(nil), Dispatch: fast, NoWorker: true})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	ctx := context.Background()
 	if _, err := d.Admin.Exec(ctx, `INSERT INTO mock_provider.reservations
 		(key, channel, payload_hash, reservation_token, status, reserved_at, to_address, payload, provider_message_id, accepted_at)
@@ -193,7 +193,7 @@ func TestPayloadMismatchIsOurError(t *testing.T) {
 func TestShutdownReleasesWaitingMessages(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Dispatch: func(c *dispatch.Config) { c.Rate = 20 }})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	waitCount(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND status = 'sent'`, id)
 	s.StopWorker()
 	if n := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND status = 'in_flight'`, id); n != 0 {
@@ -214,7 +214,7 @@ func TestTwoWorkersShareTheLimit(t *testing.T) {
 	d := testdb.Seeded(t)
 	slow := func(c *dispatch.Config) { c.Rate, c.Batch, c.MaxOutstanding = 20, 4, 8 }
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: mockprovider.Config{RateLimit: 22}, Dispatch: slow, Workers: 2})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, `{"conditions":[{"field":"city","op":"in","values":["trabzon"]},
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, `{"conditions":[{"field":"city","op":"in","values":["trabzon"]},
 		{"field":"purchase_count","op":"gte","value":1,"window_days":30}]}`)
 	if st := waitDone(t, d, id, 30*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
@@ -247,7 +247,7 @@ func TestWithdrawalAfterAnAmbiguousAttemptKeepsTheProviderRecord(t *testing.T) {
 		Provider: func() mockprovider.Config { c := scripted(plan); c.HoldMax = time.Second; return c }(),
 		Dispatch: fast, FastForward: true,
 	})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
 	}
@@ -268,7 +268,7 @@ func TestWithdrawalAfterAnAmbiguousAttemptKeepsTheProviderRecord(t *testing.T) {
 func TestCrashedTooOftenIsNotSentAgain(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(nil), Dispatch: fast, NoWorker: true})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	ctx := context.Background()
 	var accepted, unknown string
 	if err := d.Admin.QueryRow(ctx, `SELECT (array_agg(id::text ORDER BY id))[1], (array_agg(id::text ORDER BY id))[2]
@@ -315,7 +315,7 @@ func TestRejectionIsNotRetried(t *testing.T) {
 	d := testdb.Seeded(t)
 	plan := func(string, int) mockprovider.Fault { return mockprovider.FaultReject }
 	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(plan), Dispatch: fast})
-	id := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
 	if st := waitDone(t, d, id, 30*time.Second); st != "completed_with_failures" {
 		t.Fatalf("status %s", st)
 	}

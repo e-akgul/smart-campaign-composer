@@ -64,6 +64,7 @@ type Snapshot struct {
 	CampaignID     string             `json:"campaign_id"`
 	Status         string             `json:"status"`
 	Version        int                `json:"version"`
+	Expanding      bool               `json:"expanding"` // sending, messages not created yet (R14a)
 	Totals         Counters           `json:"totals"`
 	Channels       map[string]Channel `json:"channels"`
 	FailureReasons map[string]int     `json:"failure_reasons"`
@@ -96,7 +97,7 @@ const (
 // snapshotSQL is one statement, so every number comes from one MVCC snapshot
 // and the counters always add up (R20c): the messages by channel, status and
 // reason, and the attempts by channel.
-const snapshotSQL = `SELECT c.status, c.version, clock.app_now(), g.kind, g.channel, g.status, g.reason, g.n, g.recent, g.throttled
+const snapshotSQL = `SELECT c.status, c.version, c.status = 'sending' AND c.expanded_at IS NULL, clock.app_now(), g.kind, g.channel, g.status, g.reason, g.n, g.recent, g.throttled
 FROM campaigns c
 LEFT JOIN LATERAL (
     SELECT 'm' AS kind, m.channel, m.status, m.reason, count(*) AS n,
@@ -131,7 +132,7 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 			kind, channel, mstatus, reason *string
 			n, recent, throttled           *int
 		)
-		if err := rows.Scan(&s.Status, &s.Version, &s.AsOf, &kind, &channel, &mstatus, &reason, &n, &recent, &throttled); err != nil {
+		if err := rows.Scan(&s.Status, &s.Version, &s.Expanding, &s.AsOf, &kind, &channel, &mstatus, &reason, &n, &recent, &throttled); err != nil {
 			return Snapshot{}, fmt.Errorf("scan snapshot: %w", err)
 		}
 		found = true

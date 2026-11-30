@@ -17,8 +17,8 @@ func TestFinalizerCompletesOnce(t *testing.T) {
 	d := testdb.Seeded(t)
 	s := testkit.StartStack(t, d.App, testkit.Options{})
 	ctx := context.Background()
-	failing := testkit.SendingCampaign(t, s.URL, []string{"sms"}, testkit.SampleRule)
-	clean := testkit.SendingCampaign(t, s.URL, []string{"email"}, testkit.SampleRule)
+	failing := testkit.SendingCampaign(t, s, []string{"sms"}, testkit.SampleRule)
+	clean := testkit.SendingCampaign(t, s, []string{"email"}, testkit.SampleRule)
 	if _, err := d.Admin.Exec(ctx, `UPDATE messages SET status = 'sent', sent_at = clock.app_now(), provider_message_id = 'pm'
 		WHERE campaign_id = ANY($1::uuid[])`, []string{failing, clean}); err != nil {
 		t.Fatal(err)

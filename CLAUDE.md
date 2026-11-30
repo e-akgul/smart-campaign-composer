@@ -43,13 +43,13 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/httpx         sunucu, health, graceful shutdown, hata zarfı, Retry-After okuma
   internal/logx          slog kurulumu; kimlik bilgisi ve kişisel veri maskeleme (R36e)
   internal/api           istek kapısı (Host, Origin, JSON, Idempotency-Key, gövde sınırı), kampanya uçları, SSE
-  internal/worker        worker: dağıtım döngüleri, finalizer (1 sn), idempotency temizliği (60 sn), HTTP yüzeyi
+  internal/worker        worker: genişletme (200 ms), dağıtım döngüleri, finalizer (1 sn), idempotency temizliği (60 sn), HTTP yüzeyi
   internal/apperr        hata kodu kayıt defteri ve HTTP durumları (Y24)
   internal/jsonx         ham bayt kontrolleri, JSON Schema doğrulaması, Claude'a giden şemanın ayıklanması, akan JSON'dan metin alanları (FieldStream)
   internal/segment       segment.v1: alan kayıt defteri, doğrulayıcı, derleyici (parametreli SQL), sayım
   internal/content       içerik: şablon ve değişkenler, tek geçişli render, en kötü durum ve sınırlar, R12 doğruluk uyarıları, abonelik bağlantısı, gönderilecek mesajın render'ı (Message)
-  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis; kitle ve içerik üretimi, önizleme, hazır olma, onay, gönder, finalizer
-  internal/dispatch      gönderim hattı: kuyruğa alma (Enqueue), mesaj durum makinesi, kiralama, hazırlık, GCRA slotları, D4 sınıflandırma ve backoff, token'lı sonuç ve deneme yazımı, belirsiz sonuç sorgusu
+  internal/campaign      kampanya durum makinesi, CAS'lı depo, servis; kitle ve içerik üretimi, önizleme, hazır olma, onay, gönder, genişletme (Expand), finalizer
+  internal/dispatch      gönderim hattı: kitleyi dondurma (Freeze) ve kuyruğa alma (Enqueue), mesaj durum makinesi, kiralama, hazırlık, GCRA slotları, D4 sınıflandırma ve backoff, token'lı sonuç ve deneme yazımı, belirsiz sonuç sorgusu
   internal/provider      worker'ın sağlayıcı istemcisi (yalnızca mock-provider adresi; yanıt sınırı, kendiliğinden yeniden gönderim kapalı)
   internal/idem, live, ids  Idempotency-Key kayıtları ve temizliği; durum anlık görüntüleri (kanal hızları dahil) ve SSE hub'ı; UUID üretimi
   internal/mockprovider  mock sağlayıcı: rezervasyon, deterministik hatalar, kendi hız sınırı, durum ve inceleme uçları

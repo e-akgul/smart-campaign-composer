@@ -324,7 +324,7 @@ func (s *Service) render(c Campaign, tpl content.Content, smsValues, emailValues
 }
 
 // unsubscribeURL is the link the e-mail of a recipient will carry: the
-// message id is the one the send transaction will create (D3, D15).
+// message id is the one the worker's expansion will create (D3, D15).
 func (s *Service) unsubscribeURL(ctx context.Context, campaignID string, userID int64) (string, error) {
 	var messageID string
 	if err := s.db.QueryRow(ctx, `SELECT message_id($1, 'email', $2)::text`, campaignID, userID).Scan(&messageID); err != nil {

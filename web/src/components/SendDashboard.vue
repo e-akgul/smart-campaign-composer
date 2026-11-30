@@ -11,8 +11,9 @@ import { useMetaStore } from '../stores/meta'
 // The live send (R20): every number comes from one snapshot, so the rows add
 // up (R20c); the two rates sit next to the limit: requests per second count
 // every provider request, retries included, which is what the limit governs;
-// sent per second counts acceptances (D24). The connection comes back by
-// itself (R20d).
+// sent per second counts acceptances (D24). Right after the send the worker
+// is still creating the messages: the counters wait for them (R14a). The
+// connection comes back by itself (R20d).
 const store = useCampaignStore()
 const meta = useMetaStore()
 const snap = ref<Snapshot | null>(null)
@@ -63,7 +64,17 @@ function rate(n: number): string {
       {{ state === 'live' ? 'Canlı' : state === 'reconnecting' ? 'Bağlantı koptu, yeniden bağlanıyor…' : 'Bağlanıyor…' }}
     </p>
     <template v-if="snap">
-      <div class="progress">
+      <p
+        v-if="snap.expanding"
+        class="muted"
+        data-test="expanding"
+      >
+        Mesajlar kuyruğa alınıyor…
+      </p>
+      <div
+        v-if="!snap.expanding"
+        class="progress"
+      >
         <progress
           :value="snap.progress"
           max="1"
@@ -71,7 +82,10 @@ function rate(n: number): string {
         />
         <span>%{{ percent }}</span>
       </div>
-      <div class="table-wrap">
+      <div
+        v-if="!snap.expanding"
+        class="table-wrap"
+      >
         <table>
           <thead>
             <tr>

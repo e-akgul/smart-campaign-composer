@@ -25,6 +25,12 @@ func FS() fs.FS { return files }
 
 // Apply runs all pending migrations and returns the applied file names.
 func Apply(ctx context.Context, admin db.ConnInfo) ([]string, error) {
+	return ApplyTo(ctx, admin, 0)
+}
+
+// ApplyTo runs the pending migrations up to and including version; 0 means
+// all of them. Tests use it to put data into an older schema.
+func ApplyTo(ctx context.Context, admin db.ConnInfo, version int64) ([]string, error) {
 	cfg, err := db.ConnConfig(admin)
 	if err != nil {
 		return nil, fmt.Errorf("migration db config: %w", err)
@@ -36,7 +42,12 @@ func Apply(ctx context.Context, admin db.ConnInfo) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("migration provider: %w", err)
 	}
-	results, err := provider.Up(ctx)
+	var results []*goose.MigrationResult
+	if version > 0 {
+		results, err = provider.UpTo(ctx, version)
+	} else {
+		results, err = provider.Up(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}

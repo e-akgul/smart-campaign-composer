@@ -160,8 +160,8 @@ func (a *API) approveCampaign(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sendCampaign queues the messages of an approved campaign and answers 202
-// with the number queued per channel (R14a, D13).
+// sendCampaign starts an approved campaign and answers 202 with the frozen
+// audience per channel; the worker queues the messages (R14a, D13, D24).
 func (a *API) sendCampaign(w http.ResponseWriter, r *http.Request) {
 	version, err := ifMatch(r)
 	if err != nil {

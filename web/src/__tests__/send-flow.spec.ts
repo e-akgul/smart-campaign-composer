@@ -310,6 +310,26 @@ describe('dashboard', () => {
     expect(w.find('[data-test="finished"]').text()).toContain('Hatalarla tamamlandı')
   })
 
+  // R14a, D24: right after the send the worker is still creating the
+  // messages; the dashboard says so instead of showing empty counters.
+  it('says when the messages are being queued', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const source = FakeSource.all.at(-1)
+    const empty = { total: 0, pending: 0, in_flight: 0, retry: 0, sent: 0, failed: 0, skipped: 0 }
+    source?.emit(snapshot({ expanding: true, totals: empty, channels: {}, failure_reasons: {}, skip_reasons: {}, progress: 0 }))
+    await flushPromises()
+    expect(w.find('[data-test="expanding"]').text()).toContain('kuyruğa alınıyor')
+    expect(w.find('[data-test="row-sms"]').exists()).toBe(false)
+    expect(w.find('[data-test="progress"]').exists()).toBe(false)
+    source?.emit(snapshot({ seq: 2, expanding: false }))
+    await flushPromises()
+    expect(w.find('[data-test="expanding"]').exists()).toBe(false)
+    expect(w.find('[data-test="row-sms"]').text()).toContain('1607')
+  })
+
   // R20c: every row adds up to its total, and every number lands in its
   // own column (the fixture's numbers differ per column).
   it('computes rows that add up', () => {

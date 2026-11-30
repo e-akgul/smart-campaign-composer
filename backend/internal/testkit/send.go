@@ -10,6 +10,11 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"scc/internal/campaign"
 )
 
 // SampleRule is the sample brief's agreed rule (Y2).
@@ -73,9 +78,19 @@ func Call(t testing.TB, base, method, path string, body any, ifMatch int, out an
 
 // SendingCampaign takes a campaign through audience, content, approval and
 // send by hand (no LLM): the given rule and channels, SampleContent. Every
-// warning is accepted. It returns the campaign id.
-func SendingCampaign(t testing.TB, base string, channels []string, rule string) string {
+// warning is accepted. It returns the campaign id once its messages exist.
+func SendingCampaign(t testing.TB, s Stack, channels []string, rule string) string {
 	t.Helper()
+	id := AcceptedSend(t, s, channels, rule)
+	Expand(t, s.DB, id)
+	return id
+}
+
+// AcceptedSend is SendingCampaign up to the 202: the campaign is sending and
+// its messages are not created yet (R14a, D24).
+func AcceptedSend(t testing.TB, s Stack, channels []string, rule string) string {
+	t.Helper()
+	base := s.URL
 	var c struct {
 		ID      string `json:"id"`
 		Version int    `json:"version"`
@@ -112,4 +127,29 @@ func SendingCampaign(t testing.TB, base string, channels []string, rule string) 
 		t.Fatalf("send: %d", s)
 	}
 	return c.ID
+}
+
+// Expand creates the messages of a campaign whose send was accepted, as the
+// worker does (R14a), and returns once they exist: a running worker may be
+// expanding the same campaign at that moment.
+func Expand(t testing.TB, pool *pgxpool.Pool, id string) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := campaign.Expand(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+		var done bool
+		if err := pool.QueryRow(ctx, `SELECT expanded_at IS NOT NULL FROM campaigns WHERE id = $1`, id).Scan(&done); err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("campaign %s not expanded after 10 s", id)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
