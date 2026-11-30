@@ -151,7 +151,7 @@ func TestRoleBoundaries(t *testing.T) {
 		"INSERT INTO mock_provider.request_log (key, channel, attempt, outcome) VALUES ('k', 'sms', 1, 'accepted')")
 }
 
-// D3: the message id is deterministic over (campaign, channel, recipient), so
+// S39, D3: the message id is deterministic over (campaign, channel, recipient), so
 // a re-created row keeps its provider Idempotency-Key (S39).
 func TestMessageIDIsDeterministic(t *testing.T) {
 	d := testdb.New(t)

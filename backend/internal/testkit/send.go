@@ -17,6 +17,10 @@ import (
 	"scc/internal/campaign"
 )
 
+// EveryoneRule selects every seed user (Turkish and English speakers):
+// about 7,000 messages over both channels.
+const EveryoneRule = `{"conditions":[{"field":"language","op":"in","values":["tr","en"]}]}`
+
 // SampleRule is the sample brief's agreed rule (Y2).
 const SampleRule = `{"conditions":[{"field":"city","op":"in","values":["istanbul"]},
 	{"field":"cart_add_count","op":"gte","value":1,"window_days":30},

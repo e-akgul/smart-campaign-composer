@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
+	"syscall"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -30,11 +32,10 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 func (a *API) errorDetail(r *http.Request, err error) (int, httpx.ErrorDetail) {
 	var ae *apperr.Error
 	if !errors.As(err, &ae) {
-		var connErr *pgconn.ConnectError
 		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 			// The client went away; nobody reads this answer.
 			ae = apperr.New(apperr.Unavailable, "the request was canceled")
-		} else if errors.As(err, &connErr) {
+		} else if dbUnreachable(err) {
 			ae = apperr.New(apperr.Unavailable, "the database is unavailable")
 		} else {
 			a.log.Error("request failed", "request_id", RequestID(r.Context()), "error", err.Error())
@@ -105,4 +106,15 @@ func decodeBody(body []byte, schema *jsonx.Schema, dst any) error {
 		return apperr.New(apperr.ValidationFailed, "the request body is invalid")
 	}
 	return nil
+}
+
+// dbUnreachable reports a database that cannot be reached: a refused or
+// failed connection, or one of the pool's connections broken under a query
+// (R35e). These are 503, not 500.
+func dbUnreachable(err error) bool {
+	var connErr *pgconn.ConnectError
+	var netErr *net.OpError
+	return errors.As(err, &connErr) || errors.As(err, &netErr) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE)
 }

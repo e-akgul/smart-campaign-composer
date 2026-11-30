@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"scc/internal/ids"
+	"scc/internal/metrics"
 	"scc/internal/provider"
 )
 
@@ -50,6 +51,8 @@ type Deps struct {
 	Results  *pgxpool.Pool
 	Provider *provider.Client
 	Config   Config
+	// Metrics counts committed results (nil: none).
+	Metrics *metrics.Send
 }
 
 // Dispatcher sends the queued messages of every channel.
@@ -134,11 +137,22 @@ func (c *channelRun) round(ctx context.Context) bool {
 	if len(batch) == 0 {
 		return false
 	}
+	reclaimed := 0
+	for _, m := range batch {
+		if m.Reclaimed {
+			reclaimed++
+		}
+	}
+	x.d.Metrics.Reclaimed(c.ch, reclaimed)
 	if ctx.Err() != nil {
 		c.release(token, idsOf(batch))
 		return false
 	}
-	ready, settle, err := Prepare(ctx, x.d.Control, token, batch, cfg.Render)
+	ready, settle, ended, err := Prepare(ctx, x.d.Control, token, batch, cfg.Render)
+	// Skips committed before a later failure are counted too.
+	for k, n := range ended {
+		x.d.Metrics.Skipped(c.ch, k[0], k[1], n)
+	}
 	if err != nil {
 		x.d.Log.Error("prepare failed", "channel", c.ch, "error", err.Error())
 		c.release(token, idsOf(batch))
@@ -221,6 +235,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 			c.release(token, []string{m.ID})
 			return
 		}
+		x.d.Metrics.SlotMiss(c.ch)
 		deadline = time.Now().Add(s.Offset(0))
 	}
 	// From here the attempt is real: it finishes and is recorded even if
@@ -238,7 +253,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 	st := State{ID: m.ID, Attempts: m.Attempts + 1, Ambiguous: m.Ambiguous, CrashCount: m.CrashCount, SinceFirst: sinceFirst}
 	step := Decide(st, o, cfg)
 	f := Finish{
-		ID: m.ID, Token: token, Attempted: true, Ambiguous: o.Class == ClassRetryAmbiguous,
+		ID: m.ID, CampaignID: m.CampaignID, Token: token, Attempted: true, Ambiguous: o.Class == ClassRetryAmbiguous,
 		Since: time.Since(start), Latency: res.Latency, HTTPStatus: o.HTTPStatus, ProviderCode: o.Code, LastError: o.Detail,
 	}
 	switch o.Class {
@@ -288,7 +303,7 @@ func (c *channelRun) settle(ctx context.Context, token string, s Settle) {
 	if s.Skip != "" {
 		why = "withdrawn after an ambiguous attempt"
 	}
-	c.write(sctx, Finish{ID: s.ID, Token: token, Status: status, Reason: reason, ProviderID: id, Ambiguous: true,
+	c.write(sctx, Finish{ID: s.ID, CampaignID: s.CampaignID, Token: token, Status: status, Reason: reason, ProviderID: id, Ambiguous: true,
 		LastError: why}, time.Now().Add(s.LeaseLeft))
 }
 
@@ -314,20 +329,43 @@ func batchFor(cfg Config, interval time.Duration) int {
 // write applies a result, retrying a database failure until the lease ends
 // (R35e); after that the lease expires and the message is taken again.
 func (c *channelRun) write(ctx context.Context, f Finish, until time.Time) {
+	retried := false
 	for {
 		ok, err := Apply(ctx, c.x.d.Results, f)
 		if err == nil {
-			if !ok {
-				c.x.d.Log.Warn("result dropped: the lease was lost", "message_id", f.ID)
+			// After a failed try the write may have committed with its answer
+			// lost: then the row already holds this result.
+			if !ok && retried {
+				ok = c.alreadyWritten(ctx, f)
+			}
+			if ok {
+				c.x.d.Metrics.Recorded(metrics.Result{
+					Channel: c.ch, Attempted: f.Attempted, Outcome: f.Outcome, HTTPStatus: f.HTTPStatus,
+					Latency: f.Latency, Status: string(f.Status), Reason: f.Reason,
+				})
+			} else {
+				c.x.d.Log.Warn("result dropped: the lease was lost", "channel", c.ch, "campaign_id", f.CampaignID, "message_id", f.ID)
 			}
 			return
 		}
 		if time.Now().After(until) {
-			c.x.d.Log.Error("result not written", "message_id", f.ID, "error", err.Error())
+			c.x.d.Log.Error("result not written", "channel", c.ch, "campaign_id", f.CampaignID, "message_id", f.ID, "error", err.Error())
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		retried = true
+		t := time.NewTimer(100 * time.Millisecond)
+		<-t.C
 	}
+}
+
+// alreadyWritten reports whether a message holds the result f, written by an
+// earlier try whose answer was lost: no lease, f's status and attempt count.
+func (c *channelRun) alreadyWritten(ctx context.Context, f Finish) bool {
+	var ok bool
+	err := c.x.d.Results.QueryRow(ctx, `SELECT lease_token IS NULL AND status = $2
+		AND (NOT $3 OR EXISTS (SELECT 1 FROM send_attempts a WHERE a.message_id = m.id AND a.attempt = m.attempts))
+		FROM messages m WHERE id = $1::uuid`, f.ID, string(f.Status), f.Attempted).Scan(&ok)
+	return err == nil && ok
 }
 
 // release gives messages back with a short context of its own: it also runs

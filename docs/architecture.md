@@ -101,7 +101,7 @@ Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olaylar
    - sonucu D4'e göre sınıflar ve kira token'ıyla korunan tek ifadeyle yazar (`sent` / `retry` / `failed`); aynı ifade `send_attempts`'e deneme satırını ekler. SIGTERM'de gönderilmemiş kiralar sayaç artmadan bırakılır.
 9. **Tamamlama:** Worker'daki finalizer her saniye, genişletilmiş ve bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
 10. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
-11. **Gözlem:** api ve worker'da `/healthz` ve `/readyz`. `/metrics` Faz 5'te (R22).
+11. **Gözlem:** api ve worker'da `/healthz`, `/readyz` ve iç ağdan `/metrics` (R22, D25). Seri listesi `docs/api.md`'de; `make metrics` ikisini basar.
 
 **Hazırlık: brief'ten onaya**
 
@@ -632,7 +632,7 @@ Bir kampanya içinde mesajın kaybolmasına ya da iki kez gitmesine karşı dör
 3. Worker'ın sonucu yalnızca kirası hâlâ kendisindeyse yazabilmesi (kira token'ı).
 4. Sağlayıcının aynı anahtar ve aynı içerikle gelen mesajı ikinci kez kabul etmemesi.
 
-Her senaryo R45 kapsamında en az bir testle doğrulanır; test adları S kimliğini taşır.
+Her senaryo R45 kapsamında en az bir testle doğrulanır. Test adı senaryoyu sözle anlatır; S kimliği test fonksiyonunun yorumundaki etikette durur (`// S13, R16c: …`). `TestEveryScenarioHasATest` bu bölümdeki her kimliğin etiketli bir testi olduğunu doğrular. Çökme ve kesinti senaryoları gerçek bağlantı kesmesiyle sınanır (D26).
 
 Dördüncü katman bizim yazdığımız ve sistemle aynı Postgres'i paylaşan mock-provider'dır. Çift gönderimi yalnızca bu katmanın önlediği satırlar "yalnızca idempotent sağlayıcıyla" notunu taşır (K8). Tablolar 2026-11-29'daki bağımsız tasarım incelemesinden sonra güncellendi (DECISIONS.md, B1–B15).
 

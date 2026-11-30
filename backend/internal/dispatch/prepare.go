@@ -34,13 +34,25 @@ type Settle struct {
 	Skip string
 }
 
+// add counts n messages.
+func (e Ended) add(status, reason string, n int) {
+	if n > 0 {
+		e[[2]string{status, reason}] += n
+	}
+}
+
+// Ended counts messages Prepare finished without a send, by status and
+// reason, once their write committed (metrics, D25).
+type Ended map[[2]string]int
+
 // Prepare re-checks consent and contact (R6c, S36), renders what is not
 // rendered yet from the approved content, the values of the send and the
 // frozen footer (R13d, Y4) and stores it once (D3, S21), then builds the
 // request bodies. Messages that crashed too often are returned apart: they
 // are not sent again (S38). Skips, render failures and renders are written
 // under the lease token.
-func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc RenderConfig) (ready []Ready, settle []Settle, err error) {
+func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc RenderConfig) (ready []Ready, settle []Settle, ended Ended, err error) {
+	ended = Ended{}
 	var check []Leased
 	for _, m := range batch {
 		if m.CrashCount >= 5 {
@@ -50,7 +62,7 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 		check = append(check, m)
 	}
 	if len(check) == 0 {
-		return nil, settle, nil
+		return nil, settle, nil, nil
 	}
 	ids := make([]string, len(check))
 	for i, m := range check {
@@ -65,7 +77,7 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 		JOIN content_versions cv ON cv.id = m.content_version_id
 		WHERE m.id = ANY($1::uuid[]) AND m.lease_token = $2::uuid AND m.status = 'in_flight'`, ids, token)
 	if err != nil {
-		return nil, nil, fmt.Errorf("prepare: %w", err)
+		return nil, nil, nil, fmt.Errorf("prepare: %w", err)
 	}
 	type info struct {
 		consent bool
@@ -84,13 +96,13 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 		if err := rows.Scan(&id, &i.consent, &i.address, &i.vars, &i.tpl.SMSText, &i.tpl.EmailSubject, &i.tpl.EmailBody,
 			&i.footer, &i.cta); err != nil {
 			rows.Close()
-			return nil, nil, fmt.Errorf("prepare: %w", err)
+			return nil, nil, nil, fmt.Errorf("prepare: %w", err)
 		}
 		infos[id] = i
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("prepare: %w", err)
+		return nil, nil, nil, fmt.Errorf("prepare: %w", err)
 	}
 
 	var (
@@ -139,36 +151,47 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 				continue
 			}
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if rendered, err = encode(r); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			renderIDs, renders = append(renderIDs, m.ID), append(renders, rendered)
 		}
 		payload, err := body(m.Address, rendered)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		ready = append(ready, Ready{Leased: m, Payload: payload})
 	}
 
 	if len(skipIDs) > 0 {
-		if _, err := db.Exec(ctx, `UPDATE messages m SET status = $4, reason = v.reason, lease_token = NULL,
+		rows, err := db.Query(ctx, `UPDATE messages m SET status = $4, reason = v.reason, lease_token = NULL,
 			updated_at = clock.app_now()
 			FROM unnest($1::uuid[], $2::text[]) v(id, reason)
-			WHERE m.id = v.id AND m.lease_token = $3::uuid AND m.status = ANY($5::text[])`,
-			skipIDs, skipReasons, token, string(Target(ActSkip)), sources(ActSkip)); err != nil {
-			return nil, nil, fmt.Errorf("skip: %w", err)
+			WHERE m.id = v.id AND m.lease_token = $3::uuid AND m.status = ANY($5::text[])
+			RETURNING m.reason`,
+			skipIDs, skipReasons, token, string(Target(ActSkip)), sources(ActSkip))
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("skip: %w", err)
+		}
+		reasons, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, nil, ended, fmt.Errorf("skip: %w", err)
+		}
+		for _, r := range reasons {
+			ended.add(string(Target(ActSkip)), r, 1)
 		}
 	}
 	if len(limitIDs) > 0 {
-		if _, err := db.Exec(ctx, `UPDATE messages SET status = $3, reason = 'render_limit', lease_token = NULL,
+		tag, err := db.Exec(ctx, `UPDATE messages SET status = $3, reason = 'render_limit', lease_token = NULL,
 			updated_at = clock.app_now()
 			WHERE id = ANY($1::uuid[]) AND lease_token = $2::uuid AND status = ANY($4::text[])`,
-			limitIDs, token, string(Target(ActFail)), sources(ActFail)); err != nil {
-			return nil, nil, fmt.Errorf("render limit: %w", err)
+			limitIDs, token, string(Target(ActFail)), sources(ActFail))
+		if err != nil {
+			return nil, nil, ended, fmt.Errorf("render limit: %w", err)
 		}
+		ended.add(string(Target(ActFail)), "render_limit", int(tag.RowsAffected()))
 	}
 	if len(renderIDs) > 0 {
 		stored, err := db.Query(ctx, `UPDATE messages m SET rendered = v.r, updated_at = clock.app_now()
@@ -176,11 +199,11 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 			WHERE m.id = v.id AND m.lease_token = $3::uuid AND m.status = 'in_flight' AND m.rendered IS NULL
 			RETURNING m.id::text`, renderIDs, renders, token)
 		if err != nil {
-			return nil, nil, fmt.Errorf("store renders: %w", err)
+			return nil, nil, ended, fmt.Errorf("store renders: %w", err)
 		}
 		kept, err := pgx.CollectRows(stored, pgx.RowTo[string])
 		if err != nil {
-			return nil, nil, fmt.Errorf("store renders: %w", err)
+			return nil, nil, ended, fmt.Errorf("store renders: %w", err)
 		}
 		// Only what is stored goes out: a lost lease drops its render.
 		keep := map[string]bool{}
@@ -199,7 +222,7 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 		}
 		ready = out
 	}
-	return ready, settle, nil
+	return ready, settle, ended, nil
 }
 
 // encode is the stored form of a rendered message (the rendered column).

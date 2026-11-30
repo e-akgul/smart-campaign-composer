@@ -73,7 +73,7 @@ func warningIDs(t *testing.T, s server, id string) []string {
 	return out
 }
 
-// R13a, R13e, D19: only a campaign with an audience and a content is
+// S6, R13a, R13e, D19: only a campaign with an audience and a content is
 // approved, at the version the person saw. The record names who approved it
 // and when; approval does not change the version (architecture §4).
 func TestApproveChecksTheCampaign(t *testing.T) {
@@ -292,7 +292,7 @@ func messages(t *testing.T, d *testdb.DB, id, channel string) int {
 	return scalar(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND channel = $2`, id, channel)
 }
 
-// R4c, Y8, D3: sending queues one message per reachable person, address and
+// S8, S11, R4c, Y8, D3: sending queues one message per reachable person, address and
 // channel, with the values of the moment; the campaign can no longer be
 // edited (S8).
 func TestSendQueuesTheReachableAudience(t *testing.T) {
@@ -405,7 +405,7 @@ func TestSendRollsBackAnEmptyAudience(t *testing.T) {
 	}
 }
 
-// R33b, R16d: twenty parallel sends make one run; a repeated request with
+// S2, R33b, R16d: twenty parallel sends make one run; a repeated request with
 // the same key gets the same 202.
 func TestParallelSendsMakeOneRun(t *testing.T) {
 	d := testdb.Seeded(t)

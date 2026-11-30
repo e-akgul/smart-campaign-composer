@@ -86,7 +86,7 @@ func check(t *testing.T, d *testdb.DB, id string) []testkit.ChannelCheck {
 	return cs
 }
 
-// R17f: N 5xx failures, then success: sent after N+1 attempts,
+// S24, R17f: N 5xx failures, then success: sent after N+1 attempts,
 // every attempt recorded.
 func TestRetryUntilSent(t *testing.T) {
 	d := testdb.Seeded(t)
@@ -126,7 +126,7 @@ func TestPermanentFailureStopsAtSix(t *testing.T) {
 	}
 }
 
-// R17b, Y11: after a 429 the next attempt waits at least Retry-After.
+// S25, R17b, Y11: after a 429 the next attempt waits at least Retry-After.
 func TestRetryAfterIsHonored(t *testing.T) {
 	d := testdb.Seeded(t)
 	plan := func(key string, attempt int) mockprovider.Fault {

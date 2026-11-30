@@ -211,9 +211,13 @@ func TestPrepareSkipsAndRendersOnce(t *testing.T) {
 	if _, err := d.Admin.Exec(ctx, `UPDATE users SET phone_e164 = NULL WHERE id = $1`, noPhone); err != nil {
 		t.Fatal(err)
 	}
-	ready, poison, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
+	ready, poison, ended, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
 	if err != nil || len(poison) != 0 || len(ready) != len(batch)-2 {
 		t.Fatalf("prepare: %d ready, %d poison, %v", len(ready), len(poison), err)
+	}
+	// What Prepare finished is reported for the metrics (D25).
+	if len(ended) != 2 || ended[[2]string{"skipped", "no_consent"}] != 1 || ended[[2]string{"skipped", "invalid_contact"}] != 1 {
+		t.Fatalf("ended %v", ended)
 	}
 	if n := count(t, d, `SELECT count(*) FROM messages WHERE (user_id = $1 AND status = 'skipped' AND reason = 'no_consent')
 		OR (user_id = $2 AND status = 'skipped' AND reason = 'invalid_contact')`, revoked, noPhone); n != 2 {
@@ -241,7 +245,7 @@ func TestPrepareSkipsAndRendersOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, _, err = dispatch.Prepare(ctx, d.App, tokenB, again, rc)
+	ready, _, _, err = dispatch.Prepare(ctx, d.App, tokenB, again, rc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +326,7 @@ func TestPrepareSettlesAWithdrawalAfterAnAmbiguousAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, settle, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
+	ready, settle, _, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +363,7 @@ func TestPrepareFailsWhatCannotFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, _, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
+	ready, _, ended, err := dispatch.Prepare(ctx, d.App, tokenA, batch, rc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +377,9 @@ func TestPrepareFailsWhatCannotFit(t *testing.T) {
 		AND reason = 'render_limit' AND rendered IS NULL AND lease_token IS NULL AND attempts = 0`, id)
 	if failed == 0 || len(ready) == 0 || len(ready)+failed != len(batch) {
 		t.Fatalf("%d render_limit and %d ready of %d", failed, len(ready), len(batch))
+	}
+	if len(ended) != 1 || ended[[2]string{"failed", "render_limit"}] != failed {
+		t.Fatalf("ended %v, %d failed", ended, failed)
 	}
 	if n := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND char_length(vars->>'first_name') > 10
 		AND status <> 'failed'`, id); n != 0 {

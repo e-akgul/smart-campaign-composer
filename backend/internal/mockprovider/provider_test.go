@@ -373,3 +373,24 @@ func TestValidation(t *testing.T) {
 		t.Fatalf("not an e-mail: %+v", a)
 	}
 }
+
+// S29, D3: the provider restarts; its key store is in Postgres, so the new
+// process answers a repeated key from the first acceptance.
+func TestRestartedProviderKeepsItsKeys(t *testing.T) {
+	d, base := start(t, mockprovider.Config{})
+	a := post(t, base, "sms", "k-restart", sms(phone, "Merhaba"), 2*time.Second)
+	if a.status != 200 {
+		t.Fatalf("first: %+v", a)
+	}
+	again := httptest.NewServer(mockprovider.NewHandler(mockprovider.Deps{
+		Log: testkit.Discard(), DB: d.Mock, Config: mockprovider.Config{StaleAfter: 30 * time.Second, HoldMax: 2 * time.Second},
+	}))
+	t.Cleanup(again.Close)
+	b := post(t, again.URL, "sms", "k-restart", sms(phone, "Merhaba"), 2*time.Second)
+	if b.status != 200 || b.body["id"] != a.body["id"] || b.body["replayed"] != true {
+		t.Fatalf("after the restart: %+v", b)
+	}
+	if o := outcomes(t, d); o["accepted"] != 1 || o["replayed"] != 1 {
+		t.Fatalf("log %v", o)
+	}
+}

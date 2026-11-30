@@ -42,7 +42,7 @@ func RequestID(ctx context.Context) string {
 // requests that change data, same-origin, JSON content type, an
 // Idempotency-Key and a body limit. A foreign page cannot send JSON with a
 // custom header without a CORS preflight, and the API answers no preflight.
-func (a *API) gate(next http.Handler) http.Handler {
+func (a *API) gate(route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := r.Header.Get("X-Request-ID")
 		if !requestIDFormat.MatchString(rid) {
@@ -61,6 +61,7 @@ func (a *API) gate(next http.Handler) http.Handler {
 			}
 			a.log.Info("request", "request_id", rid, "method", r.Method, "path", r.URL.Path,
 				"status", rec.status, "duration_ms", time.Since(start).Milliseconds())
+			a.http.Observe(route, rec.status, time.Since(start))
 		}()
 
 		if !hostAllowed(r.Host) {

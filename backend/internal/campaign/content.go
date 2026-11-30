@@ -142,8 +142,9 @@ func (j *ContentJob) Run(ctx context.Context, obs llm.Observer) (Detail, error) 
 	res, err := j.s.runner.Run(ctx, step, j.s.recorder(j.id))
 	if err != nil {
 		j.Close()
-		return Detail{}, llmError(err)
+		return Detail{}, j.s.ran("content", llmError(err))
 	}
+	_ = j.s.ran("content", nil)
 	c, _ := res.Value.(content.Content)
 	callID := res.CallID
 	cv := ContentVersion{ID: ids.New(), Source: "llm", LLMCallID: &callID, Content: c}

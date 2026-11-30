@@ -105,6 +105,7 @@ make help
 | `make lint` | Go, TypeScript/Vue ve GitHub Actions linter'ları |
 | `make api-smoke` | Örnek ve demo brief'i çalışan yığında, nginx üzerinden API'ye koşar; onay, gönder ve iki kontrol dahil. Sonda bütün seed'e gönderin 500 ms içinde döndüğünü ölçer (R14a) |
 | `make send-check CAMPAIGN=<id>` | Biten bir gönderimi mock sağlayıcının kayıtlarıyla karşılaştırır |
+| `make metrics` | Çalışan api ve worker'ın metriklerini basar (gönderim, kuyruk, LLM) |
 | `make verify` | Faz sonu doğrulaması: lint, test, yığının sağlığı ve API smoke testi; ilk hatada durur |
 | `make secrets-scan` | gitleaks ile git geçmişi ve commit'lenebilecek dosyalar |
 

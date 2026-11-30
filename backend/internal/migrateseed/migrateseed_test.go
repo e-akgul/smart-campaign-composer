@@ -33,6 +33,8 @@ func run(t *testing.T, d *testdb.DB, n int) migrateseed.Result {
 	return res
 }
 
+// S33, R19b: migrate-seed runs on every up; a second run loads nothing and
+// changes nothing.
 func TestRunIsIdempotent(t *testing.T) {
 	d := testdb.New(t)
 	first := run(t, d, users)

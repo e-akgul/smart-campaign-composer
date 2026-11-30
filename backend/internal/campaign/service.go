@@ -19,6 +19,7 @@ import (
 	"scc/internal/ids"
 	"scc/internal/jsonx"
 	"scc/internal/llm"
+	"scc/internal/metrics"
 	"scc/internal/segment"
 	"scc/internal/textx"
 )
@@ -35,6 +36,13 @@ type Service struct {
 	catalog  *segment.Catalog
 	runner   *llm.Runner
 	messages MessageConfig
+	metrics  *metrics.LLM
+}
+
+// WithMetrics makes the service count its model calls and runs (R22b).
+func (s *Service) WithMetrics(m *metrics.LLM) *Service {
+	s.metrics = m
+	return s
 }
 
 // NewService returns a service over db; runner calls the LLM, messages

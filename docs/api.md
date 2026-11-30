@@ -315,6 +315,33 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 : ping
 ```
 
+## Metrics (iç ağ, R22, D25)
+
+`GET /metrics` api ve worker'da, Prometheus metin formatında. Uçlar nginx'te yoktur; çalışan yığında `make metrics` ikisinin `scc_` satırlarını basar. Olay sayaçları yazım commit olduktan sonra artar ve süreç yeniden başlayınca sıfırlanır; `scc_messages`, `scc_queue_*` scrape anında veritabanından okunur.
+
+| Seri | Servis | Etiketler | Anlamı |
+|---|---|---|---|
+| `scc_send_attempts_total` | worker | `channel`, `outcome` | Kaydedilen sağlayıcı denemeleri (`accepted`, `replayed`, `retryable`, `ambiguous`, `rejected`, `payload_mismatch`) |
+| `scc_provider_responses_total` | worker | `channel`, `code` | Denemelerin HTTP durumu; yanıt gelmediyse `none` |
+| `scc_send_retries_total` | worker | `channel` | Yeni bir deneme planlayan denemeler |
+| `scc_messages_finished_total` | worker | `channel`, `status`, `reason` | Son duruma ulaşan mesajlar (`sent`, `failed`, `skipped`) ve nedenleri |
+| `scc_send_slot_misses_total` | worker | `channel` | Slotuna geç uyanıp yeni slot alan gönderimler (D2) |
+| `scc_lease_reclaims_total` | worker | `channel` | Kirası dolduktan sonra yeniden kiralanan mesajlar (S12–S14) |
+| `scc_send_attempt_duration_seconds` | worker | `channel` | Deneme süresi (histogram) |
+| `scc_messages` | worker | `channel`, `status` | Bütün kampanyalarda kanal × durum mesaj sayısı |
+| `scc_queue_depth` | worker | `channel` | Bekleyen, tekrar denenecek ve uçuştaki mesajlar |
+| `scc_queue_oldest_seconds` | worker | `channel` | Vadesi gelmiş en eski bekleyen mesajın yaşı |
+| `scc_queue_scrape_ok` | worker | — | Kuyruk gauge'ları okunabildiyse 1 |
+| `scc_llm_calls_total` | api | `step`, `kind`, `outcome` | `llm_calls`'a yazılan model çağrıları |
+| `scc_llm_call_duration_seconds` | api | `step` | Çağrı süresi (histogram) |
+| `scc_llm_first_event_seconds` | api | `step` | Akışlı çağrıda ilk olaya kadar süre (histogram) |
+| `scc_llm_tokens_total` | api | `step`, `direction` | Girdi ve çıktı token'ları |
+| `scc_llm_validation_failures_total` | api | `step` | Doğrulamayı geçemeyen yanıtlar |
+| `scc_llm_fallbacks_total` | api | `step` | Retten sonra yedek modelin yanıtladığı çağrılar |
+| `scc_llm_runs_total` | api | `step`, `result` | Biten üretimler: `ok` ya da hata kodu |
+| `scc_http_requests_total` | api | `route`, `code` | API istekleri |
+| `scc_http_request_duration_seconds` | api | `route` | İstek süresi (histogram; akışlar dahil) |
+
 ## Hata kodları
 
 | Kod | HTTP | Anlamı |

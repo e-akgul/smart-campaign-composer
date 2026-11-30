@@ -162,9 +162,11 @@ func runWorker(ctx context.Context, stdout, stderr io.Writer) int {
 	cfg.Render = dispatch.RenderConfig{
 		PublicBaseURL: env.String("PUBLIC_BASE_URL"), UnsubscribeKey: env.String("UNSUBSCRIBE_HMAC_KEY"),
 	}
+	reg, send := worker.NewMetrics(results)
 	deps := worker.Deps{
 		Log: log, DB: control, Results: results,
 		Provider: provider.New(provider.ComposeBaseURL, cfg.ProviderTimeout), Dispatch: cfg,
+		Registry: reg, Send: send,
 	}
 	done := make(chan struct{})
 	go func() {

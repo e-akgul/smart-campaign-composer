@@ -21,6 +21,7 @@ type Finish struct {
 	Outcome      string // send_attempts outcome
 	ProviderCode string
 	LastError    string
+	CampaignID   string // for logs only (R38b)
 }
 
 func nullable(s string) *string {

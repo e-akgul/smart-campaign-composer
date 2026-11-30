@@ -64,6 +64,40 @@ func TestExpandCreatesTheMessagesOnce(t *testing.T) {
 	}
 }
 
+// S3, D3: queuing the frozen audience twice (a repeated expansion) adds no
+// row: the unique keys and ON CONFLICT DO NOTHING keep one message per
+// recipient and channel.
+func TestQueuingTwiceAddsNothing(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := testkit.StartStack(t, d.App, testkit.Options{})
+	ctx := context.Background()
+	id := testkit.AcceptedSend(t, s, []string{"sms", "email"}, testkit.SampleRule)
+	if _, err := campaign.Expand(ctx, d.App); err != nil {
+		t.Fatal(err)
+	}
+	before := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id)
+	var contentID string
+	if err := d.Admin.QueryRow(ctx, `SELECT approved_content_version_id::text FROM campaigns WHERE id = $1`, id).Scan(&contentID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.App.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, ch := range []string{"sms", "email"} {
+		if n, err := dispatch.Enqueue(ctx, tx, id, contentID, ch, time.Now()); err != nil || n != 0 {
+			t.Fatalf("%s queued %d again: %v", ch, n, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id); after != before {
+		t.Fatalf("%d messages after queuing again, %d before", after, before)
+	}
+}
+
 // Y5, R6c, D24: the audience is frozen when the send is accepted. A restart
 // that shifts the seed's event times (seed.Shift) and a consent withdrawn
 // before the expansion do not change who is queued; the withdrawn recipient
@@ -94,7 +128,7 @@ func TestFrozenAudienceIsWhatIsQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := dispatch.RenderConfig{PublicBaseURL: "http://127.0.0.1:8088", UnsubscribeKey: testkit.TestUnsubscribeKey}
-	ready, _, err := dispatch.Prepare(ctx, d.App, "00000000-0000-4000-8000-00000000000a", batch, rc)
+	ready, _, _, err := dispatch.Prepare(ctx, d.App, "00000000-0000-4000-8000-00000000000a", batch, rc)
 	if err != nil || len(ready) != 0 {
 		t.Fatalf("%d SMS ready to go after the withdrawal: %v", len(ready), err)
 	}

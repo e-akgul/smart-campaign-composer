@@ -27,6 +27,7 @@ type Leased struct {
 	Attempts         int
 	CrashCount       int
 	Ambiguous        bool           // an earlier attempt was ambiguous or the message crashed
+	Reclaimed        bool           // taken again after its lease expired (S12–S14)
 	SinceFirst       *time.Duration // since the first attempt; nil before any
 	LeaseLeft        time.Duration
 	Rendered         []byte // nil until rendered once
@@ -35,7 +36,7 @@ type Leased struct {
 // leaseSQL takes due messages: the sources of lease and of relet, written as
 // literals from the transition table so the partial due index applies.
 var leaseSQL = `WITH due AS (
-		SELECT id FROM messages
+		SELECT id, status AS was FROM messages
 		WHERE channel = $1 AND status IN (` + literal(sources(ActLease), sources(ActRelet)) + `) AND next_attempt_at <= clock.app_now()
 		ORDER BY next_attempt_at, id
 		LIMIT $2
@@ -47,7 +48,8 @@ var leaseSQL = `WITH due AS (
 	RETURNING m.id::text, m.campaign_id::text, m.user_id, m.channel, m.address_norm, m.content_version_id::text,
 		m.attempts, m.crash_count, m.ambiguous OR m.crash_count > 0,
 		extract(epoch FROM clock.app_now() - m.first_attempt_at)::float8,
-		extract(epoch FROM m.next_attempt_at - clock.app_now())::float8, m.rendered`
+		extract(epoch FROM m.next_attempt_at - clock.app_now())::float8, m.rendered,
+		due.was = ANY($6::text[])`
 
 // Lease takes up to n due messages of a channel, oldest first, under token
 // for lease, in one statement committed before any send (D1): pending and
@@ -65,7 +67,7 @@ func Lease(ctx context.Context, db DB, channel string, n int, token string, leas
 			left  float64
 		)
 		err := row.Scan(&m.ID, &m.CampaignID, &m.UserID, &m.Channel, &m.Address, &m.ContentVersionID,
-			&m.Attempts, &m.CrashCount, &m.Ambiguous, &since, &left, &m.Rendered)
+			&m.Attempts, &m.CrashCount, &m.Ambiguous, &since, &left, &m.Rendered, &m.Reclaimed)
 		if since != nil {
 			d := seconds(*since)
 			m.SinceFirst = &d

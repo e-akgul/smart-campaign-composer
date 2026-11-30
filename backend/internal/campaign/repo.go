@@ -307,18 +307,27 @@ func insertLLMCall(ctx context.Context, q Query, campaignID string, a llm.Attemp
 	var id string
 	err := q.QueryRow(ctx, `INSERT INTO llm_calls (id, campaign_id, step, run_id, attempt, kind, provider, prompt_version,
 			model, served_model, fallback_used, effort, stream, latency_ms, http_status, input_tokens, output_tokens,
-			stop_reason, refusal_category, outcome, error_code, validation_errors, raw_output)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+			stop_reason, refusal_category, outcome, error_code, validation_errors, raw_output, first_event_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 		RETURNING id::text`,
 		a.ID, campaignID, a.Step, a.RunID, a.Number, a.Kind, a.Provider, a.PromptVersion,
 		a.Model, nullable(a.ServedModel), a.FallbackUsed, a.Effort, a.Stream, a.Latency.Milliseconds(),
 		nullableInt(a.HTTPStatus), nullableInt(int(a.InputTokens)), nullableInt(int(a.OutputTokens)),
 		nullable(a.StopReason), nullable(a.RefusalCategory), a.Outcome, nullable(a.ErrorCode), issues,
-		nullable(a.RawOutput)).Scan(&id)
+		nullable(a.RawOutput), firstEventMS(a)).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("insert llm call: %w", err)
 	}
 	return nil
+}
+
+// firstEventMS is the time to the first streamed byte (R32a); unstreamed
+// calls have none.
+func firstEventMS(a llm.Attempt) any {
+	if !a.Stream || a.FirstEvent <= 0 {
+		return nil
+	}
+	return a.FirstEvent.Milliseconds()
 }
 
 func noNUL(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }

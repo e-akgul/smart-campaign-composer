@@ -28,7 +28,7 @@ func Run(ctx context.Context, d Deps) error {
 	if sweepEvery <= 0 {
 		sweepEvery = time.Minute
 	}
-	disp := dispatch.New(dispatch.Deps{Log: d.Log, Control: d.DB, Results: results, Provider: d.Provider, Config: d.Dispatch})
+	disp := dispatch.New(dispatch.Deps{Log: d.Log, Control: d.DB, Results: results, Provider: d.Provider, Config: d.Dispatch, Metrics: d.Send})
 	var wg sync.WaitGroup
 	wg.Add(4)
 	go func() {

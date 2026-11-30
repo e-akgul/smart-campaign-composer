@@ -13,6 +13,7 @@ import (
 	"scc/internal/ids"
 	"scc/internal/jsonx"
 	"scc/internal/llm"
+	"scc/internal/metrics"
 	"scc/internal/segment"
 )
 
@@ -68,14 +69,15 @@ func (s *Service) GenerateSegment(ctx context.Context, id string, version int) (
 	res, err := s.runner.Run(ctx, SegmentStep(v, brief), s.recorder(id))
 	if err != nil {
 		release()
-		return Detail{}, llmError(err)
+		return Detail{}, s.ran("segment", llmError(err))
 	}
 	rule, _ := res.Value.(segment.Rule)
 	if res.Final {
 		release()
-		return Detail{}, apperr.New(apperr.SegmentUninterpretable, "the brief could not be turned into an audience rule").
-			With("reason", rule.Reason).With("unmapped", rule.Unmapped)
+		return Detail{}, s.ran("segment", apperr.New(apperr.SegmentUninterpretable, "the brief could not be turned into an audience rule").
+			With("reason", rule.Reason).With("unmapped", rule.Unmapped))
 	}
+	_ = s.ran("segment", nil)
 
 	var d Detail
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -113,8 +115,29 @@ func (s *Service) release(ctx context.Context, id, token string) {
 // recorder writes every attempt of a step to llm_calls (R32).
 func (s *Service) recorder(campaignID string) llm.Recorder {
 	return func(ctx context.Context, a llm.Attempt) error {
-		return insertLLMCall(ctx, s.db, campaignID, a)
+		if err := insertLLMCall(ctx, s.db, campaignID, a); err != nil {
+			return err
+		}
+		s.metrics.Recorded(metrics.Call{
+			Step: a.Step, Kind: a.Kind, Outcome: a.Outcome, Latency: a.Latency, FirstEvent: a.FirstEvent,
+			InputTokens: int(a.InputTokens), Output: int(a.OutputTokens), Fallback: a.FallbackUsed,
+		})
+		return nil
 	}
+}
+
+// ran counts a finished run of step: "ok", or the code it ended with.
+func (s *Service) ran(step string, err error) error {
+	result := "ok"
+	if err != nil {
+		result = "error"
+		var ae *apperr.Error
+		if errors.As(err, &ae) {
+			result = ae.Code
+		}
+	}
+	s.metrics.Run(step, result)
+	return err
 }
 
 // llmError maps a failed step to its API code (R26f). The raw output never

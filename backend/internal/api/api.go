@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"scc/internal/apperr"
 	"scc/internal/campaign"
@@ -16,6 +17,7 @@ import (
 	"scc/internal/live"
 	"scc/internal/llm"
 	"scc/internal/llmprovider"
+	"scc/internal/metrics"
 	"scc/internal/segment"
 )
 
@@ -33,11 +35,15 @@ type Deps struct {
 	// SendRate is the worker's limit per channel (SEND_RATE_PER_SECOND),
 	// shown next to the dashboard's rates.
 	SendRate float64
+	// Registry receives the api's metrics and is served at /metrics; a new
+	// one when nil (R22).
+	Registry *prometheus.Registry
 }
 
 // API holds the handlers' shared state.
 type API struct {
 	log       *slog.Logger
+	http      *metrics.HTTP
 	db        *pgxpool.Pool
 	llm       llmprovider.Resolution
 	runner    *llm.Runner
@@ -60,13 +66,18 @@ func NewHandler(d Deps) http.Handler {
 		interval = 500 * time.Millisecond
 	}
 	catalog := segment.NewCatalog(d.DB)
+	reg := d.Registry
+	if reg == nil {
+		reg = metrics.NewRegistry()
+	}
 	a := &API{
+		http:      metrics.NewHTTP(reg),
 		log:       d.Log,
 		db:        d.DB,
 		llm:       d.LLM,
 		runner:    d.Runner,
 		catalog:   catalog,
-		campaigns: campaign.NewService(d.DB, catalog, d.Runner, d.Messages),
+		campaigns: campaign.NewService(d.DB, catalog, d.Runner, d.Messages).WithMetrics(metrics.NewLLM(reg)),
 		hub:       live.NewHub(d.DB, interval, d.Log),
 		sendRate:  d.SendRate,
 	}
@@ -74,13 +85,15 @@ func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", httpx.Liveness("api"))
 	mux.HandleFunc("GET /readyz", httpx.Readiness("api", httpx.ReadyTimeout, map[string]httpx.Check{"database": d.DB.Ping}, d.Log))
+	// Inside the network only: nginx proxies /api/ alone (D16, D25).
+	mux.Handle("GET /metrics", metrics.Handler(reg))
 	routes := a.routes()
 	for _, rt := range routes {
-		mux.Handle(rt.method+" "+rt.pattern, a.gate(rt.handler))
+		mux.Handle(rt.method+" "+rt.pattern, a.gate(rt.method+" "+rt.pattern, rt.handler))
 	}
 	// Every other /api/ path: 405 on a known path, JSON 404 otherwise. The
 	// 404 also proves the web proxy reaches Go (smoke test).
-	mux.Handle("/api/", a.gate(a.unmatched(routes)))
+	mux.Handle("/api/", a.gate("unmatched", a.unmatched(routes)))
 	return mux
 }
 
