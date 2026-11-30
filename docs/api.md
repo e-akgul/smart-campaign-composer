@@ -11,7 +11,7 @@ Her `/api/` isteği şu kontrollerden geçer; kontrolü geçemeyen istek işleyi
 | Kontrol | Kural | Hata |
 |---|---|---|
 | Host | Ad (port hariç) `localhost`, `127.0.0.1` ya da `::1` olmalı (DNS rebinding) | 403 `HOST_NOT_ALLOWED` |
-| Origin | Veri değiştiren istekte `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` olmalı. CORS başlığı hiç gönderilmez | 403 `ORIGIN_NOT_ALLOWED` |
+| Origin | Veri değiştiren istekte `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` (ya da adres çubuğundan gelen istekte `none`) olmalı. CORS başlığı hiç gönderilmez | 403 `ORIGIN_NOT_ALLOWED` |
 | İçerik türü | Veri değiştiren istekte `Content-Type: application/json` | 415 `UNSUPPORTED_MEDIA_TYPE` |
 | Tekrar anahtarı | Veri değiştiren istekte `Idempotency-Key`: 8–64 karakter, `[A-Za-z0-9_-]` | 400 `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID` |
 | Gövde | En fazla 64 KiB; tek bir JSON değeri; yinelenen anahtar yok; geçerli UTF-8; metinlerde U+0000 yok | 413 `BODY_TOO_LARGE`, 400 `INVALID_JSON` |
@@ -28,7 +28,6 @@ Her `/api/` isteği şu kontrollerden geçer; kontrolü geçemeyen istek işleyi
   "error": {
     "code": "SEGMENT_INVALID",
     "message": "the segment rule is invalid",
-    "params": {},
     "errors": [
       { "path": "/conditions/0/values/0", "code": "UNKNOWN_CITY", "params": { "value": "Istanbull" } }
     ]
@@ -108,7 +107,7 @@ Her kanalda `matched = reachable + no_consent + invalid_contact + duplicate_addr
 
 ### `PATCH /api/campaigns/{id}`
 
-Brief, kanal seti ya da CTA bağlantısı (`If-Match` gerekli). Verilmeyen alan değişmez; boş `cta_url` bağlantıyı siler. Sürüm artar; onaylı kampanya taslağa döner (D8).
+Brief, kanal seti ya da CTA bağlantısı (`If-Match` gerekli). Verilmeyen alan değişmez; `cta_url` için boş metin (`""`) bağlantıyı siler, `null` değişiklik sayılmaz. Sürüm artar; onaylı kampanya taslağa döner (D8).
 
 ```sh
 curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' \
@@ -116,7 +115,7 @@ curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' 
   --data-binary '{"channels": ["sms"]}'
 ```
 
-Kampanyanın içeriği varsa ayrıntıda `content` (üç metin şablonu, `warnings`, en kötü durum uzunlukları `lengths`, `digest`, LLM ürettiyse `llm`) ve kitlesi varsa `content_env` (SMS altbilgisi, değişkenler ve geri dönüş metinleri, kanal bazında kitlenin en uzun değerleri) bulunur. Düzenleyici sayaçları `content_env` ile sunucuyla aynı biçimde hesaplar. Uyarılar her okumada güncel brief'e ve kampanya bağlantısına göre yeniden hesaplanır.
+Kampanyanın içeriği varsa ayrıntıda `content` (üç metin şablonu, `warnings`, en kötü durum uzunlukları `lengths`, `digest`, LLM ürettiyse `llm`) ve kitlesi varsa `content_env` (SMS altbilgisi, değişkenler ve geri dönüş metinleri, kanal bazında kitlenin en uzun değerlerinin uzunlukları, `bounds`) bulunur. Düzenleyici sayaçları `content_env` ile sunucuyla aynı biçimde hesaplar. Uyarılar her okumada güncel brief'e ve kampanya bağlantısına göre yeniden hesaplanır.
 
 Taslakta ayrıntı `readiness` taşır: kampanya şu an onaylanabilir mi (R13a, D8). Kitle güncel veriyle yeniden sayılır, içerik güncel en uzun değerlerle yeniden ölçülür.
 
@@ -142,7 +141,7 @@ Brief'ten kitle kuralını LLM üretir (R2; `If-Match` gerekli, gövde `{}`). Ak
 
 1. Kampanya başına üretim kirası alınır (120 sn): sürüm eskiyse 409 `VERSION_CONFLICT`, başka bir üretim sürüyorsa 409 `GENERATION_IN_PROGRESS`; bu durumlarda LLM hiç çağrılmaz.
 2. LLM'e yalnızca brief (JSON zarfı içinde), `segment.v1` şeması ve izinli değerler gider; alıcı verisi gitmez (R30d).
-3. Çıktı elle düzenlemeyle aynı doğrulayıcıdan geçer. Geçersizse hatalar JSON yollarıyla modele geri verilir (en fazla 2 onarım); 429, 529, 5xx ve bağlantı hatalarında `retry-after`'a uyarak en fazla 2 retry; adım başına en fazla 5 çağrı (D6).
+3. Çıktı elle düzenlemeyle aynı doğrulayıcıdan geçer. Geçersizse hatalar JSON yollarıyla modele geri verilir (en fazla 2 onarım); 408, 409, 429, 5xx (529 dahil), bağlantı hatası ve 30 sn'lik çağrı zaman aşımında `retry-after`'a uyarak en fazla 2 retry; adım başına en fazla 5 çağrı (D6).
 4. Geçerli kural, sürüm ve kira koşuluyla tek bir CAS'la yeni segment sürümü olur; yanıt `200` ve güncel ayrıntıdır (`ETag` bir artar). Üretim sürerken kampanya düzenlendiyse sonuç atılır ve 409 `VERSION_CONFLICT` döner (D13).
 
 ```sh
@@ -158,7 +157,7 @@ Hatalarda kampanya değişmez ve kira bırakılır:
 | Onarımlardan sonra da geçersiz çıktı (R25c) | 422 `LLM_OUTPUT_INVALID`, `params.attempts`, `errors[]` son denemenin hataları |
 | Model reddetti | 422 `LLM_REFUSED`, `params.category` |
 | Geçici hatalar sürdü | 503 `LLM_UNAVAILABLE` |
-| Çağrı (30 sn) ya da adım (100 sn) süresi doldu | 504 `LLM_TIMEOUT` |
+| Çağrı zaman aşımları (30 sn) retry'ları da tüketti ya da adım (100 sn) süresi doldu | 504 `LLM_TIMEOUT` |
 | İstek reddedildi (400, 403, 404) ya da anahtar geçersiz (401) | 502 `LLM_REQUEST_REJECTED`, `LLM_AUTH_FAILED`; retry yok, mock'a geçilmez |
 
 Örnek: model şehir değerine SQL koyarsa değer yalnızca veridir; doğrulayıcı onu reddeder, SQL'e hiç ulaşmaz (R30a). Mock'ta `[mock:sql_injection]` yönergesiyle:
@@ -240,7 +239,7 @@ Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş
 
 ### İçerik uyarıları (R12, R9e)
 
-Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). Her uyarının `id`'si kararlıdır (`kod:alan:tür:değer`, örneğin `PERCENT_NOT_IN_BRIEF:sms_text:percent:50`; 64 kod noktasından uzun bir değer kısaltılıp özetiyle tamamlanır, D22), `params.field` ya da `params.channel` ve `params.value` taşır. Bir olgu brief'te aynı değerle geçiyorsa uyarı verilmez; kampanya bağlantısı (`cta_url`) brief'te verilmiş sayılır (D15).
+Uyarılar kaydı engellemez; onaydan önce açıkça kabul edilir (R12c, M4). Her uyarının `id`'si kararlıdır (`kod:alan:tür:değer`, örneğin `PERCENT_NOT_IN_BRIEF:sms_text:percent:50`; `OFFER_MISSING`'de alan yerine kanal, `UNSUBSCRIBE_TEXT`'te tür yok; `tür:değer` kısmı 64 kod noktasından uzunsa kısaltılıp özetiyle tamamlanır, D22), `params.field` ya da `params.channel` ve `params.value` taşır. Bir olgu brief'te aynı değerle geçiyorsa uyarı verilmez; kampanya bağlantısı (`cta_url`) brief'te verilmiş sayılır (D15).
 
 | Kod | Anlamı |
 |---|---|
@@ -264,7 +263,7 @@ curl -sS -X POST "$BASE/api/campaigns/$ID/approve" -H 'Content-Type: application
 ```
 
 - `readiness`'teki her uyarı `acks`'te olmalı; eksikse 422 `WARNINGS_NOT_ACCEPTED` (`params.missing`). Uyarı varken `note` boşsa 422 `APPROVAL_NOTE_REQUIRED`. Uyarı yoksa ikisi de boş gönderilebilir (`{}`).
-- `note` NFC'den sonra en fazla 500 kod noktasıdır; aşarsa 422 `VALIDATION_FAILED` (`errors[]`: `/note`, `OUT_OF_RANGE`). `acks` en fazla 500 kimlik alır.
+- `note` NFC'den sonra en fazla 500 kod noktasıdır; aşarsa 422 `VALIDATION_FAILED` (`errors[]`: `/note`, `OUT_OF_RANGE`). `acks` en fazla 500 kimlik alır, her biri en fazla 200 karakter.
 - Engeller: 409 `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `AUDIENCE_EMPTY`; 422 `CONTENT_INVALID` (alan hatalarıyla). Taslak olmayan kampanya 409 `INVALID_TRANSITION`, eski sürüm 409 `VERSION_CONFLICT`.
 - Onay; kitle ve içerik sürümlerini, kanalları, o anki SMS altbilgisini, onaylananın özetini (`approved_digest`), kabul edilen uyarıları ve gerekçeyi kaydeder. Sürüm artmaz (`ETag` aynı kalır). Sonraki her düzenleme onayı kaldırır ve kampanyayı taslağa döndürür (R13b).
 - Yanıt `200` ve kampanya ayrıntısı (`status: "approved"`, `approval` dolu). Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir.
@@ -334,7 +333,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `NOT_FOUND` | 404 | Yol ya da kampanya yok |
 | `METHOD_NOT_ALLOWED` | 405 | Yol var, yöntem yok (`Allow` başlığıyla) |
 | `INTERNAL` | 500 | Beklenmeyen hata; ayrıntı yalnızca logda |
-| `UNAVAILABLE` | 503 | Veritabanına ulaşılamıyor |
+| `UNAVAILABLE` | 503 | Veritabanına ulaşılamıyor, istemci isteği bıraktı ya da sunucu kapanırken süren bir akış kesildi |
 | `BRIEF_EMPTY` | 422 | Brief boş ya da yalnız boşluk |
 | `BRIEF_TOO_SHORT` | 422 | Brief 10 karakterden kısa |
 | `BRIEF_TOO_LONG` | 422 | Brief 2.000 karakterden uzun |
@@ -347,13 +346,13 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `GENERATION_IN_PROGRESS` | 409 | Kampanya için bir LLM üretimi zaten sürüyor |
 | `LLM_OUTPUT_INVALID` | 422 | Model onarımlardan sonra da geçerli çıktı üretmedi; `params.attempts`, `errors[]` son denemenin hataları |
 | `LLM_REFUSED` | 422 | Model isteği reddetti; `params.category` |
-| `LLM_UNAVAILABLE` | 503 | LLM API'si geçici hatalarla yanıt vermedi (429, 529, 5xx, bağlantı) |
+| `LLM_UNAVAILABLE` | 503 | LLM API'si geçici hatalarla yanıt vermedi (408, 409, 429, 5xx, bağlantı) |
 | `LLM_TIMEOUT` | 504 | Çağrının ya da adımın süresi doldu |
 | `LLM_REQUEST_REJECTED` | 502 | LLM API'si isteği reddetti (400, 403, 404); yeniden denenmez |
 | `LLM_AUTH_FAILED` | 502 | LLM API anahtarı geçersiz (401); yeniden denenmez |
 | `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
-| `SEGMENT_REQUIRED` | 409 | İçerik üretmek için önce kitle gerekir |
-| `CONTENT_REQUIRED` | 409 | Önizleme için önce içerik gerekir |
+| `SEGMENT_REQUIRED` | 409 | Önce kitle gerekir: içerik üretimi, elle içerik, önizleme ve onay için |
+| `CONTENT_REQUIRED` | 409 | Önce içerik gerekir: önizleme ve onay için |
 | `AUDIENCE_EMPTY` | 409 | Ulaşılabilir kitle yok: onay ve gönder reddedilir; gönderde hiçbir mesaj kuyruğa alınmaz, kampanya onaylı kalır (R4e) |
 | `WARNINGS_NOT_ACCEPTED` | 422 | Onayda kabul edilmemiş uyarılar var; `params.missing` eksik uyarı kimlikleri (R12c, R13g) |
 | `APPROVAL_NOTE_REQUIRED` | 422 | Uyarı varken onay gerekçesi (`note`) boş (R13g) |

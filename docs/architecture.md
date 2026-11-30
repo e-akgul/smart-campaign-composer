@@ -1,8 +1,8 @@
 # Mimari — Smart Campaign Composer
 
-**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar. Faz 3'te §2, §4.2 ve §7.4 uygulamadaki ölçümlerle düzeltildi (D16, D17).
+**Belge durumu:** Kabul edildi (Faz 2, 2026-11-28; D0). 2026-11-29'da §10 (teslim garantileri) eklendi. Aynı gün bağımsız tasarım incelemesinin bulgularıyla (B1–B15) §2–§6 ve §10 güncellendi; kayıt DECISIONS.md'nin sonunda. Ardından §2–§5 ve §7 genişletildi: bileşen sınırları, iki sequence diyagramı, ER diyagramıyla kısıt, indeks ve sürüm tabloları, geçiş tabloları, güvenlik sınırları ve secret'lar. Faz 3'te §2, §4.2 ve §7.4 uygulamadaki ölçümlerle düzeltildi (D16, D17). Faz 4'te (2026-11-30) uçtan uca akışla birlikte §2–§7 ve §10 uygulamaya göre güncellendi: kesin uçlar ve SSE olayları, LLM istemcisi, gönderim hattı, gönderde dondurulan kitle ve worker'da genişletme (D19–D24).
 
-- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D18).
+- Kararların gerekçesi ve alternatifleri: [DECISIONS.md](../DECISIONS.md) (D0–D24). Uçların kesin sözleşmesi: [api.md](api.md).
 - Gereksinimler: [requirements.md](requirements.md) (R1–R61, Y1–Y25).
 
 ## 1. Özet
@@ -54,10 +54,10 @@ flowchart TB
 | Bileşen | Sorumluluk | Sınır | Ağ ve port |
 |---|---|---|---|
 | `web` (nginx + Vue SPA) | Arayüzü sunar; `/api` isteklerini aynı origin'den, SSE'yi tamponlamadan API'ye iletir. | İş mantığı ve secret yok; yalnızca `api`'ye proxy yapar. | `edge` ve `core`; host'a açık tek port, yalnızca `127.0.0.1` (port env ile değişir, R42f) |
-| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, gönder (durum geçişi ve kitle sayımı), canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve dışarıya istek atan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
+| `api` (Go, durumsuz) | Kampanya yaşam döngüsünü yönetir: brief, LLM orkestrasyonu, segment doğrulama ve derleme, içerik doğrulama, sürümlü düzenleme, onay, gönder (durum geçişi ve kitlenin dondurulması), canlı durum (SSE). | Sağlayıcıyı çağırmaz, mesaj göndermez. SQL'i yalnızca sabit sorgular ve segment derleyicisi üretir. LLM key'ini gören ve dışarıya istek atan tek servis; çıkışı yalnızca Claude API'ye. | `core` ve `edge` (yalnızca çıkış için); port yayını yok |
 | `worker` (Go, aynı imaj, N replika) | Gönderi kabul edilen kampanyanın mesaj satırlarını oluşturur (genişletme). Mesajları kiralar; izni yeniden kontrol eder, içeriği toplu render edip saklar; ardından hız slotu alır, sağlayıcıyı çağırır ve sonucu kira token'ıyla korunan bir yazımla kaydeder. Kampanyaları tamamlayan süpürmeyi (finalizer) de yürütür. | LLM'e erişmez, içerik üretmez; yalnızca onaylanan sürümü render eder. Yalnızca yapılandırılmış sağlayıcı adresine gider; ağında internet yok (R14d). | Yalnızca `core` |
-| `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, mesajlar (aynı zamanda kuyruk), hız sınırı satırları, idempotency kayıtları, LLM kayıtları; ayrı şemada mock-provider kayıtları. | Port yayını yok. Her bileşen kendi rolüyle bağlanır (§7.4). | Yalnızca `core` |
-| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama verisini okuyamaz ve yazamaz. Hata ayarı ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
+| `postgres` | Tek kalıcı durum: kullanıcılar, kampanyalar ve sürümleri, gönderde dondurulan kitleler (`send_audiences`), mesajlar (aynı zamanda kuyruk), sağlayıcı denemeleri (`send_attempts`), hız sınırı satırları, idempotency kayıtları, LLM kayıtları; ayrı şemada mock-provider kayıtları. | Port yayını yok. Her bileşen kendi rolüyle bağlanır (§7.4). | Yalnızca `core` |
+| `mock-provider` (Go) | SMS/e-posta sağlayıcısını taklit eder: tohumlu 5xx, 429, kabulden sonra zaman aşımı ve gecikme üretir. Anahtarla tekilleştirir, 30 sn içinde tamamlanmayan rezervasyonu düşürür ve kabulü rezervasyon token'ıyla korunan bir yazımla kaydeder. Kendi hız sınırı ve inceleme API'si var; kayıtları yeniden başlatmada kaybolmaz. | Yalnızca `mock_provider` şemasına erişir; uygulama verisini okuyamaz ve yazamaz. Hata oranları env ile ayarlanır; durum ve inceleme uçları iç ağda kalır. | Yalnızca `core` |
 | `mock-llm` (Go) | Anthropic Messages API'nin istek ve SSE biçimini birebir taklit eder; kural tabanlı bir brief yorumlayıcısı içerir. Key yokken aynı Claude istemcisi buna bağlanır. | Durumsuz; veritabanına ve internete erişmez. | Yalnızca `core` |
 | `migrate-seed` (tek seferlik iş) | Şemayı kurar, deterministik seed'i yükler ve her açılışta zaman damgalarını bugüne kaydırır. api ve worker bunun bitmesini bekler. | DDL yetkisi olan tek bileşen; işi bitince kapanır. | Yalnızca `core` |
 | Claude API (dış) | Key varsa segment ve içerik üretir. | Yalnızca `api` çağırır; kişisel veri gönderilmez (R30d); testlerde erişilemez (D9). | İnternet |
@@ -101,7 +101,7 @@ Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olaylar
    - sonucu D4'e göre sınıflar ve kira token'ıyla korunan tek ifadeyle yazar (`sent` / `retry` / `failed`); aynı ifade `send_attempts`'e deneme satırını ekler. SIGTERM'de gönderilmemiş kiralar sayaç artmadan bırakılır.
 9. **Tamamlama:** Worker'daki finalizer her saniye, genişletilmiş ve bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
 10. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
-11. **Gözlem:** api ve worker'da `/metrics`, `/healthz`, `/readyz`.
+11. **Gözlem:** api ve worker'da `/healthz` ve `/readyz`. `/metrics` Faz 5'te (R22).
 
 **Hazırlık: brief'ten onaya**
 
@@ -328,7 +328,7 @@ erDiagram
 
 | Tablo | Amaç | Alanlar (taslak) |
 |---|---|---|
-| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_sms_footer` (altbilgi onayda dondurulur; worker onaylananı render eder), `approved_digest` (brief, sürümler ve kanal setinin özeti), `accepted_warnings`, `approved_by`, `approved_at`, `approval_note`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `send_started_at`, `expanded_at` (worker mesajları oluşturunca; D24), `completed_at`, `created_at`, `updated_at` |
+| `campaigns` | Kampanya, güncel sürümler, onay kaydı | `id`, `brief`, `channels` (kanal seti), `cta_url`, `status`, `version`, `segment_version_id`, `content_version_id`. Onay: `approved_version`, `approved_segment_version_id`, `approved_content_version_id`, `approved_channels`, `approved_sms_footer` (altbilgi onayda dondurulur; worker onaylananı render eder), `approved_digest` (brief, kanal seti, kampanya bağlantısı, SMS altbilgisi, sürüm kimlikleri ve içerik özetinin özeti; onay kaydının parçası), `accepted_warnings`, `approved_by`, `approved_at`, `approval_note`. Üretim kirası: `gen_lease_token`, `gen_lease_until`. `send_started_at`, `expanded_at` (worker mesajları oluşturunca; D24), `completed_at`, `created_at`, `updated_at` |
 | `segment_versions` | Değişmez segment sürümleri | `id`, `campaign_id`, `seq`, `rule` (`segment.v1`), `source` (`llm` ya da `human`), `llm_call_id`, `counts` (kanal bazında erişilebilir ve hariç sayılar), `warnings`, `created_at` |
 | `content_versions` | Değişmez içerik sürümleri | `id`, `campaign_id`, `seq`, `sms_text`, `email_subject`, `email_body`, `source`, `llm_call_id`, `warnings`, `digest` (SHA-256), `created_at` |
 | `messages` | Gönderim birimi ve kuyruk | Kimlik: `id` (SQL'deki `message_id()` ile UUIDv5; aynı zamanda `Idempotency-Key`), `campaign_id`, `user_id`, `channel`, `address_norm`. İçerik: `content_version_id`, `vars` (kişiselleştirme anlık görüntüsü), `rendered` (abonelikten çıkma bağlantısı dahil; token mesaj kimliğinden HMAC ile türetilir, ayrı saklanmaz). Kuyruk: `status`, `next_attempt_at`, `lease_token`, `attempts`, `crash_count`, `first_attempt_at`, `ambiguous`. Sonuç: `reason`, `provider_message_id`, `last_error`, `sent_at` |
@@ -375,13 +375,17 @@ erDiagram
 | `idempotency_keys` | (`scope`, `key`) | Birincil anahtar | Tekrarlanan istek aynı yanıtı alır; eşzamanlı ikinci istek ilkinin commit'ini bekler (D13, S1) |
 | `idempotency_keys` | `created_at` | İndeks | 24 saatlik temizlik |
 | `send_attempts` | (`campaign_id`, `started_at`), (`channel`, `started_at`) | İndeks | Dashboard'un istek/sn'si; kanal başına deneme sayıları (D24) |
+| `campaigns` | (`created_at` DESC, `id` DESC) | İndeks | Kampanya listesi, imleçle sayfalama |
+| `campaigns` | `id` WHERE `status = 'sending'` | Kısmi indeks | Finalizer'ın gönderilen kampanyaları |
 | `campaigns` | `send_started_at` WHERE `status = 'sending'` AND `expanded_at IS NULL` | Kısmi indeks | Genişletilecek kampanyalar, eskiden yeniye (D24) |
 | `rate_limits` | `channel` | Birincil anahtar | Kanal başına tek GCRA satırı (D2) |
 | `user_events` | (`user_id`, `type`, `occurred_at`) | İndeks | "Son N günde" koşulları (D5) |
 | `users` | `city_code` | İndeks | Şehir koşulu |
 | `llm_calls` | (`campaign_id`, `created_at`) | İndeks | Kampanya detayındaki LLM kayıtları (R32) |
 | `mock_provider.reservations` | `key` | Birincil anahtar | Sağlayıcıda anahtar başına tek kabul (D3) |
+| `mock_provider.reservations` | (`channel`, `accepted_at`) WHERE `status = 'accepted'` | Kısmi indeks | İnceleme ucu ve send-check'in kabul sayıları |
 | `mock_provider.request_log` | (`channel`, `received_at`) | İndeks | Saniyelik histogram ve hız çapraz kontrolü (R15a, R18e) |
+| `mock_provider.request_log` | `key` | İndeks | Anahtarın deneme sırası |
 
 - Postgres yabancı anahtarlar için kendiliğinden indeks açmaz; burada yalnızca bir sorgunun ya da garantinin gerektirdiği indeksler var.
 - Dashboard sayımı (R20c) `messages` tekil indeksinin `campaign_id` önekini kullanır; büyük ölçekte `campaign_stats` sayaçlarına geçilir (§9).
@@ -391,8 +395,8 @@ erDiagram
 
 | Alan | Tablo | Ne zaman değişir | Kim kontrol eder | Neyi önler |
 |---|---|---|---|---|
-| `version` | `campaigns` | Brief, kanal seti, segment ya da içerik değişince (LLM üretimi dahil) artar; onay ve gönder artırmaz | `If-Match`; onay ve gönder CAS'ı (`WHERE version = $v`) | Sessiz ezilme; onaylanmamış içeriğin gitmesi (S5–S7) |
-| `approved_version`, `approved_digest` | `campaigns` | Onayda yazılır, düzenlemede silinir | Gönder; render edilen içeriğin özet eşitliği (R13d) | Onaylanandan farklı içeriğin gitmesi |
+| `version` | `campaigns` | Brief, kanal seti, kampanya bağlantısı, segment ya da içerik değişince (LLM üretimi dahil) artar; onay ve gönder artırmaz | `If-Match`; onay ve gönder CAS'ı (`WHERE version = $v`) | Sessiz ezilme; onaylanmamış içeriğin gitmesi (S5–S7) |
+| `approved_version`, `approved_digest`, `approved_content_version_id` | `campaigns` | Onayda yazılır, düzenlemede silinir | Gönder CAS'ı sürümle (`If-Match`); genişletme ve render yalnızca `approved_content_version_id`'yi kullanır (R13d). Özet yalnızca onay kaydıdır (R13e), hiçbir adım okumaz | Onaylanandan farklı içeriğin gitmesi |
 | `seq` | `segment_versions`, `content_versions` | Her yeni sürümde, kampanya içinde | Arayüz ve onay kaydı | Hangi sürümün onaylandığının belirsiz kalması |
 | `gen_lease_token`, `gen_lease_until` | `campaigns` | Üretim başında alınır, bitince bırakılır | İkinci üretim isteği 409 alır (R33d) | Aynı anda iki LLM üretimi |
 | `lease_token`, `next_attempt_at` | `messages` | Her kiralamada yeni token | Sonuç yazımı `WHERE lease_token = $t` | Zombi worker'ın sonucu ezmesi (S15) |
@@ -425,8 +429,8 @@ stateDiagram-v2
 | Geçiş | Tetikleyen | Koşul | Etki |
 |---|---|---|---|
 | `[*] → draft` | `POST /api/campaigns` | Brief geçerli (R1) | `version = 1` |
-| `draft → draft` | Brief, kanal seti, segment ya da içerik değişikliği; LLM üretimi | `If-Match` güncel sürümle eşleşir | Yeni sürüm; `version` artar |
-| `draft → approved` | `POST /approve {version, acks}` | Sürüm güncel; segment ve içerik geçerli; kitle > 0; en uzun değerlerle render limiti aşmıyor (Y4); uyarılar kabul edilmiş | Onay alanları yazılır; sürümler ve kanal seti kilitlenir |
+| `draft → draft` | Brief, kanal seti, kampanya bağlantısı, segment ya da içerik değişikliği; LLM üretimi | `If-Match` güncel sürümle eşleşir | Yeni sürüm; `version` artar |
+| `draft → approved` | `POST /approve` (`If-Match`; `{acks, note}`) | Sürüm güncel; süren üretim yok; segment ve içerik geçerli; kitle > 0; en uzun değerlerle render limiti aşmıyor (Y4); uyarılar kabul edilmiş, uyarı varsa gerekçe yazılmış | Onay alanları yazılır; sürümler ve kanal seti kilitlenir |
 | `approved → draft` | Herhangi bir değişiklik | `If-Match` güncel sürümle eşleşir | Onay alanları silinir; `version` artar |
 | `approved → sending` | `POST /send` (`If-Match`) | Sürüm güncel; dondurulan kitle en az bir kişi (R4e) | Kanal başına kitle listesi (`send_audiences`) aynı transaction'da yazılır; mesajları worker'ın genişletmesi oluşturur (D24) |
 | `sending → completed` | Finalizer | Genişletilmiş (`expanded_at` dolu), bitmemiş mesaj yok, `failed` yok | — |
@@ -455,9 +459,9 @@ stateDiagram-v2
 | `[*] → pending` | Worker'ın genişletme transaction'ı | Gönderde dondurulan listede (o an izinli, geçerli ve tekil adres) | `next_attempt_at = app_now()` |
 | `pending → in_flight`, `retry → in_flight` | Kiralama | `next_attempt_at ≤ app_now()` | Yeni `lease_token`; kira 30 sn |
 | `in_flight → in_flight` | Kiralama | Kira dolmuş | Yeni `lease_token`; `crash_count` artar |
-| `in_flight → skipped` | Worker, toplu adım | İzin kalkmış ya da iletişim geçersiz | `reason` yazılır |
+| `in_flight → skipped` | Worker, toplu adım; ya da belirsiz denemeden sonra sağlayıcının kaydı yoksa durum sorgusu | İzin kalkmış ya da iletişim geçersiz | `reason` yazılır |
 | `in_flight → sent` | Worker | 2xx, önceki kabulün tekrarı ya da anahtar sorgusunda bulundu | Sağlayıcı kimliği yazılır |
-| `in_flight → retry` | Worker | Geçici ya da belirsiz sonuç; 6 deneme dolmadı; toplam bekleme ≤ 5 dk | `attempts` artar; `next_attempt_at = app_now() + backoff` |
+| `in_flight → retry` | Worker | Geçici ya da belirsiz sonuç; 6 deneme dolmadı; toplam bekleme ≤ 5 dk | `attempts` artar; `next_attempt_at = app_now() + max(backoff, Retry-After)` |
 | `in_flight → pending` ya da `retry` | Worker | Temiz bırakma (SIGTERM, S37) | Sayaçlar artmaz; `next_attempt_at = app_now()` |
 | `in_flight → failed` | Worker | Kalıcı hata, azami deneme, zehirli mesajda sorgu sonucu ya da render limiti | `reason` yazılır |
 
@@ -472,7 +476,7 @@ stateDiagram-v2
 | LLM | Zaman aşımı, 429/529, `refusal`, geçersiz ya da kesik JSON, yorumlanamayan brief | Zaman aşımları: çağrı 30 sn (akışlı içerik çağrısında toplam 90 sn, D23), adım 100 sn; üretim kirası 120 sn. Kendi retry'ımız ≤ 2 (`retry-after`'a uyar, kırpmaz; adımın kalanına sığmıyorsa adım biter; zamanlayıcıyla bekler); onarım ≤ 2; adım başına toplam ≤ 5 çağrı. `max_tokens` geçersiz sayılır, `refusal` durdurur (yedek model açıksa önce o yanıtlar), `uninterpretable` onarılmaz. 400/401/403/404 denenmez. Her deneme `llm_calls`'a yazılır; kampanya önceki tutarlı durumunda kalır (R24–R26, R2d; D20). |
 | İçerik stream'i | Sekme kapanır; proxy tamponlar; düşünme ilk metni geciktirir; akış ortasında hata ya da kopma; model susar; tarayıcı okumayı bırakır | İstek bağlamı iptali LLM çağrısını durdurur: `canceled` kaydı yazılır, kira bırakılır, içerik yazılmaz (R26e, Y13). nginx tamponlaması kapalı; api-smoke ilk ve son bayt arasını ölçer (R7e). Zamanlayıcılar (D23): ilk bayt 20 sn (ping dahil herhangi bir bayt), ilk metin parçasından sonra boşta kalma 15 sn, çağrı başına toplam 90 sn. Akış ortasındaki `error` olayı türüne göre sınıflanır. `message_stop` gelmeden kopan akış `stream_incomplete` olur ve yeniden denenir. Taslak `draft_discarded` ile atılır; yarım metin doğrulanmaz, kaydedilmez (R7d). Yanıta her yazmanın 10 sn süre sınırı var; yazmayı yalnızca istek goroutine'i yapar. Sunucu kapanırken süren akış `UNAVAILABLE` ile biter, hata olarak loglanmaz. |
 | Postgres | Erişilemez | `/readyz` 503; worker'lar bekler. Sonuç yazımı kira bitene kadar yeniden denenir; bitince mesaj geri alınıp idempotent biçimde yeniden gönderilir (R35e). |
-| Takılan (zombi) worker | Kirası dolan worker uyanıp daha yeni bir sonucu ezer | Her sonuç yazımı `WHERE lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır. Metrikler commit'ten sonra artar. |
+| Takılan (zombi) worker | Kirası dolan worker uyanıp daha yeni bir sonucu ezer | Her sonuç yazımı `WHERE lease_token = $t AND status = 'in_flight'` koşuluyla yapılır; 0 satır etkilenirse sonuç atılır. Metrikler (Faz 5) commit'ten sonra artacak. |
 | Worker çökmesi | Kiralı mesajlar sahipsiz kalır | Kira 30 sn'de dolar ve mesaj yeniden "zamanı gelmiş" sayılır. Kirası dolan mesaj yeniden kiralanınca `crash_count` artar; normal kiralama, retry ve temiz bırakma bu sayacı artırmaz. Sayaç 5'e ulaşınca belirsiz sonuç kuralı uygulanır (D4). Sağlayıcı deneme sayısı çökmeyle değil, sınıflandırılmış sonuçla artar (R35b–c). |
 | Hız sınırı ile hat | Slotlar düzgün aralıklı ama gönderimler kümelenir (GC, yeni bağlantı, DB tur süresi) | Slot zamanı DB saatinden ve göreli; slotunu 5 ms'den fazla kaçıran gönderim yeni slot alır. Retry'lar da slot alır. İzin kontrolü ve render slottan önce toplu yapılır; slot ile HTTP arasında DB işi yok. Hız 90/sn: gecikme dalgalanması 100 ms'yi aşmadıkça her 1 sn'de en fazla 100 gönderim (D2). Slot ifadesi kendi gecikmesini döndürür; satır kilidinde bekleyen ifade partiyi geç göndermez. Sağlayıcı istemcisi bağlantı sınırı koymaz (sınır istekleri `net/http` içinde bekletip birlikte bırakırdı) ve `net/http`'nin isteği kendiliğinden yeniden göndermesi kapalıdır. Kanıt: sağlayıcının kendi sınırı (100/sn) aşılırsa `rate_limited` 429'u kaydeder; `make send-check` bunun 0 olduğunu ve en yoğun 1 sn'yi denetler (D24). |
 | Sayı ile oluşan mesaj farkı | Sayım ve kuyruğa alma farklı SQL kullanır; NULL adres ve izinler farklı işlenir; zaman penceresi kayar | Sayım ve kuyruğa alma tek koşul üreticisinden çıkar. NULL adres tekilleştirmeden önce elenir. İzin koşulu `IS TRUE`; ayrı bir "izin bilinmiyor" sepeti tutulur. Test: eşleşen = erişilebilir + Σ hariç. |
@@ -514,7 +518,7 @@ flowchart LR
 
 | Tehdit | Kontrol | Kanıt |
 |---|---|---|
-| Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar ve API hiçbir ön kontrole izin vermez. `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` olmalı (nginx `Host`'u portuyla iletir). | R36d; `TestGateRefusesForeignAndMalformedRequests`, api-smoke |
+| Başka bir sitenin localhost'a istek atması (drive-by CSRF) | Veri değiştiren her istekte `Content-Type: application/json` ve `Idempotency-Key` zorunlu; bu, tarayıcıyı CORS ön kontrolüne zorlar ve API hiçbir ön kontrole izin vermez. `Origin` varsa isteğin kendi origin'iyle, port dahil, aynı olmalı; `Sec-Fetch-Site` varsa `same-origin` (ya da adres çubuğundan gelen istekte `none`) olmalı (nginx `Host`'u portuyla iletir). | R36d; `TestGateRefusesForeignAndMalformedRequests`, api-smoke |
 | DNS rebinding | `Host` başlığı izin listesi | Olumsuz test |
 | Büyük ya da hileli JSON | Gövde boyut sınırı; yinelenen anahtar kontrolü; metinlerde U+0000 reddi; bilinmeyen alan reddi; JSON Schema; Go'da anlamsal kurallar (D14) | R36b |
 | Geçersiz brief | 10–2.000 karakter, NFC; boş ya da yalnız boşluk reddedilir | R1 |
@@ -563,8 +567,8 @@ Gerekçe ve alternatifler: D16.
 | Compose ağları | `core` (`internal: true`): bütün servisler, internete çıkış yok. `edge`: yalnızca `web` (host portu için) ve `api` (Claude'a çıkış için). İkisinin de internete çıkışı var; dışarıya istek atan kod yolu yalnızca `api`'de. Ölçüldü: worker ve mock-provider'dan çıkış yok (D16). |
 | Gerçek gönderim | Worker'ın ağında internet yok; yapılandırma hatasında bile gerçek bir sağlayıcıya ulaşamaz (R14d). |
 | Testler | Ayrı compose projesi ve `internal: true` ağ; Anthropic'e çağrı yapılamaz (D9, R27b). |
-| Veritabanı rolleri | Migration rolü (`scc_migrator`, imajın yönetici rolü): DDL, yalnızca migrate-seed. Uygulama rolü (`scc_app`): `public` şemasında DML, seed tablolarında yalnızca okuma; sürüm tablolarında ve `llm_calls`'ta yalnızca INSERT. Mock rolü (`scc_mock`): yalnızca `mock_provider` şeması, uygulama verisine erişim yok. İkisi de `clock.app_now()`'ı kullanır. Rol sınırları ve tablo yetki matrisi testlerle denetlenir. |
-| Mock uçları | Hata ayarı ve inceleme uçları iç ağda kalır; testlerden ve `docker compose exec` ile erişilir. |
+| Veritabanı rolleri | Migration rolü (`scc_migrator`, imajın yönetici rolü): DDL, yalnızca migrate-seed. Uygulama rolü (`scc_app`): `campaigns` ve `messages`'ta SELECT, INSERT, UPDATE (DELETE yok); sürüm tablolarında, `llm_calls`, `send_attempts` ve `send_audiences`'ta yalnızca SELECT ve INSERT; `rate_limits`'te SELECT ve UPDATE; `idempotency_keys`'te temizlik için DELETE de; seed tablolarında yalnızca okuma. Mock rolü (`scc_mock`): yalnızca `mock_provider` şeması, uygulama verisine erişim yok. İkisi de `clock.app_now()`'ı kullanır. Rol sınırları ve tablo yetki matrisi testlerle denetlenir. |
+| Mock uçları | Hatalar env ile ayarlanır. Durum (`GET /v1/messages/{key}`) ve inceleme (`GET /v1/inspect`) uçları iç ağda kalır; testlerden ve `docker compose exec` ile erişilir. |
 | Sağlayıcı yanıtları | Yalnızca yapılandırılmış adrese gidilir; yanıt boyutu sınırlı, ayrıştırma katı. |
 | Konteynerler | Root olmayan kullanıcı, exec biçiminde entrypoint, sürümü sabit temel imajlar (D14). |
 
@@ -655,13 +659,13 @@ Dördüncü katman bizim yazdığımız ve sistemle aynı Postgres'i paylaşan m
 | S12 | Worker mesajı kiralar, HTTP isteğini göndermeden ölür | Kayıp | Kira 30 sn'de dolar, mesaj yeniden kiralanır (D1) | Gecikmeyle gider |
 | S13 | Worker isteği gönderir, yanıt gelmeden ölür | Çift | Mesaj yeniden kiralanır (`crash_count` artar); aynı anahtar ve aynı baytlarla gönderilir; mock ilk kabulü tekrarlar (D3) | Tek kabul, `sent` (yalnızca idempotent sağlayıcıyla, K8) |
 | S14 | Worker yanıtı alır, sonucu yazmadan ölür | Çift | S13 ile aynı | Tek kabul (yalnızca idempotent sağlayıcıyla, K8) |
-| S15 | Takılan ("zombi") worker uyanıp eski sonucu yazar | Yanlış durum / çift sayım | Yazım kira token'ına bağlı: eski token hiçbir satırı güncellemez, sonuç atılır; metrik commit'ten sonra artar (D1, D12) | Durum bozulmaz |
+| S15 | Takılan ("zombi") worker uyanıp eski sonucu yazar | Yanlış durum / çift sayım | Yazım kira token'ına bağlı: eski token hiçbir satırı güncellemez, sonuç atılır; metrikler (Faz 5) commit'ten sonra artacak (D1, D12) | Durum bozulmaz |
 | S16 | Zombi worker ile yeni worker aynı mesajı aynı anda gönderir | Çift | Mock anahtarı alır almaz ayırtır; ikinci istek 409 ("işleniyor") ya da ilk kabulün tekrarını alır (D3) | Tek kabul (yalnızca idempotent sağlayıcıyla, K8) |
 | S17 | İki worker aynı mesajı kiralamaya çalışır | Çift | Tek `UPDATE … FOR UPDATE SKIP LOCKED` (D1) | Yalnızca biri alır |
 | S18 | Sağlayıcı 30 sn'lik kiradan uzun süre yanıt vermez | Çift | HTTP zaman aşımı (5 sn) kiradan kısa; kira dolup başka bir worker mesajı alsa bile aynı anahtarı kullanır | Tek kabul (yalnızca idempotent sağlayıcıyla, K8) |
 | S19 | SIGTERM (deploy, `docker compose restart`) | Kayıp | Yeni kiralama durur, gönderilmemiş kiralar bırakılır, uçuştaki istekler en fazla 10 sn içinde biter; bitmezse kira dolar (R35a) | Kayıp olmaz |
 | S20 | Kiralama transaction'ı commit'ten önce ölür | Kayıp | Transaction geri alınır, mesaj `pending` kalır | Kayıp olmaz |
-| S21 | Retry'da içerik farklı render edilir (ör. abonelikten çıkma token'ı yeniden üretilir) | Kayıp (mock 422 döner) | Render değişmez sürüm ve anlık görüntüden bir kez yapılıp saklanır; token mesaj kimliğinden HMAC ile türetilir (D3, D15). Yine de olursa `failed(payload_mismatch)` olur ve metrikle görünür (D4) | Aynı baytlar |
+| S21 | Retry'da içerik farklı render edilir (ör. abonelikten çıkma token'ı yeniden üretilir) | Kayıp (mock 422 döner) | Render değişmez sürüm ve anlık görüntüden bir kez yapılıp saklanır; token mesaj kimliğinden HMAC ile türetilir (D3, D15). Yine de olursa `failed(payload_mismatch)` olur; dashboard'un başarısızlık nedenlerinde görünür (D4) | Aynı baytlar |
 | S22 | Worker slot ayırtıp çöker | — | Slot boşa gider; mesaj kira dolunca yeniden kiralanır (D2) | Yalnızca verim düşer |
 | S37 | Slot beklemesi kiradan uzun sürer (çok worker, büyük parti) | Çift | Slotun zamanı kiranın bitişinden sonraysa worker mesajı bırakır (D2) | Mesaj tek worker'da işlenir |
 | S38 | Mesajla ilgisiz bir çökme döngüsü (OOM, yanlış ayar) | Kayıp | Yalnızca kirası dolan mesaj yeniden kiralanınca `crash_count` artar; normal kiralama, retry ve temiz bırakma saymaz. Çökme sağlayıcı deneme sayısını artırmaz (D1) | Sınırlı: yalnızca çökme anında kiralı olan mesajlar sayaç alır; art arda 5 çökme yaşayan mesaj belirsiz sonuç kuralına girer (D4) |
@@ -686,7 +690,7 @@ Dördüncü katman bizim yazdığımız ve sistemle aynı Postgres'i paylaşan m
 |---|---|---|---|---|
 | S31 | Postgres kısa süre erişilemez | Kayıp / çift | API `/readyz`'de 503 döner; worker sonucu kira bitene kadar yazmayı dener; olmazsa mesaj yeniden kiralanır ve aynı anahtarla gönderilir (R35e) | Tutarlı (çift gönderime karşı yalnızca idempotent sağlayıcıyla, K8) |
 | S32 | API, gönderim sürerken yeniden başlar | — | Dağıtım worker'da yapılır, API'ye bağlı değil | Etkisiz |
-| S33 | `migrate-seed` her `up`'ta yeniden çalışır | Çift | Seed idempotent; zaman kaydırma yalnızca olay tablosunu değiştirir, mesajlara dokunmaz (D11) | Etkisiz |
+| S33 | `migrate-seed` her `up`'ta yeniden çalışır | Çift | Seed idempotent; zaman kaydırma yalnızca `user_events.occurred_at`, `users.created_at` ve `seed_meta.anchor_at`'i değiştirir, mesajlara ve dondurulan kitlelere dokunmaz (D11, D24) | Etkisiz |
 | S34 | Host saatleri birbirinden farklı | Kayıp / çift | Zamanlama, kira ve slotlar DB saatiyle, tek kaynaktan (`app_now()`) hesaplanır (D9) | Etkisiz |
 | S35 | Tarayıcı yenilenir ya da SSE bağlantısı kopar | — | Gönderim sunucu tarafında sürer; SSE yeniden bağlanır (D7) | Etkisiz |
 | S36 | İzin onaydan sonra kaldırılır | Yanlış alıcı | İzin gönderim anında yeniden kontrol edilir → `skipped(no_consent)` (R6c) | Gitmez |
@@ -705,4 +709,4 @@ Dördüncü katman bizim yazdığımız ve sistemle aynı Postgres'i paylaşan m
 | K8 | Gerçek sağlayıcı idempotency desteklemezse | Zaman aşımından sonra yapılan retry çift gönderebilir | Bilinçli kapsam (gerçek sağlayıcı yok; yol D3/D4'te yazılı); README'ye |
 | K9 | Ortam varsayımları: izin kontrolü ile gönderim arasındaki kısa yarış (slot beklemesi kadar; normalde 1 sn'nin altında, en fazla kira süresi); Postgres'te `fsync` ve `synchronous_commit` açık; operatör tarafında çift teslim; aynı kişinin farklı adresleri | Kontrol dışı ya da varsayıma bağlı | README'ye |
 
-K6–K9, README yazıldığında "Bilinen sınırlamalar" bölümüne taşınacak; README henüz yok.
+K6–K9, README'nin son hâline (Faz 6) "Bilinen sınırlamalar" bölümü olarak taşınacak; bugünkü README bu bölümü henüz içermiyor.
