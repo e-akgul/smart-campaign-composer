@@ -520,7 +520,7 @@ func TestDemoBriefAudience(t *testing.T) {
 	}
 	counts, _ := seg["counts"].(map[string]any)
 	reach := func(ch string) float64 { return counts[ch].(map[string]any)["reachable"].(float64) }
-	if ws, _ := seg["warnings"].([]any); len(ws) != 0 || reach("sms") < 1500 || reach("email") < 1500 {
+	if ws, _ := seg["warnings"].([]any); len(ws) != 0 || counts["matched"] != float64(2405) || reach("sms") != 1607 || reach("email") != 1788 {
 		t.Fatalf("warnings %v, reachable sms %v email %v", seg["warnings"], reach("sms"), reach("email"))
 	}
 	resp, ev := s.streamContent(id, `"2"`)

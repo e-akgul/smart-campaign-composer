@@ -337,6 +337,46 @@ describe('content generation', () => {
     expect(err.find('button').text()).toBe('Tekrar dene')
   })
 
+  // R25c: when the model cannot write the content, the person can: the
+  // editor opens empty, its texts go through the server's checks and become
+  // the campaign's content.
+  it('lets the content be written by hand after a failed generation', async () => {
+    const s = eventStream()
+    const texts = {
+      sms_text: '{{first_name}}, sepetin seni bekliyor!',
+      email_subject: 'Sepetin seni bekliyor',
+      email_body: 'Merhaba {{first_name}},\n\nSepetin seni bekliyor.',
+    }
+    const written = { ...detail, version: 3, content: { ...savedContent(texts), source: 'human' } }
+    const sent: { method: string; url: string; ifMatch: string | null; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET'
+      sent.push({ method, url, ifMatch: new Headers(init.headers).get('If-Match'), body: init.body ? JSON.parse(String(init.body)) : null })
+      if (url === '/api/meta') return new Response(JSON.stringify(meta), { status: 200 })
+      if (method === 'GET' && url === `/api/campaigns/${id}`) return new Response(JSON.stringify(detail), { status: 200 })
+      if (method === 'POST' && url === `/api/campaigns/${id}/content`) return s.response
+      if (method === 'PUT' && url === `/api/campaigns/${id}/content`) return new Response(JSON.stringify(written), { status: 200 })
+      return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'x' } }), { status: 404 })
+    })
+    const w = await render()
+    await w.find('[data-test="generate-content"]').trigger('click')
+    s.send('started', { campaign_id: id })
+    s.send('error', { code: 'LLM_OUTPUT_INVALID', message: 'x', params: { attempts: 3 } })
+    s.close()
+    await flushPromises()
+    await w.find('[data-test="write-content"]').trigger('click')
+    await w.find('[data-test="edit-sms_text"]').setValue(texts.sms_text)
+    await w.find('[data-test="edit-email_subject"]').setValue(texts.email_subject)
+    await w.find('[data-test="edit-email_body"]').setValue(texts.email_body)
+    await w.find('[data-test="content-editor"]').trigger('submit')
+    await flushPromises()
+    const put = sent.find((r) => r.method === 'PUT')
+    expect(put?.url).toBe(`/api/campaigns/${id}/content`)
+    expect(put?.ifMatch).toBe('"2"')
+    expect(put?.body).toEqual(texts)
+    expect(w.find('[data-test="content-provenance"]').text()).toContain('Elle yazıldı')
+  })
+
   // R30b: markup from the model stays text, in the draft and in the result.
   it('renders markup as text', async () => {
     const evil = '<img src=x onerror="alert(1)">'

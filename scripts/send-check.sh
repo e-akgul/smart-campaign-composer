@@ -78,7 +78,7 @@ while read -r ch st total sent accepted dup dbl requests attempts own injected p
 	[ "$dup" = 0 ] || problems="$problems; $dup addresses accepted twice"
 	[ "$dbl" = 0 ] || problems="$problems; $dbl keys accepted twice"
 	[ "$own" = 0 ] || problems="$problems; $own own 429s (too fast)"
-	[ "$requests" = "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts"
+	[ "$requests" = "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts reached it"
 	[ "$peak" -le "$limit" ] || problems="$problems; $peak requests in one second"
 	if [ -n "$problems" ]; then
 		echo "FAIL $ch${problems}"

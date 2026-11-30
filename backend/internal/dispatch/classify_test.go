@@ -58,6 +58,7 @@ func TestClassifyFollowsD4(t *testing.T) {
 		{"503", provider.Result{Status: 503, Written: true}, dispatch.ClassRetry},
 		{"500", provider.Result{Status: 500, Written: true}, dispatch.ClassRetry},
 		{"429", provider.Result{Status: 429, Written: true, RetryAfter: 2 * time.Second}, dispatch.ClassRetry},
+		{"408 request timeout", provider.Result{Status: 408, Written: true}, dispatch.ClassRetry},
 		{"409 in progress", provider.Result{Status: 409, Written: true, Code: "in_progress"}, dispatch.ClassRetryAmbiguous},
 		{"400", provider.Result{Status: 400, Written: true, Code: "bad_request"}, dispatch.ClassRejected},
 		{"422 recipient", provider.Result{Status: 422, Written: true, Code: "invalid_recipient"}, dispatch.ClassRejected},

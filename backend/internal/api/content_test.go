@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -519,5 +520,60 @@ func TestGenerateContentForTheSampleBrief(t *testing.T) {
 	}
 	if n := contentVersions(t, d, id); n != 2 {
 		t.Fatalf("%d versions; the LLM's first version must stay", n)
+	}
+}
+
+// fieldCodes are the field error codes of an event's data.
+func fieldCodes(data map[string]any) []string {
+	var out []string
+	errs, _ := data["errors"].([]any)
+	for _, e := range errs {
+		if m, ok := e.(map[string]any); ok {
+			code, _ := m["code"].(string)
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+// R8c, R10b, R27c, D21: the limit and variable scenarios of the mock run
+// through the real repair loop. A too long SMS once is thrown away and
+// written again; an always too long SMS or an unknown variable ends as
+// LLM_OUTPUT_INVALID with the field error. Nothing invalid is saved.
+func TestContentScenariosForLimitsAndVariables(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := start(t, d)
+
+	id := s.withSegment(sampleBrief + " [mock:sms_too_long_once]")
+	_, ev := s.streamContent(id, `"2"`)
+	if end := last(t, ev); end.name != "result" {
+		t.Fatalf("sms_too_long_once ended with %s %v", end.name, end.data)
+	}
+	var discarded []string
+	for _, e := range ev {
+		if e.name == "draft_discarded" {
+			discarded = append(discarded, fieldCodes(e.data)...)
+		}
+	}
+	if count(ev, "draft_discarded") != 1 || !slices.Contains(discarded, "SMS_TOO_LONG") {
+		t.Fatalf("sms_too_long_once: discarded %d drafts with %v", count(ev, "draft_discarded"), discarded)
+	}
+	if n := contentVersions(t, d, id); n != 1 {
+		t.Fatalf("sms_too_long_once: %d versions", n)
+	}
+
+	for _, c := range []struct{ scenario, code string }{{"sms_too_long", "SMS_TOO_LONG"}, {"unknown_variable", "UNKNOWN_VARIABLE"}} {
+		id := s.withSegment(sampleBrief + " [mock:" + c.scenario + "]")
+		_, ev := s.streamContent(id, `"2"`)
+		end := last(t, ev)
+		if end.name != "error" || end.data["code"] != "LLM_OUTPUT_INVALID" || !slices.Contains(fieldCodes(end.data), c.code) {
+			t.Fatalf("%s ended with %s %v", c.scenario, end.name, end.data)
+		}
+		if count(ev, "draft_discarded") != 3 {
+			t.Fatalf("%s: %d drafts discarded, want the first answer and two repairs", c.scenario, count(ev, "draft_discarded"))
+		}
+		if n := contentVersions(t, d, id); n != 0 {
+			t.Fatalf("%s: %d versions saved", c.scenario, n)
+		}
 	}
 }

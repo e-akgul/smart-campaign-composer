@@ -398,3 +398,23 @@ func TestMeta(t *testing.T) {
 		t.Fatalf("meta lacks cities or fields: %s", m.raw)
 	}
 }
+
+// D15, R10g: a link written with an upper-case scheme is stored in the form
+// the database accepts; a link with template braces is refused, because it
+// would reach the e-mail with {{ in it.
+func TestCTALinkForms(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := start(t, d)
+	r := s.do("POST", "/api/campaigns", `{"brief":"`+sampleBrief+`","cta_url":"HTTPS://Shop.example.com/Sepet"}`, nil)
+	if r.status != 201 || r.body["cta_url"] != "https://Shop.example.com/Sepet" {
+		t.Fatalf("upper-case scheme: %d %s", r.status, r.raw)
+	}
+	id, _ := r.body["id"].(string)
+	expectCode(t, s.do("POST", "/api/campaigns", `{"brief":"`+sampleBrief+`","cta_url":"https://shop.example.com/?u={{first_name}}"}`, nil),
+		422, "CTA_URL_INVALID")
+	expectCode(t, s.do("PATCH", "/api/campaigns/"+id, `{"cta_url":"https://shop.example.com/{x}"}`, map[string]string{"If-Match": `"1"`}),
+		422, "CTA_URL_INVALID")
+	if r := s.do("PATCH", "/api/campaigns/"+id, `{"cta_url":"Https://shop.example.com/yeni"}`, map[string]string{"If-Match": `"1"`}); r.status != 200 || r.body["cta_url"] != "https://shop.example.com/yeni" {
+		t.Fatalf("patch with a mixed-case scheme: %d %s", r.status, r.raw)
+	}
+}

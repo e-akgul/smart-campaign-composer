@@ -8,6 +8,8 @@
 -- duplicate_addresses  accepted messages beyond one per address (must be 0)
 -- double_accepts       keys the provider accepted more than once (must be 0)
 -- requests, attempts   requests the provider logged; attempts the worker recorded
+--                      that reached it: an HTTP answer, or written and unanswered
+--                      (a refused connection is an attempt the provider never saw)
 -- rate_limited         the provider's own "too fast" 429s (must be 0)
 -- fault_429            the provider's injected 429s (expected, shown apart)
 -- peak                 most requests of the channel in any 1 s window while the
@@ -36,7 +38,8 @@ WITH c AS (
         GROUP BY channel, key HAVING count(*) > 1) k
     GROUP BY channel
 ), att AS (
-    SELECT a.channel, count(*) AS attempts FROM send_attempts a JOIN c ON c.id = a.campaign_id GROUP BY a.channel
+    SELECT a.channel, count(*) FILTER (WHERE a.http_status IS NOT NULL OR a.outcome = 'ambiguous') AS attempts
+    FROM send_attempts a JOIN c ON c.id = a.campaign_id GROUP BY a.channel
 ), peak AS (
     SELECT channel, max(n) AS peak FROM (
         SELECT l.channel, count(*) OVER (PARTITION BY l.channel ORDER BY l.received_at

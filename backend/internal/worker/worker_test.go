@@ -86,7 +86,7 @@ func check(t *testing.T, d *testdb.DB, id string) []testkit.ChannelCheck {
 	return cs
 }
 
-// R17f: N failures, refused or not, then success: sent after N+1 attempts,
+// R17f: N 5xx failures, then success: sent after N+1 attempts,
 // every attempt recorded.
 func TestRetryUntilSent(t *testing.T) {
 	d := testdb.Seeded(t)
@@ -338,4 +338,46 @@ func TestRejectionIsNotRetried(t *testing.T) {
 		t.Fatalf("%d rejections recorded for %d messages", n, total)
 	}
 	check(t, d, id)
+}
+
+// D24, D4: a refused connection is an attempt the provider never saw. The
+// check compares the provider's requests with the attempts that reached it,
+// so a send through a short provider outage still passes.
+func TestSendCheckCountsOnlyAttemptsThatReachedTheProvider(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(nil), Dispatch: fast})
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
+	if st := waitDone(t, d, id, 30*time.Second); st != "completed" {
+		t.Fatalf("status %s", st)
+	}
+	// A refused attempt as the worker records it: no HTTP status, retryable.
+	if _, err := d.Admin.Exec(context.Background(), `INSERT INTO send_attempts
+		(message_id, attempt, campaign_id, channel, started_at, latency_ms, http_status, outcome)
+		SELECT id, 2, campaign_id, channel, clock.app_now(), 1, NULL, 'retryable'
+		FROM messages WHERE campaign_id = $1 ORDER BY id LIMIT 1`, id); err != nil {
+		t.Fatal(err)
+	}
+	check(t, d, id)
+}
+
+// Y25, R8f, D15: the SMS footer frozen at approval goes out at the end of
+// every SMS and counts toward its 160.
+func TestTheApprovedFooterGoesOut(t *testing.T) {
+	d := testdb.Seeded(t)
+	footer := "RET yazip 4545e gonder"
+	s := testkit.StartFullStack(t, d, testkit.FullOptions{Options: testkit.Options{SMSFooter: footer}, Provider: scripted(nil), Dispatch: fast})
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms"}, testkit.SampleRule)
+	if st := waitDone(t, d, id, 30*time.Second); st != "completed" {
+		t.Fatalf("status %s", st)
+	}
+	check(t, d, id)
+	if n := count(t, d, `SELECT count(*) FROM campaigns WHERE id = $1 AND approved_sms_footer = $2`, id, footer); n != 1 {
+		t.Fatal("the approval did not freeze the footer")
+	}
+	total := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1`, id)
+	if n := count(t, d, `SELECT count(*) FROM mock_provider.reservations r JOIN messages m ON m.id::text = r.key
+		WHERE m.campaign_id = $1 AND r.status = 'accepted'
+		AND right(r.payload->>'text', $3) = $2 AND char_length(r.payload->>'text') <= 160`, id, "\n"+footer, len(footer)+1); n != total || total == 0 {
+		t.Fatalf("%d of %d SMS end with the footer within 160", n, total)
+	}
 }

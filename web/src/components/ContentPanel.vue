@@ -26,6 +26,9 @@ const disabled = computed(
   () => props.busy || running.value || !hasSegment.value || store.generating || store.detail?.generation.in_progress === true,
 )
 const lastDiscard = computed(() => run.value.discarded.at(-1) ?? null)
+// R25c: without content the person can write it; the server checks it like
+// the model's (R11b).
+const writing = ref(false)
 
 const elapsed = ref(0)
 let timer: ReturnType<typeof setInterval> | undefined
@@ -67,6 +70,15 @@ async function generate() {
         @click="generate"
       >
         {{ saved ? 'İçeriği yeniden üret' : 'İçeriği üret' }}
+      </button>
+      <button
+        v-if="!saved && !running && hasSegment && !writing"
+        type="button"
+        :disabled="disabled"
+        data-test="write-content"
+        @click="writing = true"
+      >
+        İçeriği elle yaz
       </button>
       <span
         v-if="!hasSegment"
@@ -123,6 +135,13 @@ async function generate() {
         @retry="retry"
       />
     </div>
+
+    <ContentEditor
+      v-if="writing && !saved && !running"
+      :saved="null"
+      :env="store.detail?.content_env ?? null"
+      :disabled="disabled"
+    />
 
     <template v-if="saved && !running">
       <p

@@ -57,7 +57,7 @@ func Classify(r provider.Result) Outcome {
 		o.Class = ClassRetryAmbiguous
 	case r.Status == 409:
 		o.Class = ClassRetryAmbiguous
-	case r.Status == 429 || r.Status >= 500:
+	case r.Status == 408 || r.Status == 429 || r.Status >= 500:
 		o.Class = ClassRetry
 	case r.Status == 422 && r.Code == "payload_mismatch":
 		o.Class = ClassPayloadMismatch

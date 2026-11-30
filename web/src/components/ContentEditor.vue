@@ -7,16 +7,19 @@ import { useCampaignStore } from '../stores/campaign'
 import { fieldLength, normalizeText, smsInfo } from '../text/count'
 import ErrorBanner from './ErrorBanner.vue'
 
-// Edits the three texts (R11). The counters measure like the server: the
-// text as it is stored, the audience's longest values and the SMS footer
-// included, the body at least as written (Y4, shared vectors); the server
-// checks again on save.
-const props = withDefaults(defineProps<{ saved: ContentVersion; env: ContentEnv | null; disabled?: boolean }>(), {
+// Edits the three texts (R11), or writes them from scratch when there is no
+// content yet (R25c: the model could not write it). The counters measure
+// like the server: the text as it is stored, the audience's longest values
+// and the SMS footer included, the body at least as written (Y4, shared
+// vectors); the server checks again on save.
+const props = withDefaults(defineProps<{ saved: ContentVersion | null; env: ContentEnv | null; disabled?: boolean }>(), {
   disabled: false,
 })
 const store = useCampaignStore()
 
-const draft = ref<ContentTexts>({ ...props.saved.content })
+const empty: ContentTexts = { sms_text: '', email_subject: '', email_body: '' }
+const start = props.saved?.content ?? empty
+const draft = ref<ContentTexts>({ ...start })
 const saving = ref(false)
 const error = ref<ApiError | null>(null)
 const help = 'Kişiselleştirme: {{first_name}}, {{last_name}}, {{city}}. Sayaçlar kitledeki en uzun değerlerle ve SMS altbilgisiyle en kötü durumu gösterir.'
@@ -34,9 +37,9 @@ const sms = computed(() => {
 const over = computed(() => smsLen.value > 160 || subjectLen.value > 80 || bodyLen.value > 5000)
 const changed = computed(
   () =>
-    draft.value.sms_text !== props.saved.content.sms_text ||
-    draft.value.email_subject !== props.saved.content.email_subject ||
-    draft.value.email_body !== props.saved.content.email_body,
+    draft.value.sms_text !== start.sms_text ||
+    draft.value.email_subject !== start.email_subject ||
+    draft.value.email_body !== start.email_body,
 )
 
 async function save() {

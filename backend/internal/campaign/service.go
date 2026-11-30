@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -401,8 +402,12 @@ func checkCTA(in *string) (*string, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || textx.Len(v) > 500 {
-		return nil, apperr.New(apperr.CTAURLInvalid, "the CTA link must be an https URL")
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || textx.Len(v) > 500 ||
+		strings.ContainsAny(v, "{}") {
+		return nil, apperr.New(apperr.CTAURLInvalid, "the CTA link must be an https URL without braces")
 	}
+	// url.Parse reads the scheme in any case and gives it in lower case;
+	// the stored link starts the way the database expects (https://).
+	v = u.Scheme + v[len(u.Scheme):]
 	return &v, nil
 }

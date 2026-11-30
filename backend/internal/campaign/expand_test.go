@@ -244,3 +244,26 @@ func TestFinalizerWaitsForTheExpansion(t *testing.T) {
 		t.Fatalf("finalized %v: %v", done, err)
 	}
 }
+
+// D5, D24: the count shown before the send and the audience the send
+// freezes come from one condition: they agree for every kind of rule.
+func TestFrozenAudienceMatchesTheCount(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := testkit.StartStack(t, d.App, testkit.Options{})
+	for _, rule := range []string{
+		testkit.SampleRule,
+		`{"conditions":[{"field":"language","op":"in","values":["tr"]},{"field":"purchase_count","op":"gte","value":1,"window_days":180}]}`,
+		`{"conditions":[{"field":"language","op":"in","values":["tr","en"]}]}`,
+		`{"conditions":[{"field":"city","op":"in","values":["ankara","izmir"]},{"field":"purchase_count","op":"eq","value":0,"window_days":90}]}`,
+	} {
+		id := testkit.AcceptedSend(t, s, []string{"sms", "email"}, rule)
+		for _, ch := range []string{"sms", "email"} {
+			counted := count(t, d, `SELECT (sv.counts -> $2 ->> 'reachable')::int FROM campaigns c
+				JOIN segment_versions sv ON sv.id = c.approved_segment_version_id WHERE c.id = $1`, id, ch)
+			frozen := count(t, d, `SELECT cardinality(user_ids) FROM send_audiences WHERE campaign_id = $1 AND channel = $2`, id, ch)
+			if counted != frozen || counted == 0 {
+				t.Errorf("%s %s: counted %d, frozen %d", rule, ch, counted, frozen)
+			}
+		}
+	}
+}

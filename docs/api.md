@@ -59,7 +59,7 @@ Arayüzün sunucudan öğrendikleri: etkin LLM sağlayıcısı ve istenen model 
 
 ### `POST /api/campaigns`
 
-Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir (D15).
+Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir; şema büyük harfle yazılmışsa küçük harfle saklanır, süslü parantez içeremez (D15).
 
 ```sh
 curl -sS -X POST "$BASE/api/campaigns" -H 'Content-Type: application/json' \
@@ -158,7 +158,7 @@ Hatalarda kampanya değişmez ve kira bırakılır:
 | Model reddetti | 422 `LLM_REFUSED`, `params.category` |
 | Geçici hatalar sürdü | 503 `LLM_UNAVAILABLE` |
 | Çağrı zaman aşımları (30 sn) retry'ları da tüketti ya da adım (100 sn) süresi doldu | 504 `LLM_TIMEOUT` |
-| İstek reddedildi (400, 403, 404) ya da anahtar geçersiz (401) | 502 `LLM_REQUEST_REJECTED`, `LLM_AUTH_FAILED`; retry yok, mock'a geçilmez |
+| İstek reddedildi (400, 402, 403, 404 ve diğer kalıcı durumlar) ya da anahtar geçersiz (401) | 502 `LLM_REQUEST_REJECTED`, `LLM_AUTH_FAILED`; retry yok, mock'a geçilmez |
 
 Örnek: model şehir değerine SQL koyarsa değer yalnızca veridir; doğrulayıcı onu reddeder, SQL'e hiç ulaşmaz (R30a). Mock'ta `[mock:sql_injection]` yönergesiyle:
 
@@ -276,7 +276,7 @@ Onaylı kampanyanın gönderimini başlatır (R14a; `If-Match` gerekli, gövde `
 { "id": "…", "status": "sending", "version": 5, "send_started_at": "…", "queued": { "sms": 192, "email": 215 } }
 ```
 
-- Yanıt `202`; `queued` kanal başına dondurulan kişi, yani oluşacak mesaj sayısıdır. Yanıt küçüktür ve kitleyle büyümez: bütün seed'e (5.000 kişi, 7.035 mesaj) gönder birkaç milisaniye sürer. R14a'nın 500 ms sınırını hem `make test` hem api-smoke ölçer (D24). Arayüz ardından kampanyayı okur. Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
+- Yanıt `202`; `queued` kanal başına dondurulan kişi, yani oluşacak mesaj sayısıdır. Yanıt küçüktür ve kitleyle büyümez: bütün seed'e (5.000 kişi, 7.035 mesaj) gönder api-smoke'ta 13–21 ms ölçüldü (yerel ve CI). R14a'nın 500 ms sınırını hem `make test` hem api-smoke ölçer (D24). Arayüz ardından kampanyayı okur. Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir; başka bir anahtarla ikinci gönder 409 `INVALID_TRANSITION` alır.
 - Onaydan sonra herkesin izni kalktıysa hiçbir mesaj kuyruğa alınmaz: 409 `AUDIENCE_EMPTY`, kampanya onaylı kalır (R4e).
 - Onaysız kampanya 409 `INVALID_TRANSITION`; eski sürüm 409 `VERSION_CONFLICT`; üretim sürerken 409 `GENERATION_IN_PROGRESS`.
 - Mesajları worker gönderir: kanal başına saniyede en fazla `send_rate_per_second` istek, tekrar denemeler dahil (D2, D4). İzni gönderim sırasında kalkan alıcı atlanır (R6c).
@@ -348,7 +348,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `LLM_REFUSED` | 422 | Model isteği reddetti; `params.category` |
 | `LLM_UNAVAILABLE` | 503 | LLM API'si geçici hatalarla yanıt vermedi (408, 409, 429, 5xx, bağlantı) |
 | `LLM_TIMEOUT` | 504 | Çağrının ya da adımın süresi doldu |
-| `LLM_REQUEST_REJECTED` | 502 | LLM API'si isteği reddetti (400, 403, 404); yeniden denenmez |
+| `LLM_REQUEST_REJECTED` | 502 | LLM API'si isteği reddetti (400, 402, 403, 404 ve diğer kalıcı durumlar); yeniden denenmez |
 | `LLM_AUTH_FAILED` | 502 | LLM API anahtarı geçersiz (401); yeniden denenmez |
 | `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
 | `SEGMENT_REQUIRED` | 409 | Önce kitle gerekir: içerik üretimi, elle içerik, önizleme ve onay için |
