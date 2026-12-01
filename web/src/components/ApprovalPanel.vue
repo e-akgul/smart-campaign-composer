@@ -70,9 +70,16 @@ async function approve() {
   >
     <h2>Onay</h2>
     <template v-if="d.status === 'draft' && readiness">
+      <p
+        class="help"
+        data-test="approval-intro"
+      >
+        Onay, kaydedilmiş metni ve kitle kuralını kilitler. Sonra hemen gönderebilir ya da ileri bir saate planlayabilirsiniz.
+      </p>
       <ul
         v-if="blockers.length"
         class="blockers"
+        role="list"
         data-test="blockers"
       >
         <li
@@ -95,7 +102,7 @@ async function approve() {
         class="acks"
         data-test="ack-list"
       >
-        <p>Onaylamadan önce her uyarıyı tek tek kabul edin:</p>
+        <p>Onaylamadan önce her uyarıyı okuyup tek tek kabul edin:</p>
         <label
           v-for="w in warnings"
           :key="w.id"
@@ -109,7 +116,7 @@ async function approve() {
           {{ text(w) }}
         </label>
         <label class="note">
-          Gerekçe
+          Neden yine de onaylıyorsunuz? (zorunlu, onay kaydında saklanır)
           <textarea
             v-model="note"
             rows="2"
@@ -126,6 +133,7 @@ async function approve() {
       <div>
         <button
           type="button"
+          class="primary"
           :disabled="!canApprove"
           data-test="approve"
           @click="approve"
@@ -160,7 +168,7 @@ async function approve() {
         Gerekçe: {{ d.approval.note }}
       </p>
       <p class="muted">
-        Bir düzenleme onayı kaldırır; gönderim için yeniden onay gerekir.
+        Metni ya da kitleyi değiştirirseniz onay kalkar; göndermek için yeniden onaylamanız gerekir.
       </p>
       <!-- R13: what goes out is the approved text; while the editor shows
            another, unsaved one, the send waits. -->
@@ -171,39 +179,58 @@ async function approve() {
       >
         İçerikte kaydedilmemiş değişiklik var. Gönderilecek olan onaylanan metindir: değişikliği kaydedin (onay kalkar) ya da geri alın.
       </p>
-      <SendDialog
-        v-if="d.status === 'approved'"
-        :busy="props.busy || store.contentDirty"
-      />
-      <SchedulePanel :busy="props.busy" />
+      <div class="choices">
+        <SendDialog
+          v-if="d.status === 'approved'"
+          :busy="props.busy || store.contentDirty"
+        />
+        <SchedulePanel :busy="props.busy" />
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.card {
-  background: #fff;
-  border: 1px solid #e4e7eb;
-  border-radius: 8px;
-  padding: 1rem 1.2rem;
-  margin: 1rem 0;
-  display: grid;
-  gap: 0.7rem;
-}
-.card h2 {
-  margin: 0;
-  font-size: 1.1rem;
-}
+/* What still blocks approval: a to-do list, not an error. */
 .blockers {
+  list-style: none;
   margin: 0;
-  color: #ab091e;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.blockers > li {
+  position: relative;
+  padding-left: 1.6rem;
+}
+.blockers > li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.2rem;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: var(--sunken);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: flex-start;
+}
+/* An open question (send or plan) takes the whole row. */
+.choices > :has(.dialog),
+.choices > :has(.form) {
+  flex-basis: 100%;
 }
 .acks {
   display: grid;
   gap: 0.4rem;
   padding: 0.6rem 0.8rem;
-  background: #fffbea;
-  border: 1px solid #f0d27a;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
   border-radius: 6px;
 }
 .acks p {
@@ -216,12 +243,12 @@ async function approve() {
 }
 .count {
   justify-self: end;
-  color: #616e7c;
+  color: var(--muted);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 .count.over {
-  color: #ab091e;
+  color: var(--bad);
   font-weight: 600;
 }
 textarea {
@@ -232,7 +259,7 @@ p {
   margin: 0;
 }
 .muted {
-  color: #616e7c;
+  color: var(--muted);
   font-size: 0.85rem;
 }
 </style>

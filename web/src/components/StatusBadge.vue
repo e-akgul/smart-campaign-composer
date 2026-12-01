@@ -2,6 +2,7 @@
 import type { CampaignStatus } from '../api/types'
 import { statusLabels } from '../i18n/tr'
 
+// The status as a coloured pill: the colour is the state's meaning (D29).
 defineProps<{ status: CampaignStatus }>()
 </script>
 
@@ -16,31 +17,42 @@ defineProps<{ status: CampaignStatus }>()
 
 <style scoped>
 .status {
-  display: inline-block;
-  font-size: 0.8rem;
-  padding: 0.15rem 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.18rem 0.6rem;
   border-radius: 999px;
-  background: #e4e7eb;
-  color: #323f4b;
+  white-space: nowrap;
+  background: var(--sunken);
+  color: var(--muted);
+}
+.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .approved {
-  background: #e3f8ff;
-  color: #035388;
+  background: var(--info-soft);
+  color: var(--info);
 }
 .scheduled {
-  background: #eae2f8;
-  color: #44056e;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .sending {
-  background: #fffbea;
-  color: #8d2b0b;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .completed {
-  background: #e3f9e5;
-  color: #05400a;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .completed_with_failures {
-  background: #ffe3e3;
-  color: #610316;
+  background: var(--bad-soft);
+  color: var(--bad);
 }
 </style>

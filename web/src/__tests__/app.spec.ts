@@ -23,7 +23,7 @@ describe('App', () => {
   it('shows the campaign list and the active LLM provider (R28g)', async () => {
     const wrapper = await render('/')
     expect(wrapper.find('h1').text()).toBe('Kampanyalar')
-    expect(wrapper.find('[data-test="provider"]').text()).toBe('LLM: Mock LLM')
+    expect(wrapper.find('[data-test="provider"]').text()).toBe('Deneme modeli')
   })
 
   it('renders NotFound for unknown routes', async () => {

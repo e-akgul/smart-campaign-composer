@@ -245,7 +245,7 @@ func (a *API) createCampaign(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, next, err := a.campaigns.List(r.Context(), limit, r.URL.Query().Get("cursor"))
+	items, next, err := a.campaigns.List(r.Context(), limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("status"))
 	if err != nil {
 		a.fail(w, r, err)
 		return

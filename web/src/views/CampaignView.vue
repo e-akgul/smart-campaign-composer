@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
 import ApprovalPanel from '../components/ApprovalPanel.vue'
 import BriefEditor from '../components/BriefEditor.vue'
+import CampaignSummary from '../components/CampaignSummary.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
@@ -12,9 +13,12 @@ import LLMCallsPanel from '../components/LLMCallsPanel.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
 import SendDashboard from '../components/SendDashboard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import StepRail from '../components/StepRail.vue'
+import { channelLabels, istanbulTime } from '../i18n/tr'
 import { useCampaignStore, type CampaignChanges } from '../stores/campaign'
 import { useMetaStore } from '../stores/meta'
 import { countRunes, trimSpace } from '../text/count'
+import { campaignTitle } from '../text/title'
 
 const props = defineProps<{ id: string }>()
 const store = useCampaignStore()
@@ -47,6 +51,14 @@ watch(
 const started = computed(() => ['sending', 'completed', 'completed_with_failures'].includes(store.detail?.status ?? ''))
 const scheduled = computed(() => store.detail?.status === 'scheduled')
 const locked = computed(() => started.value || scheduled.value)
+// The model is working on this campaign, here or in another tab.
+const working = computed(
+  () =>
+    store.generating ||
+    store.content.status === 'waiting' ||
+    store.content.status === 'streaming' ||
+    store.detail?.generation.in_progress === true,
+)
 
 const briefValid = computed(() => {
   const n = countRunes(trimSpace(draftBrief.value))
@@ -72,6 +84,13 @@ function startBrief() {
   editingBrief.value = true
 }
 
+// The audience could not be read from the brief: open the brief where it is.
+function editBriefFromError() {
+  if (!editingBrief.value) startBrief()
+  void nextTick(() => document.getElementById('brief')?.focus())
+  document.getElementById('step-brief')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
 async function saveBrief() {
   if (await save({ brief: draftBrief.value })) editingBrief.value = false
 }
@@ -79,6 +98,21 @@ async function saveBrief() {
 async function saveChannels(next: ChannelName[]) {
   channels.value = [...next]
   if (!(await save({ channels: next })) && store.detail) channels.value = [...store.detail.channels]
+}
+
+// The banner's cancel: the same action as the approval panel's, so a person
+// who wants to edit finds it where the lock is explained (D28, D29).
+async function cancelPlan() {
+  saving.value = true
+  try {
+    await store.unschedule()
+    saveError.value = null
+  } catch (e) {
+    saveError.value = toApiError(e)
+    if (saveError.value.status === 409) await store.refresh()
+  } finally {
+    saving.value = false
+  }
 }
 
 async function reload() {
@@ -89,7 +123,10 @@ async function reload() {
 
 <template>
   <main class="page">
-    <RouterLink to="/">
+    <RouterLink
+      to="/"
+      class="crumb"
+    >
       ← Kampanyalar
     </RouterLink>
     <ErrorBanner
@@ -102,18 +139,45 @@ async function reload() {
     </p>
 
     <template v-if="store.detail">
-      <div class="title">
-        <h1>Kampanya</h1>
-        <StatusBadge :status="store.detail.status" />
-        <span class="version">sürüm {{ store.detail.version }}</span>
-      </div>
-      <p
-        v-if="scheduled"
+      <header class="head">
+        <h1 data-test="campaign-title">
+          {{ campaignTitle(store.detail.brief) }}
+        </h1>
+        <div class="meta">
+          <StatusBadge :status="store.detail.status" />
+          <span>{{ store.detail.channels.map((c) => channelLabels[c]).join(' + ') }}</span>
+          <span class="num">Oluşturuldu {{ istanbulTime(store.detail.created_at) }}</span>
+          <span class="version num">sürüm {{ store.detail.version }}</span>
+        </div>
+      </header>
+      <div
+        v-if="scheduled && store.detail.schedule"
         class="locked-note"
         data-test="scheduled-lock"
       >
-        Kampanya planlandı; düzenlemek için önce planı iptal edin.
-      </p>
+        <span>
+          Gönderim <strong>{{ istanbulTime(store.detail.schedule.send_at) }}</strong> (İstanbul saati) için planlandı.
+          Düzenlemek için önce planı iptal edin.
+        </span>
+        <button
+          type="button"
+          :disabled="saving"
+          data-test="banner-cancel-schedule"
+          @click="cancelPlan"
+        >
+          Planı iptal et
+        </button>
+      </div>
+
+      <StepRail :campaign="store.detail" />
+      <CampaignSummary
+        v-if="!started"
+        class="next-narrow"
+        compact
+        :campaign="store.detail"
+        :dirty="store.contentDirty"
+        :working="working"
+      />
 
       <ErrorBanner
         :error="saveError"
@@ -121,106 +185,196 @@ async function reload() {
         @retry="reload"
       />
 
-      <section class="card">
-        <h2>Brief</h2>
-        <template v-if="!editingBrief">
-          <p
-            class="brief"
-            data-test="brief"
-          >
-            {{ store.detail.brief }}
-          </p>
-          <div>
-            <button
-              type="button"
-              :disabled="saving || locked"
-              data-test="edit-brief"
-              @click="startBrief"
-            >
-              Brief'i düzenle
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <BriefEditor
-            v-model="draftBrief"
-            :disabled="saving"
+      <div
+        class="work"
+        :class="{ wide: started }"
+      >
+        <div class="col">
+          <!-- D29: once the send has started the dashboard is the page; the
+               setup folds into a summary that can be opened. -->
+          <SendDashboard
+            v-if="started"
+            id="step-send"
+            :key="store.detail.id"
           />
-          <div class="actions">
-            <button
-              type="button"
-              :disabled="saving || !briefValid"
-              @click="saveBrief"
+          <component
+            :is="started ? 'details' : 'div'"
+            class="setup"
+            :class="{ folded: started }"
+            :data-test="started ? 'setup' : undefined"
+          >
+            <summary v-if="started">
+              <span class="setup-title">Kurulum</span>
+              <span class="muted">Brief, kitle ve onaylanan içerik; gönderim başladığı için düzenlenemez.</span>
+            </summary>
+            <section
+              id="step-brief"
+              class="card"
             >
-              Kaydet
-            </button>
-            <button
-              type="button"
-              :disabled="saving"
-              @click="editingBrief = false"
-            >
-              Vazgeç
-            </button>
-          </div>
-        </template>
-        <ChannelToggles
-          v-model="channels"
-          :disabled="saving || locked"
-          @update:model-value="saveChannels"
-        />
-        <p
-          v-if="store.detail.cta_url"
-          class="cta"
-        >
-          Kampanya bağlantısı: {{ store.detail.cta_url }}
-        </p>
-      </section>
+              <div class="card-head">
+                <h2>Brief</h2>
+                <span class="spacer" />
+                <button
+                  v-if="!editingBrief"
+                  type="button"
+                  class="quiet"
+                  :disabled="saving || locked"
+                  data-test="edit-brief"
+                  @click="startBrief"
+                >
+                  Brief'i düzenle
+                </button>
+              </div>
+              <template v-if="!editingBrief">
+                <p
+                  class="brief"
+                  data-test="brief"
+                >
+                  {{ store.detail.brief }}
+                </p>
+              </template>
+              <template v-else>
+                <BriefEditor
+                  v-model="draftBrief"
+                  :disabled="saving"
+                />
+                <div class="actions">
+                  <button
+                    type="button"
+                    class="primary"
+                    :disabled="saving || !briefValid"
+                    @click="saveBrief"
+                  >
+                    Kaydet
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="saving"
+                    @click="editingBrief = false"
+                  >
+                    Vazgeç
+                  </button>
+                </div>
+              </template>
+              <ChannelToggles
+                v-model="channels"
+                :disabled="saving || locked"
+                @update:model-value="saveChannels"
+              />
+              <p
+                v-if="store.detail.cta_url"
+                class="cta"
+              >
+                Kampanya bağlantısı: {{ store.detail.cta_url }}
+              </p>
+            </section>
 
-      <SegmentPanel
-        :busy="saving || locked"
-        @apply-channels="saveChannels"
-      />
-      <ContentPanel :busy="saving || locked" />
-      <LLMCallsPanel :key="`llm-${store.detail.id}`" />
-      <ApprovalPanel
-        v-if="!started"
-        :busy="saving"
-      />
-      <SendDashboard
-        v-if="started"
-        :key="store.detail.id"
-      />
+            <SegmentPanel
+              id="step-audience"
+              :busy="saving || locked"
+              @apply-channels="saveChannels"
+              @edit-brief="editBriefFromError"
+            />
+            <ContentPanel
+              id="step-content"
+              :busy="saving || locked"
+            />
+            <LLMCallsPanel :key="`llm-${store.detail.id}`" />
+          </component>
+          <ApprovalPanel
+            v-if="!started"
+            id="step-approval"
+            :busy="saving"
+          />
+        </div>
+        <CampaignSummary
+          v-if="!started"
+          class="side"
+          :campaign="store.detail"
+          :dirty="store.contentDirty"
+          :working="working"
+        />
+      </div>
     </template>
   </main>
 </template>
 
 <style scoped>
-.title {
+.head {
+  display: grid;
+  gap: 0.5rem;
+}
+.head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.8rem;
+  gap: 0.4rem 0.9rem;
+  color: var(--muted);
+  font-size: 0.88rem;
 }
 .locked-note {
-  margin: 0.4rem 0 0;
-  color: #44056e;
-}
-.version {
-  color: #7b8794;
-  font-size: 0.85rem;
-}
-.card {
-  background: #fff;
-  border: 1px solid #e4e7eb;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 0.9rem;
   border-radius: 8px;
-  padding: 1rem 1.2rem;
-  margin: 1rem 0;
-  display: grid;
-  gap: 0.8rem;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+  color: var(--fg);
 }
-.card h2 {
-  margin: 0;
-  font-size: 1.1rem;
+.work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  gap: 1.1rem;
+  align-items: start;
+}
+.work.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.col,
+.setup {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.side {
+  position: sticky;
+  top: 1rem;
+}
+p.next-narrow {
+  display: none;
+}
+.setup.folded {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.1rem;
+}
+.setup.folded[open] {
+  background: var(--sunken);
+}
+.setup summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.8rem;
+  align-items: baseline;
+}
+.setup-title {
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 .brief {
   margin: 0;
@@ -234,7 +388,25 @@ async function reload() {
 }
 .cta {
   margin: 0;
-  color: #52606d;
+  color: var(--muted);
   overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* On a narrow screen the side column gives way to a one-line next step
+     under the step rail; the funnel carries the reach. */
+  .side {
+    display: none;
+  }
+  p.next-narrow {
+    display: flex;
+  }
+}
+@media (max-width: 640px) {
+  .head h1 {
+    font-size: 1.3rem;
+  }
 }
 </style>

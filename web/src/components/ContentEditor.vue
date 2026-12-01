@@ -6,6 +6,7 @@ import type { ContentEnv, ContentTexts, ContentVersion } from '../api/types'
 import { useCampaignStore } from '../stores/campaign'
 import { fieldLength, normalizeText, smsInfo } from '../text/count'
 import ErrorBanner from './ErrorBanner.vue'
+import LiveDraft from './LiveDraft.vue'
 
 // Edits the three texts (R11), or writes them from scratch when there is no
 // content yet (R25c: the model could not write it). The counters measure
@@ -22,7 +23,6 @@ const start = props.saved?.content ?? empty
 const draft = ref<ContentTexts>({ ...start })
 const saving = ref(false)
 const error = ref<ApiError | null>(null)
-const help = 'Kişiselleştirme: {{first_name}}, {{last_name}}, {{city}}. Sayaçlar kitledeki en uzun değerlerle ve SMS altbilgisiyle en kötü durumu gösterir.'
 
 const vars = computed(() => props.env?.variables ?? [])
 const footer = computed(() => props.env?.sms_footer ?? '')
@@ -44,7 +44,48 @@ const changed = computed(
 
 // R8d: what is left of each limit, or by how much it is exceeded.
 function remaining(length: number, limit: number): string {
-  return length <= limit ? `kalan ${limit - length}` : `${limit} sınırını ${length - limit} aşıyor`
+  return length <= limit ? `${limit - length} karakter kaldı` : `${limit} sınırını ${length - limit} karakter aşıyor`
+}
+
+// R8e in plain Turkish: how many SMS parts the operator sends; information
+// only, the limit stays 160 code points.
+// With a personal field the count is a minimum: a name with ş or ğ can
+// raise it. An empty SMS has no note.
+const smsNote = computed(() => {
+  if (draft.value.sms_text === '') return ''
+  const least = /\{\{/.test(draft.value.sms_text) ? 'en az ' : ''
+  return sms.value.encoding === 'gsm7'
+    ? `Operatörde ${least}${sms.value.parts} parça olarak gider${least ? '; Türkçe harfli adlar sayıyı artırabilir' : ''}.`
+    : `Türkçe harf ya da özel karakter içerdiği için operatörde ${least}${sms.value.parts} parça olarak gider (parça başına 70 karakter). Bilgi içindir; sınır yine 160 karakter.`
+})
+
+// Personal fields are added with a click at the cursor of the field last
+// used; the {{...}} form stays out of the way.
+const fieldNames: Record<string, string> = { first_name: 'Ad', last_name: 'Soyad', city: 'Şehir' }
+const known = computed(() => vars.value.map((v) => v.name))
+type Field = keyof ContentTexts
+const refs: Partial<Record<Field, HTMLInputElement | HTMLTextAreaElement>> = {}
+let lastField: Field = 'sms_text'
+function focused(f: Field) {
+  lastField = f
+}
+function bind(f: Field) {
+  return (el: unknown) => {
+    if (el) refs[f] = el as HTMLInputElement | HTMLTextAreaElement
+  }
+}
+function insert(name: string) {
+  const el = refs[lastField]
+  const token = `{{${name}}}`
+  const value = draft.value[lastField]
+  const at = el?.selectionStart ?? value.length
+  const end = el?.selectionEnd ?? at
+  draft.value[lastField] = value.slice(0, at) + token + value.slice(end)
+  if (el) {
+    el.value = draft.value[lastField]
+    el.focus()
+    el.setSelectionRange(at + token.length, at + token.length)
+  }
 }
 
 // Approval waits for unsaved edits (R8d): they would not be what is approved.
@@ -70,125 +111,221 @@ async function save() {
 
 <template>
   <form
-    class="editor"
+    class="editor compose"
     data-test="content-editor"
     @submit.prevent="save"
   >
-    <label>
-      <span class="head">SMS
-        <span
-          class="count"
-          :class="{ over: smsLen > 160 }"
-          data-test="count-sms_text"
-        >{{ smsLen }} / 160</span>
-      </span>
-      <small
-        class="remaining"
-        :class="{ over: smsLen > 160 }"
-        data-test="remaining-sms_text"
-      >{{ remaining(smsLen, 160) }}</small>
-      <textarea
-        v-model="draft.sms_text"
-        rows="3"
-        :disabled="disabled || saving"
-        data-test="edit-sms_text"
-      />
-      <small
-        class="muted"
-        data-test="sms-info"
-      >{{ sms.encoding === 'gsm7' ? 'GSM-7' : 'UCS-2' }}, {{ sms.parts }} parça (bilgi; sınır her durumda 160 karakter)</small>
-    </label>
-    <label>
-      <span class="head">Konu
-        <span
-          class="count"
-          :class="{ over: subjectLen > 80 }"
-          data-test="count-email_subject"
-        >{{ subjectLen }} / 80</span>
-      </span>
-      <small
-        class="remaining"
-        :class="{ over: subjectLen > 80 }"
-        data-test="remaining-email_subject"
-      >{{ remaining(subjectLen, 80) }}</small>
-      <input
-        v-model="draft.email_subject"
-        :disabled="disabled || saving"
-        data-test="edit-email_subject"
+    <div class="fields">
+      <label class="field">
+        <span class="head">
+          <span class="name">SMS</span>
+          <small
+            class="remaining"
+            :class="{ over: smsLen > 160 }"
+            data-test="remaining-sms_text"
+          >{{ remaining(smsLen, 160) }}</small>
+          <span
+            class="count"
+            :class="{ over: smsLen > 160, near: smsLen <= 160 && smsLen > 160 * 0.9 }"
+            data-test="count-sms_text"
+          >{{ smsLen }} / 160</span>
+        </span>
+        <textarea
+          :ref="bind('sms_text')"
+          v-model="draft.sms_text"
+          rows="3"
+          :disabled="disabled || saving"
+          data-test="edit-sms_text"
+          @focus="focused('sms_text')"
+        />
+        <small
+          v-if="smsNote"
+          class="note"
+          data-test="sms-info"
+        >{{ smsNote }}</small>
+      </label>
+      <label class="field">
+        <span class="head">
+          <span class="name">E-posta konusu</span>
+          <small
+            class="remaining"
+            :class="{ over: subjectLen > 80 }"
+            data-test="remaining-email_subject"
+          >{{ remaining(subjectLen, 80) }}</small>
+          <span
+            class="count"
+            :class="{ over: subjectLen > 80, near: subjectLen <= 80 && subjectLen > 80 * 0.9 }"
+            data-test="count-email_subject"
+          >{{ subjectLen }} / 80</span>
+        </span>
+        <input
+          :ref="bind('email_subject')"
+          v-model="draft.email_subject"
+          :disabled="disabled || saving"
+          data-test="edit-email_subject"
+          @focus="focused('email_subject')"
+        >
+      </label>
+      <label class="field">
+        <span class="head">
+          <span class="name">E-posta gövdesi</span>
+          <small
+            class="remaining"
+            :class="{ over: bodyLen > 5000 }"
+            data-test="remaining-email_body"
+          >{{ remaining(bodyLen, 5000) }}</small>
+          <span
+            class="count"
+            :class="{ over: bodyLen > 5000, near: bodyLen <= 5000 && bodyLen > 5000 * 0.9 }"
+            data-test="count-email_body"
+          >{{ bodyLen }} / 5000</span>
+        </span>
+        <textarea
+          :ref="bind('email_body')"
+          v-model="draft.email_body"
+          rows="8"
+          :disabled="disabled || saving"
+          data-test="edit-email_body"
+          @focus="focused('email_body')"
+        />
+      </label>
+      <div
+        v-if="!disabled && !saving"
+        class="insert"
+        role="group"
+        aria-label="Kişisel alan ekle"
       >
-    </label>
-    <label>
-      <span class="head">Gövde
-        <span
-          class="count"
-          :class="{ over: bodyLen > 5000 }"
-          data-test="count-email_body"
-        >{{ bodyLen }} / 5000</span>
-      </span>
-      <small
-        class="remaining"
-        :class="{ over: bodyLen > 5000 }"
-        data-test="remaining-email_body"
-      >{{ remaining(bodyLen, 5000) }}</small>
-      <textarea
-        v-model="draft.email_body"
-        rows="8"
-        :disabled="disabled || saving"
-        data-test="edit-email_body"
-      />
-    </label>
-    <p class="muted">
-      {{ help }}
-    </p>
-    <ErrorBanner :error="error" />
-    <div>
-      <button
-        type="submit"
-        :disabled="disabled || saving || !changed || over"
-        data-test="save-content"
-      >
-        Değişiklikleri kaydet
-      </button>
+        <span>Kişisel alan ekle:</span>
+        <button
+          v-for="v in known"
+          :key="v"
+          type="button"
+          class="chip"
+          :data-test="`insert-${v}`"
+          @mousedown.prevent
+          @click="insert(v)"
+        >
+          + {{ fieldNames[v] ?? v }}
+        </button>
+      </div>
+      <p class="note">
+        Sayaçlar kitledeki en uzun adla hesaplar; metin herkes için sınırın içinde kalır. Adı olmayan alıcıya "Değerli Müşterimiz" gibi bir yedek yazılır.
+      </p>
+      <ErrorBanner :error="error" />
+      <div class="buttons">
+        <button
+          type="submit"
+          class="primary"
+          :disabled="disabled || saving || !changed || over"
+          data-test="save-content"
+        >
+          Değişiklikleri kaydet
+        </button>
+        <button
+          v-if="changed && !disabled"
+          type="button"
+          class="quiet"
+          data-test="undo-content"
+          @click="draft = { ...start }"
+        >
+          Geri al
+        </button>
+      </div>
     </div>
+    <LiveDraft
+      :draft="draft"
+      :footer="footer"
+      :known="known"
+    />
   </form>
 </template>
 
 <style scoped>
 .editor {
   display: grid;
-  gap: 0.7rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+  gap: 1.1rem;
+  align-items: start;
 }
-label {
+.fields {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+@media (max-width: 760px) {
+  .editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.field {
+  display: grid;
+  gap: 0.3rem;
 }
 .head {
   display: flex;
-  justify-content: space-between;
-  font-weight: 600;
+  align-items: baseline;
+  gap: 0.6rem;
 }
-.count {
-  font-weight: 400;
-  font-size: 0.85rem;
-  color: #616e7c;
-  font-variant-numeric: tabular-nums;
+.name {
+  font-weight: 600;
+  flex: 1;
 }
 .remaining {
   font-size: 0.8rem;
-  color: #616e7c;
+  color: var(--muted);
 }
-.over {
-  color: #ab091e;
+.remaining.over {
+  color: var(--bad);
   font-weight: 600;
 }
-textarea,
-input {
-  font: inherit;
-  padding: 0.4rem;
-}
-.muted {
-  color: #7b8794;
+.note {
   margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.insert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
   font-size: 0.85rem;
+  color: var(--muted);
+}
+.chip {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.count.near {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.count.over {
+  background: var(--bad-soft);
+}
+.over {
+  color: var(--bad);
+  font-weight: 600;
+}
+textarea {
+  resize: vertical;
 }
 </style>

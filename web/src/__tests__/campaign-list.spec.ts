@@ -40,7 +40,7 @@ describe('CampaignListView', () => {
     stubFetch({ '/api/campaigns': { items: [campaign(evil)], next_cursor: '' } })
     const w = await render()
     expect(w.find('img').exists()).toBe(false)
-    expect(w.find('[data-test="campaign"]').text()).toBe(evil)
+    expect(w.find('[data-test="campaign"] .name').text()).toBe(evil)
     expect(w.text()).toContain('Taslak')
   })
 
@@ -48,6 +48,6 @@ describe('CampaignListView', () => {
     stubFetch({})
     const w = await render()
     expect(w.find('[data-test="error"]').text()).toContain('Aranan kayıt bulunamadı.')
-    expect(w.find('button').text()).toBe('Tekrar dene')
+    expect(w.find('[data-test="error"] button').text()).toBe('Tekrar dene')
   })
 })

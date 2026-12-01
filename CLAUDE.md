@@ -69,7 +69,8 @@ backend/                 Go modülü (scc); Dockerfile bağlamı repo köküdür
   internal/skeleton      süreç içi uçtan uca iskelet testi
   internal/e2e           R44: örnek brief'in uçtan uca testi (StartFullStack): kitle, içerik, onay, gönderim, send-check
 web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/nginx/
-  src/text               karakter sayacı, en kötü durum uzunluğu ve SMS bilgisi (backend'deki textx ve content ile aynı kurallar)
+  src/styles             görsel sistem: renk belirteçleri (açık ve koyu tema), düğmeler, paneller (D29)
+  src/text               karakter sayacı, en kötü durum uzunluğu ve SMS bilgisi (backend'deki textx ve content ile aynı kurallar); kampanya başlığı (title.ts)
   src/api                HTTP istemcisi (Idempotency-Key, If-Match, hata zarfı), yanıt tipleri, POST yanıtı SSE okuyucusu (sse.ts), yeniden bağlanan canlı durum akışı (live.ts)
   src/i18n               Türkçe hata ve uyarı metinleri, etiketler; kural metni kuraldan üretilir
   src/router             rotalar: liste, yeni kampanya, kampanya sayfası, abonelikten çıkma demo sayfası

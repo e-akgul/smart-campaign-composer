@@ -30,10 +30,10 @@ defineProps<{ warnings: ContentWarning[] }>()
 <style scoped>
 .warnings {
   padding: 0.6rem 0.8rem;
-  background: #fffbea;
-  border: 1px solid #f0d27a;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
   border-radius: 6px;
-  color: #5c4813;
+  color: var(--warn);
 }
 .warnings p {
   margin: 0 0 0.3rem;

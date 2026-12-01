@@ -321,6 +321,76 @@ describe('content generation', () => {
   })
 
   // R7c: the note says why the draft went away. A stream that broke off or
+  // UX: while the model writes, the page says so and the draft streams into
+  // the same SMS bubble and e-mail card the editor shows afterwards, so the
+  // layout does not jump when the result arrives.
+  it('shows the model writing into the preview shapes', async () => {
+    const s = eventStream()
+    stub([detail], s)
+    const w = await render()
+    await w.find('[data-test="generate-content"]').trigger('click')
+    s.send('started', { campaign_id: id })
+    s.send('attempt', { n: 1, kind: 'initial', wait_ms: 0 })
+    s.send('field_delta', { n: 1, field: 'sms_text', text: '{{first_name}}, sepetin' })
+    await flushPromises()
+    expect(w.find('[data-test="content-status"]').text()).toContain('Model metni yazıyor')
+    s.send('field_delta', { n: 1, field: 'sms_text', text: ' seni bekliyor!' })
+    await flushPromises()
+    const bubble = w.find('[data-test="live-sms"]')
+    expect(bubble.find('[data-test="draft-sms_text"]').text()).toBe('Ad, sepetin seni bekliyor!')
+    expect(bubble.find('[data-test="var-first_name"]').text()).toBe('Ad')
+    // Review 2 #3: the same two-column frame while streaming and after.
+    expect(bubble.element.closest('.compose')).not.toBeNull()
+    s.send('result', { ...detail, version: 3, content: savedContent({ sms_text: '{{first_name}}, sepetin seni bekliyor!', email_subject: 'Konu', email_body: 'Gövde' }) })
+    s.close()
+    await flushPromises()
+    expect(w.find('[data-test="live-sms"]').element.closest('.compose')).not.toBeNull()
+  })
+
+  // UX: the SMS note is plain Turkish, not encoding names.
+  it('explains the SMS parts without technical terms', async () => {
+    stub([{ ...detail, version: 3, content: savedContent({ sms_text: 'Şimdi alışverişe başla', email_subject: 'Konu', email_body: 'Gövde' }) }])
+    const w = await render()
+    const info = w.find('[data-test="sms-info"]').text()
+    expect(info).not.toMatch(/UCS|GSM/)
+    expect(info).toContain('Türkçe')
+    expect(info).toContain('1 parça')
+  })
+
+  // Review 2 #7: no part count for an empty SMS; with a personal field the
+  // count is a minimum, the names can raise it.
+  it('gives the part count only when it means something', async () => {
+    stub([{ ...detail, version: 3, content: savedContent({ sms_text: '{{first_name}}, sepetin bekliyor', email_subject: 'Konu', email_body: 'Gövde' }) }])
+    const w = await render()
+    expect(w.find('[data-test="sms-info"]').text()).toContain('en az 1 parça')
+    await w.find('[data-test="edit-sms_text"]').setValue('')
+    expect(w.find('[data-test="sms-info"]').exists()).toBe(false)
+  })
+
+  // Review 2 #2: text written by hand is not thrown away by a generation.
+  it('does not generate over unsaved handwritten text', async () => {
+    stub([detail])
+    const w = await render()
+    await w.find('[data-test="write-content"]').trigger('click')
+    expect(w.find('[data-test="generate-content"]').attributes('disabled')).toBeUndefined()
+    await w.find('[data-test="edit-sms_text"]').setValue('Kendi metnim')
+    expect(w.find('[data-test="generate-content"]').attributes('disabled')).toBeDefined()
+  })
+
+  // UX: personal fields are added with a click; the template syntax stays
+  // out of the person's way.
+  it('inserts a personal field where the cursor is', async () => {
+    stub([{ ...detail, version: 3, content: savedContent({ sms_text: 'Merhaba !', email_subject: 'Konu', email_body: 'Gövde' }) }])
+    const w = await render()
+    const sms = w.find('[data-test="edit-sms_text"]')
+    const el = sms.element as HTMLTextAreaElement
+    el.focus()
+    el.setSelectionRange(8, 8)
+    await sms.trigger('focus')
+    await w.find('[data-test="insert-first_name"]').trigger('click')
+    expect(el.value).toBe('Merhaba {{first_name}}!')
+  })
+
   // ran out of time was cut, not invalid; saying "invalid" would blame the
   // text for a connection problem.
   it('says a draft that broke off was cut, not invalid', async () => {

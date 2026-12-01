@@ -17,7 +17,7 @@ import SegmentWarnings from './SegmentWarnings.vue'
 // (R4) and its values can be corrected (Y7). Everything the model or a
 // recipient wrote is rendered as text (R30b).
 const props = withDefaults(defineProps<{ busy?: boolean }>(), { busy: false })
-const emit = defineEmits<{ applyChannels: [channels: ChannelName[]] }>()
+const emit = defineEmits<{ applyChannels: [channels: ChannelName[]]; editBrief: [] }>()
 
 const store = useCampaignStore()
 const meta = useMetaStore()
@@ -142,42 +142,93 @@ async function saveValues(conditions: Condition[]) {
 
 <template>
   <section class="card">
-    <h2>Kitle</h2>
-
-    <div class="actions">
-      <button
-        type="button"
-        :disabled="disabled"
-        data-test="generate-segment"
-        @click="generate"
-      >
-        {{ segment ? 'Kitleyi yeniden çıkar' : 'Kitleyi çıkar' }}
-      </button>
-      <span
-        v-if="store.generating"
-        class="muted"
-        data-test="generating"
-      >
-        Kitle çıkarılıyor… {{ elapsed }} sn
-      </span>
-      <span
-        v-else-if="elsewhere"
-        class="muted"
-        data-test="generating-elsewhere"
-      >
-        Bu kampanya için başka bir sekmede üretim sürüyor; bitince düğme açılır.
+    <div class="card-head">
+      <h2>Kitle</h2>
+      <span class="spacer" />
+      <template v-if="segment && !editing">
         <button
           type="button"
-          data-test="refresh-generation"
-          @click="store.refresh()"
+          class="quiet"
+          :disabled="disabled"
+          data-test="edit-values"
+          @click="editing = true"
         >
-          Yenile
+          Değerleri düzelt
         </button>
-      </span>
+        <button
+          type="button"
+          :disabled="disabled"
+          data-test="generate-segment"
+          @click="generate"
+        >
+          Kitleyi yeniden çıkar
+        </button>
+      </template>
     </div>
 
     <div
+      v-if="!segment"
+      class="empty"
+    >
+      <p
+        v-if="!error && !store.generating"
+        class="help"
+        data-test="no-segment"
+      >
+        Model brief'i okuyup kimlere gideceğini bir kurala çevirir: şehir, dil, sepete ekleme ya da satın alma gibi ölçütler.
+        Sonra kuralı ve kaç kişiye gideceğini görüp düzeltebilirsiniz.
+      </p>
+      <div>
+        <button
+          type="button"
+          class="primary"
+          :disabled="disabled"
+          data-test="generate-segment"
+          @click="generate"
+        >
+          Kitleyi çıkar
+        </button>
+      </div>
+    </div>
+
+    <p
+      v-if="store.generating"
+      class="status-line"
+      data-test="generating"
+      role="status"
+    >
+      <span
+        class="spinner"
+        aria-hidden="true"
+      />
+      Model brief'i okuyor ve kitle kuralını çıkarıyor… {{ elapsed }} sn
+      <template v-if="elapsed >= 8">
+        · model yoğunsa biraz uzayabilir
+      </template>
+    </p>
+    <p
+      v-else-if="elsewhere"
+      class="status-line"
+      data-test="generating-elsewhere"
+    >
+      <span
+        class="spinner"
+        aria-hidden="true"
+      />
+      Bu kampanya için başka bir sekmede üretim sürüyor; bitince düğmeler açılır.
+      <button
+        type="button"
+        class="quiet"
+        data-test="refresh-generation"
+        @click="store.refresh()"
+      >
+        Yenile
+      </button>
+    </p>
+
+    <div
       v-if="error"
+      class="error"
       data-test="segment-error"
     >
       <ErrorBanner
@@ -189,10 +240,20 @@ async function saveValues(conditions: Condition[]) {
       <p
         v-if="reason"
         class="reason"
-        data-test="uninterpretable-reason"
+        data-test="model-reason"
       >
-        {{ reason }}
+        <span class="who">Modelin açıklaması:</span> <span data-test="uninterpretable-reason">{{ reason }}</span>
       </p>
+      <div v-if="error.code === 'SEGMENT_UNINTERPRETABLE'">
+        <button
+          type="button"
+          :disabled="props.busy"
+          data-test="edit-brief-from-error"
+          @click="emit('editBrief')"
+        >
+          Brief'i düzenle
+        </button>
+      </div>
     </div>
 
     <template v-if="segment">
@@ -202,7 +263,7 @@ async function saveValues(conditions: Condition[]) {
           :cities="meta.meta?.cities ?? []"
         />
         <p
-          class="muted"
+          class="help"
           data-test="provenance"
         >
           <template v-if="segment.source === 'human'">
@@ -211,20 +272,10 @@ async function saveValues(conditions: Condition[]) {
           <template v-else-if="segment.llm">
             {{ segment.llm.attempts > 1 ? `${segment.llm.attempts} denemede üretildi.` : 'İlk denemede üretildi.' }}
             <template v-if="segment.llm.fallback_used">
-              Yanıtı yedek model verdi ({{ segment.llm.served_model }}).
+              Yanıtı yedek model verdi.
             </template>
           </template>
         </p>
-        <div>
-          <button
-            type="button"
-            :disabled="disabled"
-            data-test="edit-values"
-            @click="editing = true"
-          >
-            Değerleri düzelt
-          </button>
-        </div>
       </template>
       <SegmentValueForm
         v-else
@@ -256,29 +307,10 @@ async function saveValues(conditions: Condition[]) {
         :channels="store.detail?.channels ?? []"
       />
     </template>
-    <p
-      v-else-if="!store.generating"
-      data-test="no-segment"
-    >
-      Bu kampanyanın kitle kuralı henüz yok. "Kitleyi çıkar" brief'i bir kurala çevirir.
-    </p>
   </section>
 </template>
 
 <style scoped>
-.card {
-  background: #fff;
-  border: 1px solid #e4e7eb;
-  border-radius: 8px;
-  padding: 1rem 1.2rem;
-  margin: 1rem 0;
-  display: grid;
-  gap: 0.8rem;
-}
-.card h2 {
-  margin: 0;
-  font-size: 1.1rem;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -286,13 +318,29 @@ async function saveValues(conditions: Condition[]) {
   align-items: center;
 }
 .muted {
-  color: #7b8794;
+  color: var(--muted);
   margin: 0;
 }
+.empty {
+  display: grid;
+  gap: 0.7rem;
+}
+.error {
+  display: grid;
+  gap: 0.6rem;
+}
 .reason {
-  margin: 0.4rem 0 0;
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  padding: 0.55rem 0.75rem;
+  border-left: 3px solid var(--line-strong);
+  background: var(--sunken);
+  border-radius: 0 6px 6px 0;
+}
+.who {
+  font-weight: 600;
 }
 .hint {
   margin: 0;

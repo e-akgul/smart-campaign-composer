@@ -103,6 +103,7 @@ defineExpose({ submit })
     <div class="actions">
       <button
         type="submit"
+        class="primary"
         :disabled="disabled"
         data-test="save-values"
       >
@@ -125,19 +126,30 @@ defineExpose({ submit })
   display: grid;
   gap: 0.6rem;
 }
+/* Each condition is a sub-panel; the legend sits inside as its title. */
 fieldset {
-  border: 1px solid #e4e7eb;
-  border-radius: 6px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+  padding: 2.1rem 0.9rem 0.75rem;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1rem;
+  gap: 0.45rem 1rem;
   align-items: center;
 }
 legend {
+  position: absolute;
+  top: 0.65rem;
+  left: 0.9rem;
+  padding: 0;
   font-weight: 600;
+  font-size: 0.9rem;
 }
 input[type='number'] {
   width: 5rem;
+  padding: 0.35rem 0.5rem;
 }
 .actions {
   display: flex;

@@ -10,6 +10,7 @@ defineProps<{ rule: Rule; cities: City[] }>()
 <template>
   <ul
     class="rule"
+    role="list"
     data-test="rule"
   >
     <li
@@ -22,10 +23,22 @@ defineProps<{ rule: Rule; cities: City[] }>()
 </template>
 
 <style scoped>
+/* Each condition as a chip (D29); role="list" keeps it a list for
+   screen readers that drop it with list-style: none. */
 .rule {
+  list-style: none;
   margin: 0;
-  padding-left: 1.2rem;
-  display: grid;
-  gap: 0.25rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.rule li {
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
 }
 </style>

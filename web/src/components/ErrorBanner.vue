@@ -88,9 +88,9 @@ const spoken = computed(() => textWith(first.value))
 
 <style scoped>
 .error {
-  border: 1px solid #f29b9b;
-  background: #fff5f5;
-  color: #610316;
+  border: 1px solid var(--bad-line);
+  background: var(--bad-soft);
+  color: var(--bad);
   padding: 0.75rem 1rem;
   border-radius: 6px;
 }

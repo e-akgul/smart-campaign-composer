@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
-import { channelLabels } from '../i18n/tr'
+import { channelLabels, istanbulShortTime } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
+import { useMetaStore } from '../stores/meta'
 import ErrorBanner from './ErrorBanner.vue'
 
 // Approve and send are separate (Y17): "Gönder" asks once more, with the
@@ -21,6 +22,27 @@ const rows = computed(() => {
   const channels: ChannelName[] = d?.approval?.channels ?? d?.channels ?? []
   return channels.map((ch) => ({ ch, n: counts ? counts[ch].reachable : 0 }))
 })
+
+const meta = useMetaStore()
+const asOf = computed(() => (store.detail?.segment ? istanbulShortTime(store.detail.segment.counts.as_of) : ''))
+const fmt = new Intl.NumberFormat('tr-TR')
+const total = computed(() => rows.value.reduce((n, r) => n + r.n, 0))
+// Channels go out side by side at the rate limit, so the longest channel
+// sets the time; retries can add to it.
+const duration = computed(() => {
+  const rate = meta.meta?.send_rate_per_second ?? 90
+  const s = Math.ceil(Math.max(0, ...rows.value.map((r) => r.n)) / rate)
+  return s < 60 ? `yaklaşık ${Math.max(1, s)} sn` : `yaklaşık ${Math.ceil(s / 60)} dk`
+})
+
+// The confirm button takes the focus when the question opens, so a keyboard
+// user is not left on the disabled "Gönder" (review #13).
+const confirmButton = ref<HTMLButtonElement | null>(null)
+async function ask() {
+  open.value = true
+  await nextTick()
+  confirmButton.value?.focus()
+}
 
 async function send() {
   sending.value = true
@@ -40,28 +62,32 @@ async function send() {
   <div class="send">
     <button
       type="button"
+      class="primary"
       :disabled="props.busy || sending || open"
       data-test="open-send"
-      @click="open = true"
+      @click="ask"
     >
-      Gönder
+      Şimdi gönder
     </button>
     <div
       v-if="open"
       class="dialog"
       data-test="send-dialog"
     >
-      <p>Gönderilecek mesajlar (kitle sayımına göre):</p>
+      <p><strong>Gönderim başlasın mı?</strong> {{ asOf ? `${asOf} sayımına göre` : 'Kitle sayımına göre' }}:</p>
       <ul>
         <li
           v-for="r in rows"
           :key="r.ch"
         >
-          {{ channelLabels[r.ch] }}: {{ r.n }} kişi
+          {{ channelLabels[r.ch] }}: {{ fmt.format(r.n) }} kişi
         </li>
       </ul>
+      <p class="num">
+        Toplam {{ fmt.format(total) }} mesaj; {{ duration }} sürer.
+      </p>
       <p class="muted">
-        Gönderim başlayınca kampanya düzenlenemez. İzni o ana kadar kalkan kişiler atlanır.
+        Gönderim başlayınca geri alınamaz ve kampanya düzenlenemez. İzni o ana kadar kalkan kişiler atlanır.
       </p>
       <ErrorBanner
         :error="error"
@@ -70,7 +96,9 @@ async function send() {
       />
       <div class="actions">
         <button
+          ref="confirmButton"
           type="button"
+          class="primary"
           :disabled="sending"
           data-test="confirm-send"
           @click="send"
@@ -93,10 +121,14 @@ async function send() {
 .send {
   display: grid;
   gap: 0.6rem;
+  justify-items: start;
 }
 .dialog {
-  border: 1px solid #c3dafe;
-  background: #f0f4ff;
+  justify-self: stretch;
+}
+.dialog {
+  border: 1px solid var(--info-line);
+  background: var(--info-soft);
   border-radius: 6px;
   padding: 0.7rem 0.9rem;
   display: grid;
@@ -112,7 +144,7 @@ async function send() {
   gap: 0.6rem;
 }
 .muted {
-  color: #616e7c;
+  color: var(--muted);
   font-size: 0.85rem;
 }
 </style>

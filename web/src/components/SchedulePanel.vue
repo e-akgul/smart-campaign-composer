@@ -164,6 +164,7 @@ async function cancel() {
         </p>
         <div class="actions">
           <button
+            class="primary"
             type="button"
             :disabled="saving || props.busy || generating || when === '' || problem !== ''"
             data-test="confirm-schedule"
@@ -193,7 +194,7 @@ async function cancel() {
 .form {
   display: grid;
   gap: 0.5rem;
-  border: 1px solid #e4e7eb;
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0.6rem 0.8rem;
 }
@@ -207,14 +208,14 @@ async function cancel() {
   gap: 0.6rem;
 }
 .muted {
-  color: #616e7c;
+  color: var(--muted);
   margin: 0;
   font-size: 0.85rem;
 }
 .problem,
 .failure {
   margin: 0;
-  color: #ab091e;
+  color: var(--bad);
 }
 p {
   margin: 0;

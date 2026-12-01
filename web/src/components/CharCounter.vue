@@ -27,11 +27,11 @@ const state = computed(() => {
 <style scoped>
 .counter {
   font-size: 0.8rem;
-  color: #616e7c;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .over {
-  color: #ab091e;
+  color: var(--bad);
   font-weight: 600;
 }
 </style>

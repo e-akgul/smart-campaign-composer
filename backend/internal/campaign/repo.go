@@ -419,12 +419,12 @@ type Summary struct {
 	SendAt *time.Time `json:"send_at"`
 }
 
-func list(ctx context.Context, q Query, limit int, after *cursor) ([]Summary, error) {
-	args := []any{limit}
-	where := ""
+func list(ctx context.Context, q Query, limit int, after *cursor, status string) ([]Summary, error) {
+	args := []any{limit, status}
+	where := "WHERE ($2 = '' OR status = $2)"
 	if after != nil {
 		args = append(args, after.CreatedAt, after.ID)
-		where = "WHERE (created_at, id) < ($2, $3)"
+		where += " AND (created_at, id) < ($3, $4)"
 	}
 	rows, err := q.Query(ctx, `SELECT id::text, brief, status, channels, version, created_at, updated_at,
 		       CASE WHEN status = 'scheduled' THEN send_at END

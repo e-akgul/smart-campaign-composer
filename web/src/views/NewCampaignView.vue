@@ -11,6 +11,20 @@ import { errorMessage, fieldMessage } from '../i18n/errors'
 import { countRunes, trimSpace } from '../text/count'
 
 const router = useRouter()
+
+// Briefs to start from (D29): the case's sample and two of the kinds the
+// mock model knows; clicking one fills the field, nothing is sent.
+const examples = [
+  {
+    label: 'Sepet hatırlatması · İstanbul · %30',
+    text: "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
+  },
+  {
+    label: 'Alışveriş yapanlara %10',
+    text: 'Türkçe konuşan ve son 6 ayda alışveriş yapan kullanıcılara SMS ve e-posta ile %10 indirim duyurusu gönder.',
+  },
+  { label: 'Yeni sezon duyurusu', text: 'Herkese yeni sezon duyurusu gönder, kısa ve samimi olsun.' },
+]
 const brief = ref('')
 const channels = ref<ChannelName[]>(['sms', 'email'])
 const ctaURL = ref('')
@@ -65,7 +79,13 @@ async function submit() {
 </script>
 
 <template>
-  <main class="page">
+  <main class="page narrow">
+    <RouterLink
+      to="/"
+      class="crumb"
+    >
+      ← Kampanyalar
+    </RouterLink>
     <h1>Yeni kampanya</h1>
     <form
       class="form"
@@ -76,12 +96,30 @@ async function submit() {
         :disabled="sending"
         :server-error="briefError"
       />
+      <div
+        class="examples"
+        role="group"
+        aria-label="Örnek brief'ler"
+      >
+        <span class="muted">Örnekle başlayın:</span>
+        <button
+          v-for="e in examples"
+          :key="e.label"
+          type="button"
+          class="example"
+          :disabled="sending"
+          data-test="example-brief"
+          @click="brief = e.text"
+        >
+          {{ e.label }}
+        </button>
+      </div>
       <ChannelToggles
         v-model="channels"
         :disabled="sending"
       />
       <label class="cta">
-        Kampanya bağlantısı (isteğe bağlı, yalnızca e-postada)
+        <span>Kampanya bağlantısı <span class="muted">isteğe bağlı, yalnızca e-postada</span></span>
         <input
           v-model="ctaURL"
           type="url"
@@ -94,32 +132,102 @@ async function submit() {
         :retry="error !== null && retryable.has(error.code)"
         @retry="submit"
       />
-      <div>
+      <div class="submit">
         <button
           type="submit"
+          class="primary"
           :disabled="!valid || sending"
           data-test="create"
         >
+          <span
+            v-if="sending"
+            class="spinner"
+            aria-hidden="true"
+          />
           {{ sending ? 'Oluşturuluyor…' : 'Kampanyayı oluştur' }}
         </button>
+        <span
+          v-if="!valid && !sending"
+          class="help"
+          data-test="create-hint"
+        >{{ channels.length ? 'Oluşturmak için en az 10 karakterlik bir istek yazın.' : 'En az bir kanal seçin.' }}</span>
       </div>
+      <ol class="next">
+        <li><b>Kitle</b>Model brief'ten bir kural çıkarır; kaç kişiye gideceğini görürsünüz.</li>
+        <li><b>İçerik</b>SMS ve e-posta metni; sınırlar ve önizlemeyle düzenlenir.</li>
+        <li><b>Onay ve gönderim</b>Hemen ya da ileri bir saatte; canlı izlenir.</li>
+      </ol>
     </form>
   </main>
 </template>
 
 <style scoped>
+h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
 .form {
   display: grid;
-  gap: 1rem;
+  gap: 1.1rem;
+}
+.submit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  align-items: center;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.example {
+  font-weight: 500;
+  font-size: 0.82rem;
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  white-space: normal;
+  text-align: left;
 }
 .cta {
   display: grid;
   gap: 0.35rem;
+  font-weight: 600;
 }
-.cta input {
-  font: inherit;
-  padding: 0.5rem;
-  border: 1px solid #cbd2d9;
-  border-radius: 6px;
+.muted {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+.next {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  counter-reset: step;
+}
+.next li {
+  counter-increment: step;
+  background: var(--sunken);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.next b {
+  display: block;
+  color: var(--fg);
+  font-size: 0.9rem;
+}
+.next b::before {
+  content: counter(step) ' · ';
+}
+@media (max-width: 640px) {
+  .next {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

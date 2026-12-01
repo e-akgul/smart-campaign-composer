@@ -387,6 +387,33 @@ func TestListPagesNewestFirst(t *testing.T) {
 	}
 }
 
+// D29: the list filters by status on the server, so every page of a filter
+// holds only that status; an unknown status is a validation error.
+func TestListFiltersByStatus(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := start(t, d)
+	older := s.create(sampleBrief).body["id"].(string)
+	approved := s.approved()
+	newer := s.create(sampleBrief + "!").body["id"].(string)
+	page := s.do("GET", "/api/campaigns?status=approved", "", nil)
+	items := page.body["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["id"] != approved {
+		t.Fatalf("approved filter: %s", page.raw)
+	}
+	// Filter and cursor together: the second page of drafts skips the
+	// approved campaign created between them.
+	page = s.do("GET", "/api/campaigns?status=draft&limit=1", "", nil)
+	next, _ := page.body["next_cursor"].(string)
+	if items := page.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != newer || next == "" {
+		t.Fatalf("first draft page: %s", page.raw)
+	}
+	page = s.do("GET", "/api/campaigns?status=draft&limit=1&cursor="+next, "", nil)
+	if items := page.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != older {
+		t.Fatalf("second draft page: %s", page.raw)
+	}
+	expectCode(t, s.do("GET", "/api/campaigns?status=nope", "", nil), 422, "VALIDATION_FAILED")
+}
+
 // R28g: the UI can show which LLM provider is active.
 func TestMeta(t *testing.T) {
 	s := start(t, testdb.Seeded(t))

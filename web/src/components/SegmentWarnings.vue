@@ -27,9 +27,9 @@ defineProps<{ warnings: Warning[] }>()
 .warnings {
   margin: 0;
   padding: 0.6rem 0.8rem 0.6rem 1.8rem;
-  background: #fffbea;
-  border: 1px solid #f0d27a;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
   border-radius: 6px;
-  color: #5c4813;
+  color: var(--warn);
 }
 </style>

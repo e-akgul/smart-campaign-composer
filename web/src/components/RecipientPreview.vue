@@ -98,7 +98,7 @@ function choose(event: Event) {
 .preview {
   display: grid;
   gap: 0.5rem;
-  border-top: 1px solid #e4e7eb;
+  border-top: 1px solid var(--line);
   padding-top: 0.8rem;
 }
 .actions {
@@ -114,7 +114,7 @@ h4 {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #f5f7fa;
+  background: var(--sunken);
   padding: 0.4rem 0.6rem;
   border-radius: 4px;
 }

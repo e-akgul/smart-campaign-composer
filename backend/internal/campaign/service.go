@@ -311,9 +311,14 @@ func publicParams(p map[string]any) map[string]any {
 }
 
 // List returns campaigns newest first. The cursor is opaque to clients.
-func (s *Service) List(ctx context.Context, limit int, rawCursor string) ([]Summary, string, error) {
+func (s *Service) List(ctx context.Context, limit int, rawCursor, status string) ([]Summary, string, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
+	}
+	// D29: an optional status filter, one of the state machine's statuses.
+	if status != "" && !slices.Contains(Statuses, Status(status)) {
+		return nil, "", apperr.New(apperr.ValidationFailed, "unknown status").WithFields([]apperr.Field{
+			{Path: "/status", Code: jsonx.CodeSchemaViolation, Params: map[string]any{"enum": Statuses}}})
 	}
 	var after *cursor
 	if rawCursor != "" {
@@ -323,7 +328,7 @@ func (s *Service) List(ctx context.Context, limit int, rawCursor string) ([]Summ
 		}
 		after = &c
 	}
-	items, err := list(ctx, s.db, limit+1, after)
+	items, err := list(ctx, s.db, limit+1, after, status)
 	if err != nil {
 		return nil, "", err
 	}

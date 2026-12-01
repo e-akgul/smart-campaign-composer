@@ -30,7 +30,10 @@ const problem = computed(() => {
 
 <template>
   <div class="brief-editor">
-    <label for="brief">Brief</label>
+    <label for="brief">Kampanya isteği (brief)</label>
+    <p class="help">
+      Kime, hangi kanaldan ve ne söylemek istediğinizi düz cümlelerle yazın. Kitleyi ve metni model bundan çıkarır; ikisini de sonra görüp düzeltebilirsiniz.
+    </p>
     <textarea
       id="brief"
       v-model="brief"
@@ -38,7 +41,7 @@ const problem = computed(() => {
       :disabled="disabled"
       :aria-invalid="problem ? 'true' : 'false'"
       aria-describedby="brief-error"
-      placeholder="Örnek: Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun."
+      placeholder="Örnek: İstanbul'da sepetini bırakanlara %30 indirim hatırlatması gönder."
     />
     <div class="meta">
       <span class="hint">En az {{ min }}, en fazla {{ max }} karakter.</span>
@@ -65,13 +68,11 @@ const problem = computed(() => {
   display: grid;
   gap: 0.35rem;
 }
+label {
+  font-weight: 600;
+}
 textarea {
   width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  padding: 0.6rem;
-  border: 1px solid #cbd2d9;
-  border-radius: 6px;
   resize: vertical;
 }
 .meta {
@@ -81,11 +82,11 @@ textarea {
 }
 .hint {
   font-size: 0.8rem;
-  color: #616e7c;
+  color: var(--muted);
 }
 .problem {
   margin: 0;
-  color: #ab091e;
+  color: var(--bad);
   font-size: 0.85rem;
 }
 </style>

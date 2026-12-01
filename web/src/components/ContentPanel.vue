@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-import type { ContentField } from '../api/types'
 import { fieldMessage } from '../i18n/errors'
-import { discardText, fieldLabels } from '../i18n/tr'
+import { discardText } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ContentEditor from './ContentEditor.vue'
 import ContentWarnings from './ContentWarnings.vue'
 import ErrorBanner from './ErrorBanner.vue'
+import LiveDraft from './LiveDraft.vue'
 import RecipientPreview from './RecipientPreview.vue'
 
 // The content step (R7–R12): the model's answer streams into a draft; only
@@ -17,7 +17,6 @@ import RecipientPreview from './RecipientPreview.vue'
 const props = withDefaults(defineProps<{ busy?: boolean }>(), { busy: false })
 const store = useCampaignStore()
 
-const fields: ContentField[] = ['sms_text', 'email_subject', 'email_body']
 const run = computed(() => store.content)
 const running = computed(() => run.value.status === 'waiting' || run.value.status === 'streaming')
 const hasSegment = computed(() => store.detail?.segment != null)
@@ -26,6 +25,12 @@ const disabled = computed(
   () => props.busy || running.value || !hasSegment.value || store.generating || store.detail?.generation.in_progress === true,
 )
 const lastDiscard = computed(() => run.value.discarded.at(-1) ?? null)
+const rawFields = [
+  { key: 'sms_text', label: 'SMS' },
+  { key: 'email_subject', label: 'E-posta konusu' },
+  { key: 'email_body', label: 'E-posta gövdesi' },
+] as const
+const known = computed(() => (store.detail?.content_env?.variables ?? []).map((v) => v.name))
 // R25c: without content the person can write it; the server checks it like
 // the model's (R11b).
 const writing = ref(false)
@@ -62,10 +67,19 @@ async function generate() {
 <template>
   <section class="card">
     <h2>İçerik</h2>
+    <p
+      v-if="!saved && !running && hasSegment && !writing && run.status !== 'error'"
+      class="help"
+    >
+      Model, brief'e ve kitleye göre SMS ve e-posta metnini yazar; sınırları aşan ya da brief'te olmayan bir teklif içeren metin işaretlenir.
+      İsterseniz metni kendiniz de yazabilirsiniz.
+    </p>
     <div class="actions">
       <button
         type="button"
-        :disabled="disabled"
+        :class="{ primary: !saved }"
+        :disabled="disabled || (writing && !saved && store.contentDirty)"
+        :title="writing && !saved && store.contentDirty ? 'Elle yazdığınız metin kaydedilmedi; önce kaydedin ya da silin.' : undefined"
         data-test="generate-content"
         @click="generate"
       >
@@ -83,16 +97,24 @@ async function generate() {
       <span
         v-if="!hasSegment"
         class="muted"
-      >Önce kitleyi çıkarın: metinler kitledeki en uzun adlara göre ölçülür.</span>
+      >Önce kitleyi çıkarın: metinlerin uzunluğu kitledeki en uzun adlara göre ölçülür.</span>
     </div>
 
     <template v-if="running">
       <p
-        v-if="run.status === 'waiting'"
-        class="muted"
-        data-test="content-waiting"
+        class="status-line"
+        role="status"
+        data-test="content-status"
       >
-        İçerik hazırlanıyor… {{ elapsed }} sn
+        <span
+          class="spinner"
+          aria-hidden="true"
+        />
+        <span
+          v-if="run.status === 'waiting'"
+          data-test="content-waiting"
+        >İçerik hazırlanıyor: model brief'i ve kitleyi okuyor… {{ elapsed }} sn</span>
+        <span v-else>Model metni yazıyor… {{ elapsed }} sn · bitince kontrol edilip düzenlemeye açılır</span>
       </p>
       <div
         v-if="lastDiscard"
@@ -109,19 +131,27 @@ async function generate() {
           </li>
         </ul>
       </div>
-      <div class="draft">
-        <div
-          v-for="f in fields"
-          :key="f"
-        >
-          <h4>{{ fieldLabels[f] }}</h4>
-          <p
-            class="text"
-            :data-test="`draft-${f}`"
+      <!-- The editor's two-column frame: the raw text on the left, the
+           preview on the right, so nothing moves when the result arrives. -->
+      <div class="compose">
+        <div class="raw">
+          <div
+            v-for="f in rawFields"
+            :key="f.key"
+            class="raw-field"
           >
-            {{ run.draft[f] }}
-          </p>
+            <span class="raw-name">{{ f.label }}</span>
+            <p class="raw-text">
+              {{ run.draft[f.key] }}
+            </p>
+          </div>
         </div>
+        <LiveDraft
+          :draft="run.draft"
+          :footer="store.detail?.content_env?.sms_footer ?? ''"
+          :known="known"
+          streaming
+        />
       </div>
     </template>
 
@@ -135,6 +165,12 @@ async function generate() {
         @retry="retry"
         @expired="store.dismissContentError()"
       />
+      <p
+        v-if="!saved && hasSegment"
+        class="help"
+      >
+        Beklemek istemezseniz metni kendiniz de yazabilirsiniz: "İçeriği elle yaz".
+      </p>
     </div>
 
     <ContentEditor
@@ -150,10 +186,10 @@ async function generate() {
         data-test="content-provenance"
       >
         <template v-if="saved.source === 'human'">
-          Elle yazıldı ya da düzenlendi (sürüm {{ saved.seq }}).
+          Elle yazıldı ya da düzenlendi.
         </template>
         <template v-else-if="saved.llm">
-          {{ saved.llm.attempts > 1 ? `${saved.llm.attempts} denemede üretildi` : 'İlk denemede üretildi' }} (sürüm {{ saved.seq }}).
+          {{ saved.llm.attempts > 1 ? `Model ${saved.llm.attempts} denemede yazdı.` : 'Model yazdı.' }} Metni düzenleyebilirsiniz; kaydettiğiniz metin onaya gider.
         </template>
       </p>
       <ContentWarnings :warnings="saved.warnings" />
@@ -169,18 +205,39 @@ async function generate() {
 </template>
 
 <style scoped>
-.card {
-  background: #fff;
-  border: 1px solid #e4e7eb;
-  border-radius: 8px;
-  padding: 1rem 1.2rem;
-  margin: 1rem 0;
+.compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+.raw {
   display: grid;
   gap: 0.8rem;
+  min-width: 0;
 }
-.card h2 {
+.raw-field {
+  display: grid;
+  gap: 0.3rem;
+}
+.raw-name {
+  font-weight: 600;
+}
+.raw-text {
   margin: 0;
-  font-size: 1.1rem;
+  min-height: 2.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+@media (max-width: 760px) {
+  .compose {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .actions {
   display: flex;
@@ -189,24 +246,12 @@ async function generate() {
   align-items: center;
 }
 .muted {
-  color: #7b8794;
+  color: var(--muted);
   margin: 0;
-}
-.draft h4 {
-  margin: 0.4rem 0 0.2rem;
-}
-.text {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: #f5f7fa;
-  padding: 0.4rem 0.6rem;
-  border-radius: 4px;
-  min-height: 1.2rem;
 }
 .discarded {
-  border: 1px solid #f0d27a;
-  background: #fffbea;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
   padding: 0.5rem 0.8rem;
   border-radius: 6px;
 }

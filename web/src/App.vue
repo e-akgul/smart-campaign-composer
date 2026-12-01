@@ -19,8 +19,21 @@ onMounted(() => {
       to="/"
       class="brand"
     >
-      Smart Campaign Composer
+      <span
+        class="logo"
+        aria-hidden="true"
+      />
+      <span><span class="long">Smart </span>Campaign Composer</span>
     </RouterLink>
+    <nav class="nav">
+      <RouterLink to="/">
+        Kampanyalar
+      </RouterLink>
+      <RouterLink to="/kampanyalar/yeni">
+        Yeni kampanya
+      </RouterLink>
+    </nav>
+    <span class="spacer" />
     <ProviderBadge />
   </header>
   <div
@@ -38,56 +51,82 @@ onMounted(() => {
 </template>
 
 <style>
-body {
-  margin: 0;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #1f2933;
-  background: #f7f8fa;
-}
-
 .top {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.8rem 1.2rem;
-  background: #fff;
-  border-bottom: 1px solid #e4e7eb;
+  gap: 0.6rem 1.2rem;
+  padding: 0.7rem 1.2rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.top .spacer {
+  flex: 1;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent);
+  position: relative;
+}
+
+.logo::after {
+  content: '';
+  position: absolute;
+  inset: 6px 5px;
+  border: 2px solid var(--accent-ink);
+  border-top-width: 5px;
+  border-radius: 2px;
+}
+
+.nav {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+
+.nav a.router-link-exact-active {
+  color: var(--fg);
+  background: var(--sunken);
 }
 
 .meta-error {
-  max-width: 60rem;
+  max-width: 72rem;
   margin: 1rem auto 0;
   padding: 0 1rem;
 }
 
-.brand {
-  font-weight: 700;
-  color: #1f2933;
-  text-decoration: none;
+@media (max-width: 640px) {
+  .nav {
+    display: none;
+  }
+  .top {
+    padding-inline: 1rem;
+  }
 }
-
-.page {
-  max-width: 48rem;
-  margin: 2rem auto 4rem;
-  padding: 0 1rem;
-}
-
-button,
-.button {
-  font: inherit;
-  white-space: nowrap;
-  padding: 0.45rem 0.9rem;
-  border-radius: 6px;
-  border: 1px solid #3e4c59;
-  background: #3e4c59;
-  color: #fff;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+@media (max-width: 420px) {
+  .long {
+    display: none;
+  }
 }
 </style>

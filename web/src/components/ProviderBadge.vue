@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 
-import { providerLabels } from '../i18n/tr'
+import { providerHints, providerLabels } from '../i18n/tr'
 import { useMetaStore } from '../stores/meta'
 
 const store = useMetaStore()
@@ -19,24 +19,35 @@ const label = computed(() => {
     v-if="label"
     class="provider"
     :class="store.meta?.llm.provider"
-    :title="store.meta?.llm.model"
+    :title="`${providerHints[store.meta?.llm.provider ?? ''] ?? ''} ${store.meta?.llm.model ?? ''}`.replace(/\s+$/, '')"
     data-test="provider"
   >
-    LLM: {{ label }}
+    {{ label }}
   </span>
 </template>
 
 <style scoped>
 .provider {
-  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
   white-space: nowrap;
-  padding: 0.2rem 0.6rem;
+  padding: 0.2rem 0.65rem;
   border-radius: 999px;
-  background: #e4e7eb;
-  color: #3e4c59;
+  background: var(--sunken);
+  color: var(--muted);
+  min-width: 0;
 }
-.provider.claude {
-  background: #e0e8f9;
-  color: #2d3a8c;
+/* The mock model is marked: its texts do not come from Claude. */
+.provider::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.provider.claude::before {
+  background: var(--ok);
 }
 </style>

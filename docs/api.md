@@ -69,9 +69,9 @@ curl -sS -X POST "$BASE/api/campaigns" -H 'Content-Type: application/json' \
 
 Yanıt `201`, `Location: /api/campaigns/<id>`, `ETag: "1"` ve kampanya ayrıntısı (aşağıda). Brief hataları: `BRIEF_EMPTY`, `BRIEF_TOO_SHORT`, `BRIEF_TOO_LONG` (`params.min`/`max` ve `length`).
 
-### `GET /api/campaigns?limit=20&cursor=...`
+### `GET /api/campaigns?limit=20&cursor=...&status=...`
 
-Kampanyalar, yeniden eskiye. `next_cursor` boş değilse sonraki sayfa için `cursor` olarak gönderilir.
+Kampanyalar, yeniden eskiye. `next_cursor` boş değilse sonraki sayfa için `cursor` olarak gönderilir. `status` isteğe bağlıdır ve durum listesinden biridir (`draft`, `approved`, `scheduled`, `sending`, `completed`, `completed_with_failures`); verilirse her sayfa yalnızca o durumdaki kampanyaları taşır, imleç de aynı süzgeçle kullanılır. Listede olmayan bir değer 422 `VALIDATION_FAILED` (`/status`) döner (D29).
 
 ```json
 { "items": [{ "id": "…", "brief_excerpt": "…", "status": "draft", "channels": ["sms", "email"], "version": 1,
@@ -241,7 +241,7 @@ Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş
 
 ### `GET /api/campaigns/{id}/llm-calls`
 
-Kampanyanın kayıtlı bütün model çağrıları, eskiden yeniye (R32d): modelin ne ürettiği ve doğrulayıcıların ne dediği. Arayüzdeki "AI kayıtları" bölümü bunu gösterir.
+Kampanyanın kayıtlı bütün model çağrıları, eskiden yeniye (R32d): modelin ne ürettiği ve doğrulayıcıların ne dediği. Arayüzdeki "Model kayıtları" bölümü bunu gösterir.
 
 ```json
 { "calls": [

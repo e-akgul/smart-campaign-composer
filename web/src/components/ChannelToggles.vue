@@ -18,6 +18,8 @@ function toggle(name: ChannelName, on: boolean) {
     <label
       v-for="name in all"
       :key="name"
+      class="chip"
+      :class="{ on: channels.includes(name), off: disabled }"
     >
       <input
         type="checkbox"
@@ -37,11 +39,32 @@ function toggle(name: ChannelName, on: boolean) {
   padding: 0;
   margin: 0;
   display: flex;
-  gap: 1.2rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   align-items: center;
 }
 legend {
   font-weight: 600;
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.4rem;
+  padding: 0;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+.chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.chip.off {
+  cursor: default;
+  opacity: 0.7;
 }
 </style>

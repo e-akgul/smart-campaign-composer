@@ -38,7 +38,7 @@ export const errorMessages: Record<string, string> = {
   RATE_LIMITED: 'Kısa sürede çok fazla üretim başlatıldı. {retry_after} sn sonra tekrar deneyin.',
   CONTENT_INVALID: 'İçerik geçersiz.',
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
-  CONTENT_REQUIRED: 'Önizleme için önce içerik üretin ya da yazın.',
+  CONTENT_REQUIRED: 'Önce içeriği üretin ya da kendiniz yazın.',
   AUDIENCE_EMPTY: 'Ulaşılabilecek kimse yok: kitlede izni ve geçerli adresi olan kişi kalmadı.',
   CAMPAIGN_SCHEDULED: 'Kampanya planlanmış; değiştirmek için önce planı iptal edin.',
   SEND_AT_IN_PAST: 'Geçmiş bir an seçilemez; en az {min_seconds} sn sonrasını seçin.',

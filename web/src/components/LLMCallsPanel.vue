@@ -47,7 +47,7 @@ function tokens(c: LLMCall): string {
     data-test="llm-calls"
     @toggle="toggled"
   >
-    <summary>AI kayıtları: modelin ürettikleri ve doğrulama sonuçları</summary>
+    <summary>Model kayıtları <span class="hint">(teknik ayrıntı: her çağrının çıktısı, süresi ve doğrulama sonucu)</span></summary>
     <div class="actions">
       <button
         type="button"
@@ -122,9 +122,14 @@ function tokens(c: LLMCall): string {
 </template>
 
 <style scoped>
+summary .hint {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
 .card {
-  background: #fff;
-  border: 1px solid #e4e7eb;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 1rem 1.2rem;
   margin: 1rem 0;
@@ -149,15 +154,15 @@ summary {
   margin: 0;
 }
 .muted {
-  color: #616e7c;
+  color: var(--muted);
   margin: 0.2rem 0;
   font-size: 0.85rem;
 }
 .ok {
-  color: #0e7c3a;
+  color: var(--ok);
 }
 .bad {
-  color: #ab091e;
+  color: var(--bad);
 }
 .issues {
   margin: 0.3rem 0;
@@ -166,7 +171,7 @@ summary {
 .raw {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #f5f7fa;
+  background: var(--sunken);
   padding: 0.5rem;
   border-radius: 4px;
   max-height: 20rem;

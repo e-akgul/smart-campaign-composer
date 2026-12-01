@@ -14,7 +14,10 @@ const out = process.env.E2E_OUT ?? 'test-results'
 const shots = process.env.SCREENSHOTS === '1' ? (process.env.SHOTS_DIR ?? 'shots') : ''
 
 async function shot(page: Page, name: string): Promise<void> {
-  if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
+  if (!shots) return
+  // From the top: the side column is sticky and would follow the scroll.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
 }
 
 // The dashboard's total row: messages, waiting, in flight, to retry, sent,

@@ -27,6 +27,19 @@ export function istanbulClockTime(iso: string): string {
   return istanbulClock.format(new Date(iso))
 }
 
+/** A moment for lists: "Bugün 14:00", "Dün 14:00", "Yarın 09:30" or the
+ * full Istanbul date and time; days are Istanbul days. */
+export function istanbulShortTime(iso: string, now: Date = new Date()): string {
+  const day = (d: Date) => istanbulInputValue(d).slice(0, 10)
+  const d = new Date(iso)
+  const shift = (n: number) => day(new Date(now.getTime() + n * 86_400_000))
+  const clock = istanbulClock.format(d)
+  if (day(d) === day(now)) return `Bugün ${clock}`
+  if (day(d) === shift(-1)) return `Dün ${clock}`
+  if (day(d) === shift(1)) return `Yarın ${clock}`
+  return istanbulTime(iso)
+}
+
 /** The value of a datetime-local input for a moment, in Istanbul time. */
 export function istanbulInputValue(d: Date): string {
   const parts = Object.fromEntries(
@@ -58,7 +71,13 @@ export const failureLabels: Record<string, string> = {
   payload_mismatch: 'İçerik uyuşmazlığı (sistem hatası)',
 }
 
-export const providerLabels: Record<string, string> = { mock: 'Mock LLM', claude: 'Claude' }
+// The model in use, for the person: the mock is named for what it is to
+// them, a stand-in that is not Claude (R28g).
+export const providerLabels: Record<string, string> = { mock: 'Deneme modeli', claude: 'Claude' }
+export const providerHints: Record<string, string> = {
+  mock: 'Metinleri gerçek Claude değil, deneme için sahte bir model üretiyor.',
+  claude: 'Metinleri Claude üretiyor.',
+}
 
 export const languageLabels: Record<string, string> = { tr: 'Türkçe', en: 'İngilizce' }
 

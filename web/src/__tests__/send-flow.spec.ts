@@ -232,8 +232,8 @@ describe('sending', () => {
     const w = await render()
     await w.find('[data-test="open-send"]').trigger('click')
     const dialog = w.find('[data-test="send-dialog"]')
-    expect(dialog.text()).toContain('SMS: 1607')
-    expect(dialog.text()).toContain('E-posta: 1788')
+    expect(dialog.text()).toContain('SMS: 1.607 kişi')
+    expect(dialog.text()).toContain('E-posta: 1.788 kişi')
     await w.find('[data-test="confirm-send"]').trigger('click')
     await flushPromises()
     const post = sent.find((r) => r.method === 'POST')
@@ -308,6 +308,44 @@ describe('dashboard', () => {
     source?.emit(snapshot({ seq: 2, status: 'completed_with_failures', progress: 1 }))
     await flushPromises()
     expect(w.find('[data-test="finished"]').text()).toContain('Hatalarla tamamlandı')
+  })
+
+  // D29: each channel gets a card with its counters and a per-second rate
+  // chart against the limit, built up from the snapshots as they come.
+  it('shows a card per channel with its rate over time', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const source = FakeSource.all.at(-1)
+    source?.emit(snapshot())
+    source?.emit(snapshot({ seq: 2 }))
+    await flushPromises()
+    const card = w.find('[data-test="channel-card-sms"]')
+    expect(card.text()).toContain('810')
+    expect(card.text()).toContain('SMS')
+    // Review #8: one point per snapshot, the later (lower) rate lower down.
+    source?.emit(snapshot({ seq: 3, channels: { ...snapshot().channels, sms: { ...snapshot().channels!.sms!, requests_per_s: 30 } } }))
+    await flushPromises()
+    const points = (card.find('[data-test="rate-line"]').attributes('d') ?? '').slice(1).split(' L').map((p) => p.split(',').map(Number))
+    expect(points).toHaveLength(3)
+    expect(points[2]![1]).toBeGreaterThan(points[1]![1]!)
+    expect(card.find('[data-test="rate-limit"]').exists()).toBe(true)
+    // Review #3: skipped messages show on the channel's own card.
+    expect(card.find('[data-test="card-skipped"]').text()).toBe('15')
+    expect(w.find('[data-test="sent-total"]').text()).toContain('1.700')
+  })
+
+  // D29: once the send has started, the dashboard comes first and the
+  // setup (brief, audience, content) folds into a summary.
+  it('puts the dashboard first and folds the setup', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const html = w.html()
+    expect(html.indexOf('data-test="dashboard"')).toBeLessThan(html.indexOf('data-test="setup"'))
+    expect(w.find('[data-test="setup"]').attributes('open')).toBeUndefined()
   })
 
   // R14a, D24: right after the send the worker is still creating the

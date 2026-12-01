@@ -311,7 +311,8 @@ describe('rate limit wait (R36g)', () => {
 describe('content editor (R8d)', () => {
   it('shows the characters left, and refuses to save or approve past the limit', async () => {
     const { w } = await campaign({})
-    expect(w.find('[data-test="remaining-sms_text"]').text()).toContain('kalan')
+    const used = Number(w.find('[data-test="count-sms_text"]').text().split(' / ')[0])
+    expect(w.find('[data-test="remaining-sms_text"]').text()).toBe(`${160 - used} karakter kaldı`)
     await w.find('[data-test="edit-sms_text"]').setValue('{{first_name}} ' + 'a'.repeat(150))
     expect(w.find('[data-test="remaining-sms_text"]').text()).toContain('aşıyor')
     expect(w.find('[data-test="save-content"]').attributes('disabled')).toBeDefined()
