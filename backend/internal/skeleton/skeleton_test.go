@@ -126,7 +126,7 @@ func TestReadinessFollowsTheDatabase(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("database back: /readyz did not return to 200 within 10s")
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 }
 

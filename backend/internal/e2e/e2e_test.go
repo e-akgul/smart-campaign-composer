@@ -223,7 +223,7 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("still %s: %+v", raw.Status, tt)
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	if stats.Status != "completed" || stats.Totals.Sent != sms+email {
 		t.Fatalf("finished %s with %+v", stats.Status, stats.Totals)

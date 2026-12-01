@@ -1,7 +1,8 @@
 // Server-sent events over fetch (D7, D23). Content generation is a POST, so
 // EventSource cannot be used; its automatic reconnect would also start a new,
 // paid LLM call. SSEParser is pure and tested at every chunk boundary.
-import { ApiError, errorFromBody, newIdempotencyKey } from './client'
+import { ApiError, errorFromBody } from './client'
+import { freshKey } from './keys'
 
 export interface SSEEvent {
   event: string
@@ -57,7 +58,7 @@ export async function postSSE(path: string, opts: PostSSEOptions, onEvent: (e: S
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
-    'Idempotency-Key': newIdempotencyKey(),
+    'Idempotency-Key': freshKey(),
   }
   if (opts.ifMatch !== undefined) headers['If-Match'] = `"${opts.ifMatch}"`
   let res: Response

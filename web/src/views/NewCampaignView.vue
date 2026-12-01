@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { newIdempotencyKey, request, toApiError, type ApiError } from '../api/client'
+import { request, toApiError, type ApiError } from '../api/client'
+import { createActionKeys } from '../api/keys'
 import type { CampaignDetail, ChannelName } from '../api/types'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
@@ -41,12 +42,11 @@ const briefError = ref('')
 const briefCodes = new Set(['BRIEF_EMPTY', 'BRIEF_TOO_SHORT', 'BRIEF_TOO_LONG'])
 const retryable = new Set(['NETWORK', 'UNAVAILABLE', 'INTERNAL'])
 
-// One key per user action: a retry after a network error reuses it, so the
-// campaign is created at most once (R39b, S1). Editing the form starts a new
-// action.
-let key = ''
+// One key per form content: a retry after a network error reuses it, so the
+// campaign is created at most once (R39b, S1). Other content is another
+// request; going back to the same content is the same one again (D32).
+const keys = createActionKeys()
 watch([brief, channels, ctaURL, languages, ab], () => {
-  key = ''
   briefError.value = ''
 })
 
@@ -57,14 +57,15 @@ const valid = computed(() => {
 
 async function submit() {
   if (!valid.value || sending.value) return
-  key ||= newIdempotencyKey()
   sending.value = true
   try {
     const body: Record<string, unknown> = { brief: brief.value, channels: channels.value }
     if (languages.value.includes('en')) body.content_languages = languages.value
     if (ab.value) body.ab_test = true
     if (trimSpace(ctaURL.value)) body.cta_url = trimSpace(ctaURL.value)
-    const r = await request<CampaignDetail>('/api/campaigns', { method: 'POST', body, idempotencyKey: key })
+    const action = JSON.stringify(body)
+    const r = await request<CampaignDetail>('/api/campaigns', { method: 'POST', body, idempotencyKey: keys.key(action) })
+    keys.done(action)
     await router.push(`/kampanyalar/${r.data.id}`)
   } catch (e) {
     const err = toApiError(e)

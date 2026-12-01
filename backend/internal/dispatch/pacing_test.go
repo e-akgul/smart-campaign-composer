@@ -41,7 +41,7 @@ func (s *slowReply) reserve(ctx context.Context, db dispatch.DB, ch string, n in
 		s.mu.Lock()
 		s.held = slots
 		s.mu.Unlock()
-		time.Sleep(s.hold)
+		time.Sleep(s.hold) //nolint:forbidigo // a slot reservation reply held back on purpose
 	}
 	return slots, nil
 }
@@ -90,7 +90,7 @@ func pacing(t *testing.T, workers int, slow *slowReply) (testkit.ChannelCheck, f
 		if time.Now().After(deadline) {
 			t.Fatalf("campaign still %s after 60 s", status)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	// Slots right after the held batch were taken: going out late, it would
 	// have met their sends.

@@ -128,7 +128,7 @@ func TestAPIRestartDuringASend(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the send did not finish after the api restart")
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	done := firstEvent(t, s.base+"/api/campaigns/"+id+"/events")
 	if !strings.HasPrefix(done["status"].(string), "completed") {

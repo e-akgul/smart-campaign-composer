@@ -221,7 +221,7 @@ func waitFor(t *testing.T, d *testdb.DB, sql string) {
 		if n > 0 {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	t.Fatalf("still nothing after 5 s: %s", sql)
 }
@@ -281,7 +281,7 @@ func TestOwnLimitIsLoggedApartFromInjected429(t *testing.T) {
 	if limited != 3 {
 		t.Fatalf("%d of 8 limited at 5/s", limited)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) //nolint:forbidigo // the provider's own 1 s rate window must pass
 	if a := post(t, base, "sms", "f1", sms(phone, "Merhaba"), 2*time.Second); a.status != 429 || a.code() != "injected_429" || a.header.Get("Retry-After") == "" {
 		t.Fatalf("injected 429: %+v", a)
 	}
@@ -416,12 +416,12 @@ func TestArrivalTimeIgnoresTheWaitForTheDatabase(t *testing.T) {
 	go func() { done <- post(t, srv.URL, "sms", "k-wait", sms(phone, "Merhaba"), 5*time.Second) }()
 	// While the provider sleeps its latency, take its only connection for
 	// 700 ms: its final statement has to wait for it.
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) //nolint:forbidigo // let the provider enter its latency before the connection is taken
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(700 * time.Millisecond)
+	time.Sleep(700 * time.Millisecond) //nolint:forbidigo // hold the only connection for a fixed time
 	conn.Release()
 	if a := <-done; a.status != 200 {
 		t.Fatalf("send: %+v", a)

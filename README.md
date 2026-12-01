@@ -2,152 +2,265 @@
 
 [![ci](https://github.com/e-akgul/smart-campaign-composer/actions/workflows/ci.yml/badge.svg)](https://github.com/e-akgul/smart-campaign-composer/actions/workflows/ci.yml)
 
-Pazarlamacının doğal dille yazdığı kampanya isteğini Claude ile hedef kitleye ve SMS/e-posta içeriğine çeviren, onaya sunan ve gönderimi canlı izleten sistem. Bu README şu an iskelet aşamasındadır; tam hâli son fazda yazılacak (R46).
+Pazarlamacının doğal dille yazdığı kampanya isteğini (brief) Claude ile hedef kitleye ve SMS/e-posta metnine çeviren, pazarlamacının onayına sunan, gönderimi kanal başına saniyede 100 mesaj sınırının altında yapan ve canlı izleten sistem (Insider One case çalışması).
 
-## Ön koşullar
+**Değerlendiren için kısa yol:**
+1. [Hızlı başlangıç](#hızlı-başlangıç): `docker compose up`, sonra örnek brief.
+2. [Mimari özet](#mimari-özet) ve [Health check ve metrics](#health-check-ve-metrics).
+3. [Bilinen sınırlamalar](#bilinen-sınırlamalar) ve [Geliştirme fırsatları](#geliştirme-fırsatları).
 
-- Docker Engine 25+ ve Docker Compose v2.24+
-- GNU Make 3.81+
-- Host'ta Go veya Node gerekmez; derleme ve testler container içinde koşar.
+Ayrıntılı belgeler:
+- [docs/architecture.md](docs/architecture.md): mimari, veri modeli, durum makineleri, kayıp ve çift gönderim senaryoları.
+- [DECISIONS.md](DECISIONS.md): D0–D32 kararları, alternatifleriyle.
+- [docs/api.md](docs/api.md): API sözleşmesi, hata kodları, metrikler.
+- [docs/requirements.md](docs/requirements.md): gereksinimler ve faz kayıtları, kanıtlarıyla.
 
-## Çalıştırma
+## Hızlı başlangıç
+
+**Ön koşullar:** Docker Engine 25+ ve Docker Compose v2.24+; GNU Make 3.81+ (yalnızca `make` komutları için). Host'ta Go ya da Node gerekmez: derleme ve testler container içinde koşar.
 
 ```bash
 docker compose up
 ```
 
-`.env` dosyası gerekmez. `ANTHROPIC_API_KEY` tanımlı değilse mock LLM kullanılır. Ayarlanabilen değişkenler `.env.example` dosyasındadır.
+- `.env` dosyası gerekmez. `ANTHROPIC_API_KEY` tanımlı değilse sahte model (mock-llm) kullanılır.
+- İlk açılışta imajlar derlenir ve 5.000 kullanıcılık deterministik seed yüklenir.
+- Arayüz: <http://127.0.0.1:8088> (port `WEB_PORT` ile değişir; yalnızca 127.0.0.1'e açılır). Veritabanı ve diğer servisler host'a açılmaz.
 
-Arka planda başlatıp servislerin hazır olmasını beklemek için:
+Arka planda başlatıp bütün servisler sağlıklı olana kadar beklemek için `make up`.
 
-```bash
-make up
+**Örnek brief'le deneme:**
+1. "Yeni kampanya"ya şu brief'i yazın, SMS ve e-postayı seçin:
+   > Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.
+2. **Kitleyi çıkar:** model brief'i kurala çevirir (şehir İstanbul, son 30 günde sepete ekleme var, satın alma yok). 291 kişi eşleşir; izin ve geçerli adres sonrası SMS 192, e-posta 215 kişi.
+3. **İçeriği üret:** metin ekrana akarak gelir. Karakter sayaçları ve en uzun adla önizleme görünür; brief'te olmayan bir oran ya da bağlantı varsa uyarı çıkar.
+4. **Onayla**, sonra **Gönder.** Dashboard kanal başına sayıları, iki hızı ve ilerlemeyi canlı gösterir; gönderim birkaç saniyede `Tamamlandı` olur.
+5. **Kontrol:** `make send-check CAMPAIGN=<kampanya-id>` dashboard'daki "gönderildi"nin sağlayıcının kabulüne eşit olduğunu, çift mesaj olmadığını ve 1 sn'de 100 sınırının aşılmadığını gösterir.
+
+## Mimari özet
+
+```mermaid
+flowchart LR
+  B[Tarayıcı] -->|HTTP + SSE, 127.0.0.1| W[web: nginx + Vue]
+  W -->|/api| A[api: Go]
+  A -->|Messages API| L[Claude API ya da mock-llm]
+  A --> P[(PostgreSQL)]
+  K[worker: Go] --> P
+  K -->|SMS / e-posta| M[mock-provider]
+  M --> P
 ```
 
-Arayüz: <http://127.0.0.1:8088> (port `WEB_PORT` ile değiştirilebilir). Veritabanı host'a açılmaz.
+| Servis | İşi |
+|---|---|
+| `web` | Vue 3 arayüzünü sunar; `/api`'yi aynı origin'den, canlı akışı tamponlamadan api'ye iletir. Host'a açık tek servis |
+| `api` | Kampanya yaşam döngüsü: brief, LLM ile kitle ve içerik, doğrulama, sürümlü düzenleme, onay, gönder, zamanlanmış gönderim, canlı durum (SSE). Sağlayıcıyı çağırmaz |
+| `worker` | Gönderimi yapar: dondurulan kitleden mesajları oluşturur, kiralar, hız sınırına göre slot ayırır, sağlayıcıya gönderir, sonucu sınıflar ve tekrar dener; zamanı gelen planları başlatır, biten kampanyaları kapatır |
+| `postgres` | Tek durum kaynağı: kampanyalar, sürümler, mesaj kuyruğu, hız sınırı satırları, LLM kayıtları, seed |
+| `mock-llm` | Anthropic Messages API'nin istek ve akış biçimini taklit eder; key yokken aynı Claude istemcisi buna bağlanır |
+| `mock-provider` | SMS/e-posta sağlayıcısı taklidi: idempotency anahtarı, bilerek üretilen hatalar, kendi 100/sn sınırı, inceleme ucu |
+| `migrate-seed` | Tek seferlik iş: migration'lar, roller ve seed |
 
-## LLM ve mock
+**Akış:**
+1. **Brief'ten kural:** Brief, model tarafından bir segment kuralına (`segment.v1` JSON) çevrilir. Kural şemadan ve beyaz listeden geçer; derleyici onu parametreli SQL'e çevirir ve kanal başına ulaşılabilir kişi sayılır.
+2. **İçerik:** Model SMS'i, e-posta konusunu ve gövdesini akışla yazar. Çıktı şemadan, karakter sınırlarından (kitledeki en uzun adla) ve brief'le doğruluk karşılaştırmasından geçer.
+3. **Onay:** İçeriği ve kitleyi kilitler.
+4. **Gönder:** Kitleyi kanal başına bir listeye dondurur ve hemen döner.
+5. **Gönderim:** Worker mesajları oluşturur ve gönderir. Dashboard 500 ms'lik anlık görüntülerle güncellenir.
 
-- `ANTHROPIC_API_KEY` yoksa mock-llm kullanılır; arayüzdeki rozet etkin sağlayıcıyı gösterir. Mock'a sessiz geçiş yoktur: `LLM_PROVIDER=claude` key olmadan açılmaz.
-- Ayarlar: `LLM_MODEL` (varsayılan `claude-opus-5-5`), `LLM_EFFORT` (`low`), `LLM_REFUSAL_FALLBACK` (varsayılan `off`: model isteği reddederse adım `LLM_REFUSED` ile biter; `on`: reddedilen istek sunucu tarafında yedek modelle yanıtlanır). Fallback bir beta alanıdır ve gerçek API'yle hiç denenmedi; key'iniz varsa ancak `make smoke-live` ile denedikten sonra açın.
+**Ana kararlar:**
+- **Kuyruk, broker yok (D0, D1):** Postgres merkezli. Kuyruk `messages` tablosu; worker'lar `FOR UPDATE SKIP LOCKED` ile kiralar; çöken worker'ın mesajları kira dolunca yeniden alınır.
+- **Hız sınırı (D2):** Kanal başına veritabanında bir GCRA satırı, 90/sn (100'ün altında pay). Slotlar veritabanı saatinde verilir, her worker kendi saatine çevirir; birden çok worker birlikte sınırı aşmaz.
+- **Çift gönderim yok (D3, D4):**
+  - Mesaj başına deterministik idempotency anahtarı.
+  - Sağlayıcı aynı anahtara ilk kabulünü tekrar eder; her sonuç yazımı kira token'ına bağlıdır.
+  - Hatalar sınıflanır; en fazla 6 deneme ve 5 dk.
+- **LLM çıktısı (D5, D6, D20, D23):**
+  - Yalnızca veridir: şemadan ve doğrulayıcılardan geçmeyen çıktı onarıma ya da "yorumlanamadı"ya gider; SQL'e ya da şablona çalıştırılarak girmez.
+  - Resmî Go SDK kullanılır. İçerik akışlı üretilir.
+- **Tutarlılık (D7, D8, D13):**
+  - Kampanya ve mesaj durumları yalnızca durum makinesiyle, koşullu (CAS) `UPDATE`'le değişir.
+  - Kullanıcı eylemleri `If-Match` (sürüm) ve `Idempotency-Key` taşır.
+  - Canlı durum SSE'dir.
+- **Diğer:** Zamanlanmış gönderim (D28), dile göre içerik ve A/B (D30), akış denetiminin dayanıklılık önlemleri (D31).
+
+Bileşen sınırları, veri modeli, durum tabloları, hata noktaları ve 39 kayıp/çift gönderim senaryosu [docs/architecture.md](docs/architecture.md)'de.
+
+## Health check ve metrics
+
+Go servislerinde iki sağlık ucu var; web'de yalnızca `/healthz`, postgres'te `pg_isready`. compose bunları healthcheck olarak kullanır; `docker compose ps` her servisin durumunu gösterir.
+
+| Adres | Nerede | Ne döner |
+|---|---|---|
+| `GET /healthz` | web (host'tan: <http://127.0.0.1:8088/healthz>) | `200 ok`; nginx ayakta |
+| `GET /healthz` | api, worker, mock-provider, mock-llm (iç ağ, port 8080) | `200 {"status":"ok","service":"<ad>"}`: süreç ayakta |
+| `GET /readyz` | api, worker, mock-provider (iç ağ) | Veritabanına ulaşılıyorsa `200 {"status":"ok","service":"<ad>","checks":{"database":"ok"}}`, değilse `503`, `"status":"unavailable"` ve başarısız kontrol `"fail"`. mock-llm'in `/readyz`'si `/healthz` ile aynıdır |
+| `GET /metrics` | api ve worker (iç ağ) | Prometheus metin biçimi: `scc_*` serileri ve Go çalışma zamanı serileri |
+
+İç uçlar host'a açık değildir: nginx `/readyz` ve `/metrics`'i api'ye iletmez, host'tan istenirse arayüz sayfası döner. Bakmak için:
+
+```bash
+make smoke
+```
+
+`make smoke` her servisin sağlıklı olduğunu, migrate-seed'in 0 ile bittiğini, postgres'in host portu olmadığını ve hiçbir sürecin root olmadığını kontrol eder.
+
+```bash
+make metrics
+```
+
+`make metrics` api ve worker'ın `scc_` satırlarını basar. Başlıca seriler:
+- **Gönderim (worker):**
+  - `scc_send_attempts_total{channel,outcome}`, `scc_provider_responses_total{channel,code}`, `scc_send_retries_total`, `scc_messages_finished_total{channel,status,reason}`;
+  - kuyruk: `scc_queue_depth{channel}`, `scc_queue_oldest_seconds{channel}`, `scc_messages{channel,status}`;
+  - kira ve slot: `scc_lease_reclaims_total`, `scc_send_slot_misses_total`.
+- **LLM (api):** `scc_llm_calls_total{step,kind,outcome}`, `scc_llm_call_duration_seconds`, `scc_llm_first_event_seconds`, `scc_llm_tokens_total{step,direction}`, `scc_llm_validation_failures_total`, `scc_llm_runs_total`.
+- **HTTP (api):** `scc_http_requests_total{route,code}`, `scc_http_request_duration_seconds`.
+
+Tam liste ve etiketler [docs/api.md](docs/api.md#metrics)'de. Olay sayaçları yalnızca veritabanı yazımı commit olduktan sonra artar; testler sayaçları veritabanıyla karşılaştırır (D25). Kampanya başına canlı durum ayrıca `GET /api/campaigns/{id}/stats` ve SSE akışı `GET /api/campaigns/{id}/events` ile alınır.
+
+## LLM: gerçek model ve sahte model
+
+- **Sağlayıcı seçimi:**
+  - `ANTHROPIC_API_KEY` yoksa sahte model (mock-llm) kullanılır; arayüzdeki rozet etkin sağlayıcıyı gösterir.
+  - `LLM_PROVIDER=auto` (varsayılan): key varsa Claude, yoksa mock. `mock`: her zaman mock. `claude`: key ister; key yoksa api açılmaz, mock'a sessiz geçiş yoktur.
+- **Ayarlar:**
+  - `LLM_MODEL` (varsayılan `claude-opus-5-5`), `LLM_EFFORT` (`low`).
+  - `LLM_REFUSAL_FALLBACK` (varsayılan `off`): model reddederse adım `LLM_REFUSED` ile biter. `on` reddedilen isteği sunucu tarafında yedek modelle yanıtlatır. Beta bir alandır, gerçek API'yle denenmedi.
 - **Key ile deneme:** Key'i `.env`'e yazın, `make up`, ardından `make smoke-live`. Örnek brief'in kitle ve içerik adımları gerçek Claude API'siyle koşar. Her çağrının modeli, sonucu, süresi ve token'ları yazılır; kimseye mesaj gönderilmez ve key çıktıda görünmez.
-- **Üretim sınırı:** Aynı istemci kitle ve içerik üretimini ortalama dakikada 10, art arda en fazla 10 kez başlatabilir (`LLM_RATE_PER_MINUTE`, 0: sınır yok). Fazlası 429 alır ve arayüz kaç saniye beklemek gerektiğini söyler; modele ulaşmayan istek hak harcamaz.
-- **Mock senaryoları:** Brief'in sonuna `[mock:<senaryo>]` eklenir (varsayılanı `MOCK_LLM_SCENARIO` belirler); senaryo o kampanyanın her üretiminde tekrarlanır. Tam liste: [docs/api.md](docs/api.md).
-  - **Kitle:** `[mock:invalid_json_once]` onarımı, `[mock:rate_limited_once]` `retry-after`'a uyan retry'ı, `[mock:sql_injection]` şehir değerine SQL koyan bir çıktının reddedilmesini, `[mock:uninterpretable]` "yorumlanamadı" yanıtını gösterir.
-  - **İçerikte doğruluk uyarıları (R12):**
-    - `[mock:wrong_discount]`: içerik brief'te olmayan bir indirim oranı (%50) yazar. İçerik bölümünde "brief'te olmayan bir oran var: %50" uyarıları görünür; brief'te bir oran varsa (örneğin %30), o oranın metinde olmadığı uyarısı da gelir.
-    - `[mock:invented_link]`: gövdeye brief'te olmayan bir bağlantı koyar; "brief'te olmayan bir bağlantı var" uyarısı görünür.
+- **Üretim sınırı:** Aynı istemci kitle ve içerik üretimini ortalama dakikada 10, art arda en fazla 10 kez başlatabilir (`LLM_RATE_PER_MINUTE`, 0: sınır yok). Fazlası 429 alır ve arayüz kaç saniye beklemek gerektiğini söyler.
+- **Model kayıtları:** Kampanya sayfasındaki "Model kayıtları" bölümü her model çağrısının deneme sayısını, sonucunu, süresini, token'larını, doğrulama hatalarını ve ham çıktısını (yalnızca metin olarak) gösterir.
+- **Sahte modelin senaryoları:** Brief'in sonuna `[mock:<senaryo>]` eklenir (varsayılanı `MOCK_LLM_SCENARIO` belirler); senaryo o kampanyanın her üretiminde tekrarlanır. Tam liste [docs/api.md](docs/api.md)'de.
+  - **Kitle:**
+    - `[mock:invalid_json_once]`: onarım.
+    - `[mock:rate_limited_once]`: `retry-after`'a uyan retry.
+    - `[mock:sql_injection]`: şehir değerine SQL koyan çıktının reddi.
+    - `[mock:uninterpretable]`: "yorumlanamadı" yanıtı.
+  - **Doğruluk uyarıları (R12):**
+    - `[mock:wrong_discount]`: brief'te olmayan bir oran (%50) yazar.
+    - `[mock:invented_link]`: brief'te olmayan bir bağlantı koyar.
+
+    Uyarılar kaydı engellemez; onaydan önce tek tek kabul edilir. `%30`, `% 30`, `30%` ve `yüzde 30` aynı değer sayılır. Yazıyla yazılmış sayılar ("yüzde otuz") tanınmaz.
   - **İçerik akışı:**
     - `[mock:sms_too_long_once]`: sınırı aşan ilk taslak atılır ve onarılır.
-    - `[mock:stream_error_once]`: akış ortasında hata gelir; taslak atılır ve yeniden denenir.
-    - `[mock:cut]`: akış kopar; denemeler bitince hata ve "Tekrar dene" görünür.
-    - `[mock:slow_thinking]`: ilk metin gelmeden geçen süre sayılır; yaklaşık 100 sn sonra zaman aşımı gelir.
-
-    Akış senaryoları kitle adımını etkilemez.
-- **Doğruluk uyarıları:**
-  - Uyarılar kaydı engellemez; onaydan önce kabul edilir.
-  - Yüzde yazımları aynı değer sayılır: `%30`, `% 30`, `30%`, `30 %` ve `yüzde 30`. Brief'te %30 varken içerikteki "yüzde 30" uyarı vermez, "%50" verir.
-  - Yazıyla yazılmış sayılar ("yüzde otuz") tanınmaz; böyle bir oran uyarısız geçer.
-- **İçerik ayarları:**
-  - `SMS_FOOTER` (boş): SMS'e kendi satırında eklenir ve 160 karaktere sayılır.
-  - `PUBLIC_BASE_URL` (`http://127.0.0.1:8088`): e-postadaki abonelikten çıkma bağlantısının adresi. Bağlantı `/abonelik-iptal/<token>` demo sayfasına gider; sayfa şimdilik yalnızca bilgi verir.
-  - `UNSUBSCRIBE_HMAC_KEY`: bağlantı token'ının anahtarı. Demo değeri vardır; gerçek kullanımda değiştirin.
-  - `MOCK_LLM_CHUNK_DELAY_MS` (`80`): mock akışında parçalar arasındaki gecikme.
-- **Mock'un sınırları:** Bir model değildir; birkaç Türkçe kalıp tanır (şehir, "son N gün/hafta/ay", sepet, alışveriş yapan ya da yapmayan, dil, kanal). Yaş, cinsiyet gibi ifade edilemeyen ölçütleri uyarı olarak listeler; hiçbir ölçüt bulamadığı brief'te kural uydurmaz.
+    - `[mock:stream_error_once]`: akış ortasında hata, yeniden deneme.
+    - `[mock:cut]`: akış kopar; denemeler bitince "Tekrar dene".
+    - `[mock:slow_thinking]`: yaklaşık 100 sn sonra zaman aşımı.
+- **Sahte modelin sınırları:** Bir model değildir; birkaç Türkçe kalıp tanır (şehir, "son N gün/hafta/ay", sepet, alışveriş yapan ya da yapmayan, dil, kanal). Yaş, cinsiyet gibi ifade edilemeyen ölçütleri uyarı olarak listeler; ölçüt bulamadığı brief'te kural uydurmaz.
 
 ## Gönderim ve hız sınırı
 
-Kampanya sayfasında akış şu sırayla ilerler: kitle, içerik, onay, gönder, canlı dashboard.
+- **Onay:** Varsa her uyarı tek tek işaretlenir ve kısa bir gerekçe yazılır. Onay kitleyi, içeriği, kanalları ve SMS altbilgisini kilitler; sonraki bir düzenleme onayı kaldırır.
+- **Gönder:** Kanal başına kişi sayılarıyla bir kez daha sorulur. İstek hemen döner (bütün seed'e gönder 20 ms civarında, R14a); mesajları worker ardından oluşturur, dashboard o anda "Mesajlar kuyruğa alınıyor…" der. Gönderim başlayınca kampanya düzenlenemez.
+- **İzin:** Kitle sayılırken ve her mesaj gönderilmeden hemen önce kanal izni kontrol edilir; arada izni kalkan kişi `atlandı` olur.
+- **Dashboard:** Her kanalda kuyrukta, işleniyor, tekrar denenecek, gönderildi, başarısız ve atlandı sayıları, ilerleme ve iki hız:
+  - **İstek/sn:** Sağlayıcıya giden her istek, tekrar denemeler dahil. Hız sınırının saydığı budur: kanal başına saniyede 90 (`SEND_RATE_PER_SECOND`, 1–100).
+  - **Gönderildi/sn:** Sağlayıcının kabul ettiği mesajlar. Sahte sağlayıcı bilerek hata ürettiği için (%5 5xx, %3 429, %1 kabulden sonra zaman aşımı) yaklaşık 82 görünür.
 
-- **Onay:** Varsa her uyarı tek tek işaretlenir ve kısa bir gerekçe yazılır. Onay, kitleyi, içeriği, kanalları ve SMS altbilgisini kilitler; sonraki bir düzenleme onayı kaldırır.
-- **Gönder:** Kanal bazında kişi sayılarıyla bir kez daha sorulur. İstek hemen döner, mesajları worker ardından kuyruğa alır; dashboard o kısa anda "Mesajlar kuyruğa alınıyor…" der. Gönderim başlayınca kampanya düzenlenemez.
-- **Dashboard:** Her kanalda kuyrukta, işleniyor, tekrar denenecek, gönderildi, başarısız ve atlandı sayılarını, ilerlemeyi ve iki hızı gösterir:
-  - **İstek/sn:** sağlayıcıya giden her istek, tekrar denemeler dahil. Hız sınırının saydığı budur; sınır kanal başına saniyede 90'dır (`SEND_RATE_PER_SECOND`).
-  - **Gönderildi/sn:** sağlayıcının kabul ettiği mesajlar. Mock sağlayıcı bilerek hata ürettiği için (%5 5xx, %3 429, %1 kabulden sonra zaman aşımı) yaklaşık 82 görünür.
+  Bağlantı koparsa "yeniden bağlanıyor" der ve kendiliğinden döner. Sunucu veritabanını okuyamazsa son sayıları "güncellenemiyor" diye gösterir, "Canlı" demez.
 
-### Demo: hız sınırını görmek
-
-Örnek brief yaklaşık 400 mesaj üretir ve birkaç saniyede biter. Hız sınırını görmek için binlerce kişiyi seçen bu brief'i kullanın:
+**Hız sınırını görmek:** Örnek brief yaklaşık 400 mesajla birkaç saniyede biter. Binlerce kişiyi seçen şu brief'i kullanın:
 
 > Türkçe konuşan ve son 6 ayda alışveriş yapan kullanıcılara SMS ve e-posta ile %10 indirim duyurusu gönder.
 
-Mock LLM bunu "dil Türkçe ve son 180 günde en az bir alışveriş" kuralına çevirir: 2.405 kişi, SMS 1.607 ve e-posta 1.788 mesaj. Kitleyi çıkarın, içeriği üretin, onaylayın ve gönderin. Gönderim yaklaşık 35 sn sürer. İlk 20–22 sn'de dashboard her kanalda saniyede yaklaşık 90 istek ve 80'in üstünde gönderildi gösterir; kalan süre, son tekrar denemelerin bekleme süresidir.
+Kitle 2.405 kişi: SMS 1.607 ve e-posta 1.788 mesaj. Gönderim yaklaşık 35 sn sürer. İlk 20 sn'de dashboard her kanalda saniyede yaklaşık 90 istek gösterir; kalan süre son tekrar denemelerin beklemesidir.
 
-### Gönderim bitince iki kontrol
+**Gönderim bitince kontrol:**
 
 ```bash
 make send-check CAMPAIGN=<kampanya-id>
 ```
 
 Kampanya kimliği sayfanın adresindedir (`/kampanyalar/<kampanya-id>`). Komut kanal başına şunları yazar:
-- **Kayıp ya da çift yok:** dashboard'daki "gönderildi" sayısı, mock sağlayıcının kabul ettiği mesaj sayısına eşit. Hiçbir adres ve hiçbir idempotency anahtarı iki kez kabul edilmemiş.
-- **"Çok hızlı" 429 yok:** sağlayıcının kendi hız sınırından gelen 429 sayısı 0. Sağlayıcının bilerek ürettiği rastgele 429'lar ayrı sütunda gösterilir; bunlar beklenir ve her biri bekleme süresinden sonra yeniden denenir.
-- **Diğer kontroller:** sağlayıcıya gelen her isteğin worker'da bir deneme kaydı var; herhangi bir 1 saniyede 100'den fazla istek yok.
+- **Kayıp ya da çift yok:** dashboard'daki "gönderildi" = sağlayıcının kabulü; hiçbir adres ve anahtar iki kez kabul edilmemiş.
+- **Sağlayıcının kendi 429'u 0:** bilerek üretilen 429'lar ayrı sütunda gösterilir.
+- **1 sn tepe değeri ≤ 100:** hem isteğin worker'dan çıktığı anda hem sağlayıcıya varışta.
 
-Bir kontrol tutmazsa komut 1 ile çıkar. `make api-smoke` aynı kontrolleri örnek brief, demo brief ve bütün seed'e yapılan gönderim (R14a ölçümü) için kendiliğinden yapar.
+Bir kontrol tutmazsa komut 1 ile çıkar.
 
-**Mock sağlayıcının ayarları** (`.env.example`):
-- `MOCK_PROVIDER_5XX_PERCENT`, `MOCK_PROVIDER_429_PERCENT`, `MOCK_PROVIDER_TIMEOUT_PERCENT`: bilerek üretilen hata oranları (5, 3, 1).
-- `MOCK_PROVIDER_LATENCY_MS`: gecikme aralığı (`50-500`).
-- `MOCK_PROVIDER_RATE_LIMIT`: kendi sınırı (100/sn).
-- `MOCK_PROVIDER_SEED`: hataların tohumu; aynı tohumla aynı istek aynı hatayı alır.
-
-### Dayanıklılık: `make chaos`
-
-Çalışan yığını bilerek bozar ve her adımın sonunda send-check'i koşar:
-- **rate:** hatalar kapalı, iki worker ve aynı anda iki kampanya; kanal başına hiçbir 1 saniyede 100'den fazla istek yok, 2.000'i aşan kanalda ortalama 80/sn'nin üstünde.
-- **kill-worker:** gönderimin yaklaşık %30'unda worker `kill -9` ile öldürülür, 5 sn sonra yeniden başlar. Uçuştaki mesajlar kira dolunca (30 sn) yeniden alınır; kayıp ve çift yok.
-- **provider-down:** mock sağlayıcı 30 sn durur; mesajlar tekrar denenerek tamamlanır. Bu adımda enjekte hatalar kapalıdır, tek arıza kesintidir: 6. deneme ilkinden en az 49,6 sn sonra geldiği için 30 sn'lik kesinti tek başına bir mesajı tüketemez (D26).
-- **db-down:** Postgres 20 sn durur; bu sürede API 503 döner, sonra kendiliğinden toparlanır.
-- **all-fail:** sağlayıcı her isteği reddeder; her mesaj 6. denemede `failed`, kampanya `completed_with_failures` olur, sonsuz tekrar yok.
-
-Kesinti ve çökme adımlarında sağlayıcıya giden istek sayısı, worker'ın kaydettiği denemelerle birebir tutmayabilir. Bu fark çıktıda nedeniyle birlikte yazılır; kayıp ve çift kontrolleri yine kesindir.
+**Sahte sağlayıcının ayarları:**
+- `MOCK_PROVIDER_5XX_PERCENT`, `MOCK_PROVIDER_429_PERCENT`, `MOCK_PROVIDER_TIMEOUT_PERCENT`: hata oranları (5, 3, 1).
+- `MOCK_PROVIDER_LATENCY_MS` (`50-500`): gecikme aralığı.
+- `MOCK_PROVIDER_RATE_LIMIT` (100/sn): kendi sınırı.
+- `MOCK_PROVIDER_SEED`: aynı tohumla aynı istek aynı hatayı alır.
+- Çalışırken değiştirmek için `make provider-faults P5XX=40`; değersiz çağrı varsayılanlara döner.
 
 ## Zamanlanmış gönderim
 
-Onaylanmış bir kampanya hemen gönderilmek yerine ileri bir tarih ve saate planlanabilir (D28):
-- Saatler İstanbul saatiyle seçilir ve gösterilir. Geçmiş bir saat ya da bir dakikadan yakın an seçilemez; en fazla 30 gün ileriye planlanır.
-- Planlarken o anki tahmini kitle görünür. Kitle gönderim başladığı anda o anki verilerle yeniden belirlenir: örnek brief'teki "son 30 günde satın alma yok" kuralında, arada alışveriş yapan kişiye hatırlatma gitmez.
-- Planlanmış kampanya düzenlenemez; önce plan iptal edilir. Saat gelene kadar "Planı iptal et" ile iptal edilir.
+Onaylanmış bir kampanya ileri bir tarih ve saate planlanabilir (D28):
+- Saatler İstanbul saatiyle seçilir ve gösterilir. En erken bir dakika, en geç 30 gün sonrası seçilebilir.
+- Planlarken o anki tahmini kitle görünür. Kitle gönderim başladığı anda yeniden belirlenir: "son 30 günde satın alma yok" kuralında arada alışveriş yapan kişiye hatırlatma gitmez.
+- Planlanmış kampanya düzenlenemez; saat gelene kadar "Planı iptal et" ile iptal edilir.
 - Plan veritabanında durur. Sistem kapalıyken saat geçerse worker açılınca gönderimi başlatır; dashboard planlanan saati, başlama saatini ve gecikmeyi gösterir.
-- İki worker olsa da gönderim bir kez başlar; iptal ile başlama aynı ana denk gelirse yalnızca biri olur. Hız sınırı, çift gönderim yasağı ve gönderim anındaki izin kontrolü aynen geçerlidir.
+- İki worker olsa da gönderim bir kez başlar; iptal ile başlama aynı ana denk gelirse yalnızca biri olur.
 
 **Nasıl denenir:**
-1. `make up`, ardından `http://127.0.0.1:8088`'de örnek brief'le bir kampanya oluşturun, kitleyi ve içeriği üretip onaylayın.
-2. Onay kartında "İleri bir zamana planla"ya basın, 2–3 dakika sonrasını seçip "Planla"ya basın. Liste ve kampanya sayfası "Planlandı" ve saati gösterir; brief ve içerik düzenlenemez.
-3. Saat gelince sayfa kendiliğinden gönderime geçer ve dashboard planlanan ile başlama saatini gösterir.
-4. Gecikmeyi görmek için: planlayın, saat gelmeden `docker compose stop worker` ile worker'ı durdurun, saat geçtikten bir süre sonra `docker compose start worker`. Gönderim başlar ve dashboard gecikmeyi dakika olarak yazar.
-5. İptal için saat gelmeden "Planı iptal et"e basın; kampanya yeniden onaylı olur.
+1. Onaylı bir kampanyada "İleri bir zamana planla" ile 2–3 dakika sonrasını seçin. Liste ve sayfa "Planlandı" ve saati gösterir.
+2. Saat gelince sayfa kendiliğinden gönderime geçer.
+3. Gecikmeyi görmek için saat gelmeden `docker compose stop worker`, saat geçince `docker compose start worker`.
 
-## Kullanıcının diline göre içerik
+## Kullanıcının diline göre içerik ve A/B
 
-Bir kampanya Türkçenin yanında İngilizce de yazılabilir (D30). Seed'deki kullanıcıların yaklaşık %10'unun dili İngilizce; örnek brief'in kitlesinde 291 kişiden 29'u.
-- Brief kartında ya da yeni kampanya formunda "İngilizce konuşanlara İngilizce metin gönder" açılır.
+**İngilizce metin (D30):**
+- Brief kartında ya da yeni kampanya formunda "İngilizce konuşanlara İngilizce metin gönder" açılır. Seed'deki kullanıcıların yaklaşık %10'unun dili İngilizce; örnek brief'in kitlesinde 291 kişiden 29'u.
 - Model iki metni tek seferde yazar; içerik adımında "Türkçe" ve "İngilizce" sekmeleri görünür. Her metin aynı sınırlardan ve doğruluk kontrollerinden ayrı geçer (tarih ve son gün kontrolleri yalnızca Türkçede).
-- Dili İngilizce olan alıcıya İngilizce metin gider; adı yoksa "Valued customer" yazılır, e-postanın abonelikten çıkma satırı da İngilizcedir. Diğer herkes Türkçesini alır.
-- İngilizce açık ama İngilizce metin yoksa onay beklenir ("İngilizce metin eksik").
+- Dili İngilizce olan alıcıya İngilizce metin gider (ad yoksa "Valued customer"; abonelikten çıkma satırı da İngilizce). Diğer herkes Türkçesini alır. İngilizce açık ama İngilizce metin yoksa onay beklenir.
 
-**A/B varyantları:** "A/B testi: her dilde iki metin" açılırsa model her dilde aynı teklifi iki farklı biçimde yazar (Türkçe A ve B, İngilizce A ve B). Her dilin alıcıları kişiye göre sabit biçimde ikiye bölünür: aynı kişi SMS'te ve e-postada aynı metni alır. Dashboard "Metin setleri" kartında her kolu ayrı sayar. Kazanan seçilmez: sahte sağlayıcı açılma ya da tıklama verisi üretmiyor. Küçük kitlede kollar tam yarı yarıya olmayabilir; pay kartta görünür.
+**A/B varyantları:**
+- "A/B testi: her dilde iki metin" açılırsa model her dilde aynı teklifi iki farklı biçimde yazar.
+- Her dilin alıcıları kişiye göre sabit biçimde ikiye bölünür: aynı kişi SMS'te ve e-postada aynı metni alır.
+- Dashboard'daki "Metin setleri" kartı her kolu ayrı sayar. Küçük kitlede kollar tam yarı yarıya olmayabilir; pay kartta görünür.
+- Kazanan seçilmez (bkz. [Bilinen sınırlamalar](#bilinen-sınırlamalar)).
 
-**Nasıl denenir:** örnek brief'le kampanya oluşturun, İngilizce seçeneğini (ve isterseniz A/B testini) açın, kitleyi ve içeriği üretin. İçerik adımında "İngilizce" sekmesine geçin. Önizle'de dili İngilizce olan bir alıcı seçin: "Bu alıcı İngilizce metni alır" yazar. Gönderimden sonra `make psql` ile `SELECT variant, count(*) FROM messages WHERE campaign_id = '<id>' GROUP BY 1;` İngilizce mesajları sayar.
+**Nasıl denenir:** İngilizce seçeneğini (ve isterseniz A/B'yi) açın, kitleyi ve içeriği üretin, "Önizle"de dili İngilizce olan bir alıcı seçin. Gönderimden sonra:
 
-## Tarayıcı testi ve ekran görüntüleri
+```bash
+make psql
+```
 
-`make e2e`, çalışan yığında örnek brief'i bir kullanıcı gibi baştan sona götürür (Playwright, Chromium):
-1. Yeni kampanya sayfasında brief yazılır.
-2. Kitle çıkarılır: SMS 192, e-posta 215.
-3. İçerik ekrana akarak gelir (en az 5 ara güncelleme).
-4. Onaylanır ve gönderilir.
-5. Gönderim sürerken api yeniden başlatılır; dashboard kendiliğinden yeniden bağlanır ve sayılar tutarlı kalır (R20d).
-6. Dashboard `Tamamlandı` gösterir.
+Açılan psql'de `SELECT variant, count(*) FROM messages WHERE campaign_id = '<id>' GROUP BY 1;` her setin mesajlarını sayar.
 
-Sonra aynı kampanyaya send-check koşar. Yığın sahte modelle çalışmıyorsa (API key varsa) komut baştan durur. Bekleme sınırları geniştir (yavaş CI'da rastgele kırmızı olmasın); ölçülen süreler çıktıya yazılır. Önce `make up` gerekir. CI'da ayrı iştir; başarısız koşunun izi (trace) artifact olarak saklanır.
+## Testler ve doğrulama
 
-`make screenshots` aynı akışı koşar ve ekran görüntülerini `docs/img/`'e yazar: masaüstü (1280 px) ve telefon genişliği (390 px).
+| Komut | Ne yapar |
+|---|---|
+| `make test` | Backend (gerçek Postgres, `-race`) ve frontend (Vitest) testleri; internetsiz bir Docker ağında, API key'siz. Yaklaşık 2–3 dk |
+| `make lint` | golangci-lint, ESLint, vue-tsc, actionlint |
+| `make smoke` | Çalışan yığının sağlığı (yukarıda) |
+| `make api-smoke` | Örnek ve demo brief'i çalışan yığında nginx üzerinden API'ye koşar: sayılar referans SQL'le, onay, gönder, `completed`, send-check; sonda bütün seed'e gönderin ≤ 500 ms olduğu |
+| `make e2e` | Tarayıcı testi (Playwright): örnek brief'i yeni kampanya sayfasından `Tamamlandı`'ya götürür; gönderim sırasında api yeniden başlatılır, dashboard kendiliğinden döner; sonra send-check |
+| `make chaos` | Çalışan yığını bilerek bozar, her adımı send-check'le bitirir (aşağıda) |
+| `make scale-check` | 100.000 kullanıcıyla ayrı bir yığında sayım ve kuyruğa alma süresi |
+| `make verify` | Sırayla lint, test, yığın sağlığı, api-smoke ve tarayıcı testi; ilk hatada durur |
 
-Sayfa düzeni (D29): üstte adım çubuğu (Brief → Kitle → İçerik → Onay → Gönderim), solda üzerinde çalışılan adım, sağda gidecek kişi sayıları ve onayı bekleten engeller. İçerik yazılırken yanında SMS balonu ve e-posta kartı olarak görünür. Gönderim başlayınca dashboard sayfanın başına geçer: kanal başına sayılar ve hız sınırıyla yan yana saniyelik istek grafiği. Arayüz sistemin açık ya da koyu temasını izler.
+Test kapsamı:
+- **Senaryolar:** architecture.md'deki 39 kayıp ve çift gönderim senaryosunun her birinin etiketli bir testi var. Worker'ı kill -9 gibi durduran ve bağlantıları kesen test altyapısı kullanılır (D26).
+- **Uçtan uca:** örnek brief'in tam yığında uçtan uca testi var (R44).
+- **Ortak vektörler:** Go ve Vitest aynı Türkçe metin vektörlerini kullanır.
 
-> **Ekran görüntüleri sahte modelle alınmıştır.** Kitle kuralı ve metinler mock-llm'in ürettiğidir; gerçek Claude'un çıktısı farklı olabilir (bkz. Bilinen sınırlamalar).
+**`make chaos` adımları:**
+- **rate:** hatalar kapalı, iki worker, aynı anda iki kampanya. Kanal başına hiçbir 1 sn'de 100'den fazla istek yok; ortalama ≥ 80/sn.
+- **kill-worker:** gönderimin yaklaşık %30'unda worker `kill -9` ile durdurulur ve yeniden başlar; uçuştaki mesajlar kira dolunca yeniden alınır.
+- **provider-down:** sağlayıcı 30 sn durur; mesajlar tekrar denenerek tamamlanır.
+- **db-down:** Postgres 20 sn durur; o sırada API 503 döner, sonra kendiliğinden toparlanır.
+- **all-fail:** sağlayıcı her isteği reddeder; her mesaj 6. denemede `failed`, kampanya `completed_with_failures`, sonsuz tekrar yok.
+
+**Son ölçümler** (2026-12-01; ayrıntı ve koşu numaraları [requirements.md §8](docs/requirements.md)'de):
+- `make verify` 5/5 geçti; `make test` üç ardışık koşuda yeşil (30 Go paketi, 210 web testi).
+- CI'da chaos: iki worker ve iki kampanyada kanal başına tepe 91/sn, ortalama 89,4/sn, sağlayıcının kendi 429'u 0. Kesinti ve çökme adımlarında kayıp ve çift 0.
+- `make scale-check` (yerel arm64, 100.000 kullanıcı): bütün tabanın sayımı 0,96 sn (sınır 2 sn); 139.454 mesaj gönderden 0,36 sn sonra kuyruktaydı (sınır 30 sn).
+
+**CI:** Her push ve PR'da yedi iş koşar: `make lint`, `make test`, compose smoke (`.env`'siz up, smoke, api-smoke ve sahte modele karşı smoke-live), tarayıcı testi, `make chaos`, `make image-scan` ve `make secrets-scan`.
+
+## Ekran görüntüleri
+
+Sayfa düzeni (D29):
+- Üstte adım çubuğu (Brief → Kitle → İçerik → Onay → Gönderim).
+- Solda üzerinde çalışılan adım, sağda gidecek kişi sayıları ve onayı bekleten engeller.
+- İçerik yazılırken yanında SMS balonu ve e-posta kartı olarak görünür.
+- Gönderim başlayınca dashboard sayfanın başına geçer.
+- Arayüz sistemin açık ya da koyu temasını izler.
+
+> **Ekran görüntüleri sahte modelle alınmıştır.** Kitle kuralı ve metinler mock-llm'in ürettiğidir; gerçek Claude'un çıktısı farklı olabilir.
 
 | Kitle | İçerik |
 |---|---|
@@ -157,47 +270,136 @@ Sayfa düzeni (D29): üstte adım çubuğu (Brief → Kitle → İçerik → Ona
 |---|---|
 | ![Onay](docs/img/04-onay.png) | ![Dashboard: tamamlanan gönderim](docs/img/05-gonderim.png) |
 
-Telefon genişliğinde: [kampanya sayfası](docs/img/06-telefon-kampanya.png), [kampanya listesi](docs/img/07-telefon-liste.png). Yeni kampanya sayfası: [docs/img/01-yeni-kampanya.png](docs/img/01-yeni-kampanya.png).
+Telefon genişliğinde: [kampanya sayfası](docs/img/06-telefon-kampanya.png), [kampanya listesi](docs/img/07-telefon-liste.png). Yeni kampanya sayfası: [docs/img/01-yeni-kampanya.png](docs/img/01-yeni-kampanya.png). Görüntüler `make screenshots` ile aynı tarayıcı akışından üretilir.
 
 ## Bilinen sınırlamalar
 
-- **Gerçek Claude modeliyle denenmedi:** Geliştirme ortamında API key yoktu; bütün LLM akışı mock-llm'e karşı çalıştı.
+- **Gerçek Claude API'siyle hiç denenmedi.** Geliştirme ortamında API key yoktu. Bütün testler, ekran görüntüleri ve ölçümler sahte modelle (mock-llm) alındı.
   - **Doğrulananlar:**
-    - Giden istekler Messages API'nin dokümante biçimine uyuyor: golden request testleri ve mock-llm'in gerçek API'den taklit ettiği 400 kuralları (sampling parametresi, prefill, zorunlu `tool_choice`, desteklenmeyen şema anahtarları).
-    - Akış olay dizisi (`message_start` … `message_stop`), akış ortasında gelen hata, `max_tokens` ve `refusal` ele alınıyor.
-    - Retry, onarım ve zaman aşımları bütün hata sınıflarında çalışıyor.
-    - Modelin çıktısı ne olursa olsun şema ve içerik doğrulayıcılarından geçiyor.
+    - Giden istekler Messages API'nin dokümante biçimine uyuyor: golden request testleri ve mock-llm'in taklit ettiği 400 kuralları.
+    - Akış olay dizisi, akış ortasında hata, `max_tokens` ve `refusal` ele alınıyor.
+    - Retry, onarım ve zaman aşımları her hata sınıfında çalışıyor.
+    - Çıktı ne olursa olsun doğrulayıcılardan geçiyor.
   - **Doğrulanamayanlar:**
     - gerçek modelin bu prompt'larla ürettiği kuralların ve metinlerin kalitesi;
     - gecikme ve token sayıları;
-    - sunucu tarafı refusal fallback'inin beta alanını API'nin kabul edip etmediği. Bu yüzden fallback varsayılan olarak kapalı.
-  - **Key'i olan nasıl dener:** Key'i `.env`'e yazın, `make up`, sonra `make smoke-live`. Komut kitle ve içerik adımlarını gerçek API'yle koşar ve her çağrıyı raporlar. Fallback'i denemek için `LLM_REFUSAL_FALLBACK=on` ile `make up` ve yeniden `make smoke-live`. API alanı reddederse `LLM_REQUEST_REJECTED` görünür; o zaman ayarı `off`'a geri alın.
-- **Test ortamında sağlayıcı veritabanımızı paylaşır:** Mock sağlayıcı anahtar deposunu ve istek kaydını bizimle aynı Postgres'te (ayrı şemada) tutar. `make chaos`'un db-down adımında veritabanı durunca sağlayıcı da isteklerini kaydedemez; bu yüzden o adımda istek sayısı karşılaştırılmaz. Gerçek bir SMS/e-posta sağlayıcısı bizim veritabanımızdan bağımsızdır.
+    - refusal fallback'in beta alanının API'de kabul edilip edilmediği (bu yüzden varsayılan kapalı).
+  - Key'i olan [yukarıdaki](#llm-gerçek-model-ve-sahte-model) `make smoke-live` ile dener.
+- **A/B'de kazanan seçilmiyor.** Sahte sağlayıcı açılma ve tıklama verisi üretmiyor; kollar yalnızca gönderildi, başarısız ve atlandı olarak sayılır. Kitle kişiye göre md5 ile bölünür. Küçük kitlede kollar birkaç puan sapabilir; bu sapma dashboard'da görünür.
+- **"Gönderildi", sağlayıcının kabulüdür, teslim değil (D12).** Teslim raporu (webhook) yok.
+- **Giriş ve rol yetkisi yok (D10).** Uygulama yalnızca 127.0.0.1'e açılır; CSRF ve DNS rebinding'e karşı Origin, Host ve `Idempotency-Key` kontrolleri var. Hazırlayan ve onaylayan ayrımı (dört göz) yok.
+- **Sağlayıcı sahte; test ortamında veritabanımızı paylaşır.** Sahte sağlayıcı anahtar deposunu ve istek kaydını aynı Postgres'te, ayrı şemada tutar. `make chaos`'un db-down adımında sağlayıcı da kayıt yazamaz; o adımda istek sayısı karşılaştırılmaz.
+- **Doğruluk kontrollerinin dil sınırı.** Tarih ve "son gün" kontrolleri yalnızca Türkçe ifadeleri tanır. Oran, tutar, bağlantı ve kupon kontrolleri iki dilde de çalışır. Yazıyla yazılmış sayılar tanınmaz.
+- **Zamanlanmış gönderimin dakikliği ölçülmedi.** Worker saniyede bir kontrol eder. Testler saati ileri alarak çalışır; gerçek başlama sapması (hedef ±5 sn) ayrıca ölçülmedi.
+- **Uyku ve saat sıçraması.** Docker'ın sanal makinesi askıya alınıp uyandığında (ör. dizüstünün kapağı kapanınca) veritabanı saati ileri atlar. O anda süren bir gönderimde hız sınırı aşılabilir ve bazı mesajlar 5 dk sınırını geçip başarısız olabilir. Bir kez gözlendi; normal çalışmada olmayan bir durum olduğu için düzeltilmedi.
+- **Uzun sağlayıcı kesintisi:** Yaklaşık 50 sn'yi aşan bir kesintide (retry ufku 50–75 sn) mesajlar `failed(exhausted)` olur ve kendiliğinden yeniden kuyruğa girmez. Tekrar gönderim özelliği yok (architecture.md §10, K7).
+- **Gerçek sağlayıcının idempotency'si:** Çift gönderimi önleyen son halka, sağlayıcının aynı anahtara ilk kabulünü tekrar etmesidir; sahte sağlayıcı bunu yapar. Bunu desteklemeyen gerçek bir sağlayıcıda zaman aşımından sonraki retry çift gönderebilir (D3, D4; K8).
+- **Ortam varsayımları:**
+  - İzin kontrolü ile gönderim arasında kısa bir yarış var (slot beklemesi kadar; normalde 1 sn'nin altında).
+  - Postgres'te `fsync` ve `synchronous_commit` açık varsayılır.
+  - Operatör tarafındaki çift teslim kontrol dışıdır.
+  - Aynı kişinin farklı adresleri ayrı alıcı sayılır (K9).
+- **İmaj taraması yalnızca zafiyetlere bakar.** Git geçmişi ve dosyalar gitleaks ile gizli bilgi için taranır; imajların içi gizli bilgi için taranmaz.
+- **Çekirdek paketlerin test kapsamı:** segment %80, content %91, dispatch %80, llm %90; `jsonx` %69 (hedef %70).
+
+## Geliştirme fırsatları
+
+**Sektörde olup kapsam dışı bırakılanlar:**
+- **Kendine test gönderimi:** Onaydan önce metnin pazarlamacının kendi telefonuna ve adresine gönderilmesi. Bugün yalnızca ekranda önizleme var.
+- **Kişi başına sıklık sınırı:** Aynı kişiye belirli bir sürede en fazla N mesaj. Bugün iki ayrı kampanya aynı kişiye arka arkaya gidebilir.
+- **Sessiz saatler:** Gece saatlerinde gönderimin ertelenmesi. Bugün gönderim, ya da planlanan an, saate bakmaz.
+- **İYS ve SMS'teki ret talimatı:**
+  - Türkiye'de ticari ileti için İleti Yönetim Sistemi'ne (İYS) kayıtlı izin ve SMS'te ücretsiz ret yolu gerekir.
+  - Bugün izin seed'deki bir alandır; İYS sorgusu yok.
+  - SMS'teki ret metni yalnızca isteğe bağlı sabit altbilgiyle (`SMS_FOOTER`) eklenebilir. E-postada abonelikten çıkma bağlantısı var; sayfa bir demo.
+- **Türkçe karakterlerin SMS uzunluğuna etkisi:**
+  - ş, ğ, ı gibi harfler içeren bir SMS gerçek operatörde UCS-2'ye düşer: parça başına 70 karakter (birleşik mesajda 67).
+  - Bugün sınır 160 kod noktasıdır ve parça sayısı arayüzde yalnızca bilgi olarak gösterilir.
+  - Maliyet hesabı, GSM-7'ye uygun yazım önerisi ya da parça sınırı yok.
+
+**Yapılmayan bonuslar ve sonraki adımlar:**
+- Gönderim sürerken kampanya iptali.
+- Teslim raporu simülasyonu (webhook ile delivered/undelivered).
+- LLM değerlendirme seti (golden brief'lerle doğruluk oranı).
+- Rol bazlı yetki.
+- A/B için açılma ve tıklama verisiyle kazanan seçimi.
+- Gerçek bir sağlayıcı adaptörü.
+- Akış denetiminin dördüncü grubundan kalanlar (D31): İngilizce binlik ayırıcı, içerik sorunlarının sayısına sınır ve benzerleri.
+- **Ölçek:** Bugünkü tasarım tek Postgres ile kanal başına 100/sn hedefini karşılıyor. Milyonlarca kişi için kuyruğun bölümlenmesi ve hız sınırının dağıtık bir sayaca taşınması [architecture.md §9](docs/architecture.md)'da tartışılıyor.
+
+## Ortam değişkenleri
+
+Hepsi isteğe bağlıdır; boş değer compose'taki varsayılana düşer. Tam liste ve açıklamalar `.env.example`'da; kod bu listeyle birebir eşleşir (test).
+
+| Değişken | Varsayılan | İş |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | boş | Claude API key; boşsa sahte model |
+| `LLM_PROVIDER` | `auto` | `auto`, `mock` ya da `claude` |
+| `LLM_MODEL`, `LLM_EFFORT` | `claude-opus-5-5`, `low` | Model ve effort |
+| `LLM_REFUSAL_FALLBACK` | `off` | Reddedilen isteği yedek modele verme (beta) |
+| `LLM_RATE_PER_MINUTE` | `10` | İstemci başına dakikada LLM üretimi (0: sınırsız) |
+| `MOCK_LLM_SCENARIO`, `MOCK_LLM_CHUNK_DELAY_MS` | `ok`, `80` | Sahte modelin varsayılan senaryosu ve akış hızı |
+| `SEND_RATE_PER_SECOND` | `90` | Kanal başına saniyede en fazla gönderim (1–100) |
+| `SMS_FOOTER` | boş | SMS'e eklenen sabit satır; 160'a sayılır |
+| `PUBLIC_BASE_URL` | `http://127.0.0.1:8088` | Mesajlardaki bağlantıların adresi |
+| `UNSUBSCRIBE_HMAC_KEY` | demo değeri | Abonelikten çıkma token'ının anahtarı |
+| `MOCK_PROVIDER_*` | 5, 3, 1, `50-500`, 100, sabit tohum | Sahte sağlayıcının hataları, gecikmesi, sınırı ve tohumu |
+| `WEB_PORT` | `8088` | Arayüzün host portu (yalnızca 127.0.0.1) |
+| `MIGRATOR_DB_PASSWORD`, `APP_DB_PASSWORD`, `MOCK_DB_PASSWORD` | demo değerleri | Veritabanı rolleri (yalnızca iç ağ) |
+| `SEED_USERS` | `5000` | Seed kullanıcı sayısı; değişince `make reset` |
+| `LOG_LEVEL` | `info` | Log seviyesi |
 
 ## Komutlar
 
-```bash
-make help
-```
+`make help` bütün hedefleri listeler.
 
 | Komut | İş |
 |---|---|
-| `make up` / `make down` | Yığını başlatır / durdurur |
+| `make up` / `make down` | Yığını başlatır (sağlıklı olana kadar bekler) / durdurur |
+| `make ps` | Servislerin durumu |
 | `make reset` | Yığını durdurur ve veritabanını siler |
-| `make logs` | Logları izler (`make logs SERVICE=api`) |
-| `make test` | Bütün testleri container içinde, internetsiz koşar |
-| `make lint` | Go, TypeScript/Vue ve GitHub Actions linter'ları |
-| `make api-smoke` | Örnek ve demo brief'i çalışan yığında, nginx üzerinden API'ye koşar; onay, gönder ve iki kontrol dahil. Sonda bütün seed'e gönderin 500 ms içinde döndüğünü ölçer (R14a) |
-| `make send-check CAMPAIGN=<id>` | Biten bir gönderimi mock sağlayıcının kayıtlarıyla karşılaştırır; kanal başına 1 sn'lik tepe değeri hem gönderdiğimiz anda hem sağlayıcıya varışta gösterir |
-| `make metrics` | Çalışan api ve worker'ın metriklerini basar (gönderim, kuyruk, LLM) |
-| `make chaos` | Yığını bilerek bozar (worker'ı öldürme, sağlayıcı ve veritabanı kesintisi, %100 hata, hız ölçümü) ve kayıp ya da çift mesaj olmadığını kontrol eder |
-| `make provider-faults P5XX=40` | mock sağlayıcının hata oranlarını değiştirir; değersiz çağrı varsayılanlara döner |
-| `make scale-check` | 100.000 kullanıcıyla sayım ve kuyruğa alma süresini ayrı bir yığında ölçer. Son ölçüm (2026-12-01, yerel arm64): bütün tabanın sayımı 0,96 sn (sınır 2 sn); gönder 0,22 sn'de döndü, 139.454 mesaj gönderden 0,36 sn sonra kuyruktaydı (sınır 30 sn) (R37b) |
-| `make image-scan` | İmajları bilinen zafiyetlere karşı tarar (Trivy); düzeltmesi olan kritik bulguda başarısız olur |
-| `make e2e` | Tarayıcı testi: örnek brief'i çalışan yığında yeni kampanya sayfasından biten gönderime kadar götürür, sonra send-check |
-| `make screenshots` | Aynı akıştan README ekran görüntülerini `docs/img/`'e yazar (sahte modelle) |
-| `make verify` | Faz sonu doğrulaması: lint, test, yığının sağlığı, API smoke testi ve tarayıcı testi; ilk hatada durur |
-| `make secrets-scan` | gitleaks ile git geçmişi ve commit'lenebilecek dosyalar |
+| `make logs SERVICE=api` | Logları izler |
+| `make psql` | Yönetici rolüyle psql |
+| `make metrics` | api ve worker'ın `scc_` metrikleri |
+| `make send-check CAMPAIGN=<id>` | Biten gönderimi sağlayıcının kayıtlarıyla karşılaştırır |
+| `make provider-faults P5XX=40` | Sahte sağlayıcının hata oranlarını değiştirir |
+| `make smoke-live` | Key varsa örnek brief'in kitle ve içerik adımlarını gerçek API'yle koşar |
+| `make screenshots` | README ekran görüntülerini üretir |
+| `make image-scan` | İmajları Trivy ile zafiyetlere karşı tarar |
+| `make secrets-scan` | gitleaks: git geçmişi ve commit'lenebilecek dosyalar |
+
+Test ve doğrulama komutları [yukarıda](#testler-ve-doğrulama).
+
+## Repo düzeni
+
+```
+backend/   Go modülü: api, worker, migrate-seed (cmd/scc), mock-llm, mock-provider; internal/ paketleri
+web/       Vue 3 + TypeScript arayüzü, nginx yapılandırması, e2e/ (Playwright)
+scripts/   smoke, api-smoke, e2e, send-check, chaos, scale-check, verify, temiz klon kontrolü
+docs/      mimari, API, gereksinimler, ekran görüntüleri
+.claude/   Claude Code izin kuralları, hook'lar, skill'ler ve subagent'lar
+ai-sessions/  Claude oturumlarının temizlenmiş dışa aktarımları
+```
+
+**Bağımlılık yönü** (backend/internal, test dışı kod; döngü yok):
+
+```
+api, worker  →  campaign  →  dispatch, llm  →  content, segment  →  jsonx, textx
+api → live, idem, llmprovider;  dispatch, worker → provider → httpx;  her yerden → apperr, logx, metrics, ids
+```
+
+Giriş noktaları (`cmd/scc`: api, worker, migrate-seed) yalnızca `config` üzerinden ortamı okur ve paketleri birbirine bağlar. Paketlerin sorumlulukları [CLAUDE.md](CLAUDE.md#dizin-haritası)'de.
+
+## Claude ile geliştirme
+
+Proje baştan sona Claude Code ile, fazlara bölünerek geliştirildi. Her fazın hedefini ve her kararı geliştirici verdi; faz kayıtları [requirements.md §8](docs/requirements.md)'de.
+- **CLAUDE.md:** Projeye özgü kurallar, değişmez kurallar ve değişiklik tarifleri.
+- **`.claude/`:**
+  - **İzin kuralları:** `.env` okunamaz.
+  - **Hook'lar:** `bash-guard` gizli bilgiyi basan komutları engeller; `commit-gate` commit'ten önce mesajı, taramayı, lint'i ve testi denetler.
+  - **Skill'ler:** `verify`, `phase-close`, `ai-session-export`.
+  - **Subagent'lar:** `code-reviewer`, `requirements-auditor`.
+- **Oturum kayıtları:** [ai-sessions/](ai-sessions/README.md). Dışa aktarımlar commit'ten önce temizlenir; `make scrub-check` 0 bulgu ister.
 
 ## Geliştirme
 
@@ -207,6 +409,4 @@ Klonladıktan sonra bir kez:
 make hooks
 ```
 
-Bu komut git pre-commit hook'unu kurar: her commit'te staged dosyalar ve `ai-sessions/` gitleaks ile taranır (Docker'da). CI her push ve PR'da `make lint`, `make test`, compose smoke testi, `make chaos`, `make image-scan` ve `make secrets-scan` koşar.
-
-Mimari ve kararlar: [docs/architecture.md](docs/architecture.md), [DECISIONS.md](DECISIONS.md).
+Bu komut git pre-commit hook'unu kurar: her commit'te staged dosyalar ve `ai-sessions/` gitleaks ile taranır (Docker'da). `make go-tidy` ve `make web-lock` bağımlılık kilit dosyalarını container içinde üretir.

@@ -273,7 +273,7 @@ func (s *server) send(channel string) http.HandlerFunc {
 			return
 		}
 
-		time.Sleep(s.latency(key, attempt))
+		time.Sleep(s.latency(key, attempt)) //nolint:forbidigo // simulated provider latency
 		id := "pm_" + strconv.FormatUint(hash64(s.d.Config.Seed, key, "id"), 16)
 		outcome := "accepted"
 		if fault == FaultTimeout {

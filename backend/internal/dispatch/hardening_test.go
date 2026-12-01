@@ -26,7 +26,7 @@ func TestAFailingReservationDoesNotSpin(t *testing.T) {
 		}
 	}})
 	testkit.SendingCampaign(t, s.Stack, []string{"sms"}, pacingRule)
-	time.Sleep(time.Second)
+	time.Sleep(time.Second) //nolint:forbidigo // counts reservations over a fixed 1 s window
 	// About one try per poll on the channel; a hot loop makes hundreds.
 	if n := calls.Load(); n == 0 || n > 25 {
 		t.Fatalf("%d reservations in 1 s", n)
@@ -56,7 +56,7 @@ func TestAHangingReservationIsGivenUp(t *testing.T) {
 		if st == "completed" {
 			return
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	t.Fatalf("the send did not finish after a hanging reservation (%d calls)", calls.Load())
 }
@@ -92,7 +92,7 @@ func TestAPanickingRoundGivesItsBatchBack(t *testing.T) {
 func waitStatus(t *testing.T, d *testdb.DB, id string, within time.Duration) string {
 	t.Helper()
 	var st string
-	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) { //nolint:forbidigo // poll interval of a condition wait with a deadline
 		_ = d.Admin.QueryRow(context.Background(), `SELECT status FROM campaigns WHERE id = $1`, id).Scan(&st)
 		if st == "completed" || st == "completed_with_failures" {
 			break

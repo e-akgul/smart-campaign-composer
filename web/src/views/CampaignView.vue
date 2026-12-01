@@ -187,6 +187,7 @@ async function reload() {
       :error="store.error"
       retry
       @retry="reload"
+      @reload="reload"
     />
     <p v-if="store.loading && !store.detail">
       Yükleniyor…

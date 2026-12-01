@@ -29,7 +29,7 @@ const (
 
 // NewBackoff returns an empty Backoff.
 func NewBackoff() *Backoff {
-	return &Backoff{wait: map[string]backoffEntry{}, now: time.Now}
+	return &Backoff{wait: map[string]backoffEntry{}, now: time.Now} //nolint:forbidigo // D9: a retry pace, not a campaign decision (D31)
 }
 
 // waiting is the campaigns to pass over now; never nil (a NULL array in

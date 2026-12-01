@@ -200,6 +200,7 @@ async function generate() {
         :error="run.error"
         retry
         @retry="retry"
+        @reload="retry"
         @expired="store.dismissContentError()"
       />
       <p

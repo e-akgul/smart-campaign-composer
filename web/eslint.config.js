@@ -23,6 +23,22 @@ export default defineConfigWithVueTs(
         { property: 'trimStart', message: 'Use trimSpace from src/text/count: the same white-space set as the backend.' },
         { property: 'trimEnd', message: 'Use trimSpace from src/text/count: the same white-space set as the backend.' },
       ],
+      // D32: Idempotency-Keys are made only in src/api/keys.ts (one key per
+      // user action, kept until it succeeds).
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['../api/client', './client', '../../api/client'].map((name) => ({
+            name,
+            importNames: ['newIdempotencyKey'],
+            message: 'Make Idempotency-Keys with src/api/keys.ts (createActionKeys, freshKey).',
+          })),
+        },
+      ],
     },
+  },
+  {
+    files: ['src/api/keys.ts', 'src/__tests__/**'],
+    rules: { 'no-restricted-imports': 'off' },
   },
 )

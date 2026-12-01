@@ -54,7 +54,7 @@ func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("after %v still not: %s", within, what)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 }
 
@@ -230,7 +230,7 @@ func TestProviderOutageIsRetried(t *testing.T) {
 	waitFor(t, "every message refused once", 10*time.Second, func() bool {
 		return count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND attempts = 0`, id) == 0
 	})
-	time.Sleep(time.Second)
+	time.Sleep(time.Second) //nolint:forbidigo // the provider stays down for a fixed time
 	w.Provider.Restore(t)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
@@ -257,7 +257,7 @@ func TestWorkerSurvivesADatabaseOutage(t *testing.T) {
 		return count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND status = 'sent'`, id) > 0
 	})
 	w.DB.Cut()
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond) //nolint:forbidigo // the database stays cut for a fixed time
 	w.DB.Restore(t)
 	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
 		t.Fatalf("status %s", st)
@@ -349,7 +349,7 @@ func TestDecisionsFollowTheDatabaseClock(t *testing.T) {
 	waitFor(t, "every message waiting to retry", 10*time.Second, func() bool {
 		return count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND status <> 'retry'`, id) == 0
 	})
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond) //nolint:forbidigo // checks nothing is retried within a fixed time
 	if n := count(t, d, `SELECT count(*) FROM messages WHERE campaign_id = $1 AND attempts > 1`, id); n != 0 {
 		t.Fatalf("%d retries before the database clock moved", n)
 	}

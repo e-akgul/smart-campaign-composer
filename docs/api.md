@@ -17,8 +17,9 @@ Her `/api/` isteği şu kontrollerden geçer; kontrolü geçemeyen istek işleyi
 | Gövde | En fazla 64 KiB; tek bir JSON değeri; yinelenen anahtar yok; geçerli UTF-8; metinlerde U+0000 yok | 413 `BODY_TOO_LARGE`, 400 `INVALID_JSON` |
 | Şema | Bilinmeyen alan yok, tipler doğru | 422 `VALIDATION_FAILED` |
 
-- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma, onay ya da gönder isteği ilk yanıtı bayt bayt tekrarlar ve ikinci bir etki yaratmaz; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Onay ve gönderde karşılaştırma `If-Match`'i de kapsar: aynı anahtar başka bir sürümle 422 alır. Anahtarın kapsamı uçtur; onay ve gönderde kampanya da kapsama girer. Yalnızca 2xx yanıtlar saklanır (24 saat). Tekrar edilen yanıt `Idempotent-Replayed: true` başlığını taşır: gövde ilk yanıtındır ve kampanyanın o arada değişmiş hâlinden eski olabilir; arayüz bu başlıkta kampanyayı yeniden okur (D31). Anahtar her veri değiştiren istekte zorunludur (CSRF); diğer isteklerde yanıt tekrarlanmaz.
+- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma, onay, gönder, planlama (`POST /schedule`) ya da plan iptali (`DELETE /schedule`) isteği ilk yanıtı bayt bayt tekrarlar ve ikinci bir etki yaratmaz; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Onay, gönder ve planlamada karşılaştırma `If-Match`'i de kapsar: aynı anahtar başka bir sürümle 422 alır. Anahtarın kapsamı uçtur; onay, gönder ve planlamada kampanya da kapsama girer. Yalnızca 2xx yanıtlar saklanır (24 saat). Tekrar edilen yanıt `Idempotent-Replayed: true` başlığını taşır: gövde ilk yanıtındır ve kampanyanın o arada değişmiş hâlinden eski olabilir; arayüz bu başlıkta kampanyayı yeniden okur (D31). Anahtar her veri değiştiren istekte zorunludur (CSRF); diğer isteklerde yanıt tekrarlanmaz.
 - **Sürüm:** Kampanya yanıtları `ETag: "<version>"` taşır. Düzenlemeler `If-Match: "<version>"` ister: başlık yoksa 428 `IF_MATCH_REQUIRED`, biçimi yanlışsa 400 `IF_MATCH_INVALID`, sürüm eskiyse 409 `VERSION_CONFLICT` (`params.current_version` ile).
+- **Başlıklar:** JSON yanıtları `X-Content-Type-Options: nosniff` taşır.
 - **İzleme:** Her yanıt `X-Request-ID` taşır; nginx'in verdiği kimlik korunur ve loglarda `request_id` alanında görünür.
 
 ## Hata zarfı
@@ -71,7 +72,7 @@ Yanıt `201`, `Location: /api/campaigns/<id>`, `ETag: "1"` ve kampanya ayrıntı
 
 ### `GET /api/campaigns?limit=20&cursor=...&status=...`
 
-Kampanyalar, yeniden eskiye. `next_cursor` boş değilse sonraki sayfa için `cursor` olarak gönderilir. `status` isteğe bağlıdır ve durum listesinden biridir (`draft`, `approved`, `scheduled`, `sending`, `completed`, `completed_with_failures`); verilirse her sayfa yalnızca o durumdaki kampanyaları taşır, imleç de aynı süzgeçle kullanılır. Listede olmayan bir değer 422 `VALIDATION_FAILED` (`/status`) döner (D29).
+Kampanyalar, yeniden eskiye. `limit` 1–100'dür, varsayılan 20; aralık dışı ya da sayı olmayan değer 20 sayılır. `next_cursor` boş değilse sonraki sayfa için `cursor` olarak gönderilir; çözülemeyen `cursor` 422 `VALIDATION_FAILED` döner. `status` isteğe bağlıdır ve durum listesinden biridir (`draft`, `approved`, `scheduled`, `sending`, `completed`, `completed_with_failures`); verilirse her sayfa yalnızca o durumdaki kampanyaları taşır, imleç de aynı süzgeçle kullanılır. Listede olmayan bir değer 422 `VALIDATION_FAILED` (`/status`) döner (D29).
 
 ```json
 { "items": [{ "id": "…", "brief_excerpt": "…", "status": "draft", "channels": ["sms", "email"], "version": 1,
@@ -86,6 +87,7 @@ Kampanya ayrıntısı; `ETag` güncel sürümdür.
 {
   "id": "…", "brief": "…", "channels": ["sms", "email"], "cta_url": null, "status": "draft", "version": 2,
   "send_started_at": null, "completed_at": null, "created_at": "…", "updated_at": "…",
+  "schedule": null, "content_languages": ["tr"], "ab_test": false,
   "generation": { "in_progress": false },
   "segment": {
     "id": "…", "seq": 1, "source": "llm",
@@ -99,9 +101,18 @@ Kampanya ayrıntısı; `ETag` güncel sürümdür.
                 "email": { "reachable": 215, "excluded": { "no_consent": 68, "invalid_contact": 7, "duplicate_address": 1 } } },
     "warnings": [],
     "created_at": "…"
-  }
+  },
+  "content": null,
+  "content_env": { "…": "…" },
+  "readiness": { "ready": false, "blockers": [{ "code": "CONTENT_REQUIRED" }], "warnings": [] },
+  "approval": null
 }
 ```
+
+- `content_languages`: kampanyanın yazıldığı diller (`["tr"]` ya da `["tr", "en"]`; D30).
+- `ab_test`: her dilde ikinci bir metin seti istenip istenmediği (R53).
+- `schedule`: planlanmış gönderimin planı; hiç planlanmadıysa ya da iptal edildiyse `null` (D28).
+- `content`, `content_env`, `readiness` ve `approval` yoksa `null` döner; ayrıntıları aşağıda.
 
 Her kanalda `matched = reachable + no_consent + invalid_contact + duplicate_address` (R4a).
 
@@ -195,13 +206,13 @@ Elle yazılan ya da düzeltilen kural (R5c, Y7; `If-Match` gerekli). LLM çıkt�
 SMS metnini, e-posta konusunu ve gövdesini LLM üretir; yanıt akar (R7; `If-Match` gerekli, gövde `{}`). Kampanya İngilizce de yazılıyorsa model aynı çağrıda İngilizce seti de yazar (prompt `content.v2`, D30); her set ayrı doğrulanır, birinin hatası onarıma gider. Tarayıcı yanıtı `fetch` ile okur; EventSource kullanılmaz, çünkü kendiliğinden yeniden bağlanması ücretli bir çağrıyı yeniden başlatırdı. Bu yüzden akışta `retry:` satırı yoktur (D7, D23).
 
 - **Akıştan önce** reddedilen istekler normal JSON hata zarfıyla ve HTTP durumuyla döner: sürüm eski 409 `VERSION_CONFLICT`, başka bir üretim sürüyor 409 `GENERATION_IN_PROGRESS`, kitle yok 409 `SEGMENT_REQUIRED`. Bu durumlarda LLM çağrılmaz.
-- **Akış başlayınca** yanıt `200`, `Content-Type: text/event-stream`, `X-Accel-Buffering: no`. Olaylar:
+- **Akış başlayınca** yanıt `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Olaylar:
 
 | Olay | Veri | Anlamı |
 |---|---|---|
 | `started` | `{campaign_id}` | Kira alındı; hemen gelir |
 | `attempt` | `{n, kind, wait_ms}` | `n`. çağrı başlıyor (`initial`, `retry`, `repair`); `n > 1` önceki taslağın atıldığını söyler |
-| `field_delta` | `{n, field, text}` | `field` (`sms_text`, `email_subject`, `email_body`) alanına eklenen metin; Türkçe dışındaki setin alanları setin adıyla öneklidir (`en__sms_text`, D30); `n`'i eski olan parça yok sayılır |
+| `field_delta` | `{n, field, text}` | `field` (`sms_text`, `email_subject`, `email_body`) alanına eklenen metin; `tr` dışındaki her setin alanları setin adıyla öneklidir (`en__…`, `tr_b__…`, `en_b__…`; örneğin `en__sms_text`, D30); `n`'i eski olan parça yok sayılır |
 | `fallback` | `{n, served_model}` | Reddeden modelin yerine yedek model devam ediyor; taslak silinmez |
 | `draft_discarded` | `{n, reason, errors[]}` | Ekrandaki taslak kaydedilmeyecek: geçersiz, kesik, akış hatası ya da zaman aşımı. Ham çıktı yok: alan yolu, kod ve parametreler; ayrıştırıcının serbest metinli açıklaması (`detail`) gönderilmez, `llm_calls`'ta kalır |
 | `result` | kampanya ayrıntısı | Doğrulanmış içerik yeni sürüm olarak kaydedildi (`version` bir arttı) |
@@ -230,17 +241,17 @@ Elle yazılan ya da düzenlenen metinler (R11; `If-Match` gerekli). Üç alan da
                         "email_subject": "30% off your cart", "email_body": "Hi {{first_name}},\n\nYour cart is waiting." } } }
 ```
 
-`variants` (D30) Türkçe dışındaki setlerdir; yalnızca kampanyanın `content_languages`'ındaki diller kabul edilir (başkası 422 `VALIDATION_FAILED`, `/variants/<set>`). Her set kendi dilinin geri dönüş metinleriyle ölçülür; hata yolu seti adlandırır (`/en/email_body`). Kampanya ayrıntısında `content.variants` ve set başına `content.variant_lengths`, `content_env.variables_by_language` ise her dilin geri dönüş metinleri döner. İngilizce açık ama İngilizce set yoksa onay engeli 409 `CONTENT_SETS_INCOMPLETE` (`params.missing`). İngilizce setin uyarı kimlikleri setin adını taşır (`PERCENT_NOT_IN_BRIEF:en/sms_text:…`, alan `en/sms_text`); tarih ve son gün kontrolleri yalnızca Türkçe metinde çalışır.
+`variants` (D30) `tr` dışındaki setlerdir. Kabul edilen anahtarlar `content_languages` ve `ab_test`'e göre belirlenir: `en`, `tr_b`, `en_b`; kampanyanın kullanmadığı set 422 `VALIDATION_FAILED` (`/variants/<set>`). Her set kendi dilinin geri dönüş metinleriyle ölçülür; hata yolu seti adlandırır (`/en/email_body`). Kampanya ayrıntısında `content.variants` ve set başına `content.variant_lengths`, `content_env.variables_by_language` ise her dilin geri dönüş metinleri döner. İngilizce açık ama İngilizce set yoksa onay engeli 409 `CONTENT_SETS_INCOMPLETE` (`params.missing`). İngilizce setin uyarı kimlikleri setin adını taşır (`PERCENT_NOT_IN_BRIEF:en/sms_text:…`, alan `en/sms_text`); tarih ve son gün kontrolleri yalnızca Türkçe metinde çalışır.
 
 ### `GET /api/campaigns/{id}/preview?user_id=`
 
-Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş hâldir; `recipients` seçilebilecek ilk 20 alıcıdır (yalnızca ad ve soyad, adres yok); `user_id` verilirse `recipient` o kişiye gidecek metindir; `variant` alıcının aldığı settir (dili İngilizce olan alıcıya, set varsa `en`: İngilizce geri dönüş metinleri ve sistem satırlarıyla). Kampanya İngilizce de yazılıyorsa `worst_cases.en` İngilizce setin en kötü durumudur. SMS altbilgiyle, e-posta gövdesi kampanya bağlantısı ve abonelikten çıkma satırıyla birlikte gösterilir; `body_length` bu iki sistem satırını saymaz (R9e). Render tek geçişlidir; boş ya da süslü parantez içeren değer değişkenin geri dönüş metnini alır, böylece bir değer yanındaki parantezle de `{{` oluşturamaz (R10c, d, g). İçerik yoksa 409 `CONTENT_REQUIRED`; alıcı kitlede değilse 404.
+Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş hâldir; `recipients` seçilebilecek ilk 20 alıcıdır (yalnızca ad ve soyad, adres yok); `user_id` verilirse `recipient` o kişiye gidecek metindir; `variant` alıcının aldığı settir: `tr`, `en`, `tr_b` ya da `en_b` (dili İngilizce olan alıcıya, set varsa `en`: İngilizce geri dönüş metinleri ve sistem satırlarıyla; A/B testinde kişinin kolu). `worst_cases`, kullanılan `tr` dışındaki her setin en kötü durumudur (`en`, `tr_b`, `en_b`). SMS altbilgiyle, e-posta gövdesi kampanya bağlantısı ve abonelikten çıkma satırıyla birlikte gösterilir; `body_length` bu iki sistem satırını saymaz (R9e). Render tek geçişlidir; boş ya da süslü parantez içeren değer değişkenin geri dönüş metnini alır, böylece bir değer yanındaki parantezle de `{{` oluşturamaz (R10c, d, g). İçerik yoksa 409 `CONTENT_REQUIRED`, kitle yoksa 409 `SEGMENT_REQUIRED`; `user_id` pozitif tam sayı değilse 422 `VALIDATION_FAILED`; alıcı kitlede değilse 404.
 
 ```json
-{ "worst_case": { "sms": "Ayşe Gülşen Şükriye Çağla Öykü Işıl Ecem, sepetindeki ürünler…", "sms_length": 119,
+{ "worst_case": { "variant": "tr", "sms": "Ayşe Gülşen Şükriye Çağla Öykü Işıl Ecem, sepetindeki ürünler…", "sms_length": 119,
                   "email_subject": "…", "email_body": "…\n\nBu e-postaları almak istemiyorsanız aboneliğinizden çıkabilirsiniz: http://127.0.0.1:8088/abonelik-iptal/…",
                   "subject_length": 67, "body_length": 214 },
-  "recipient": null,
+  "recipient": { "user_id": 1, "variant": "tr", "sms": "Selin, sepetindeki ürünler…", "…": "…" },
   "recipients": [{ "id": 1, "first_name": "Selin", "last_name": "Aksoy" }] }
 ```
 
@@ -290,7 +301,7 @@ curl -sS -X POST "$BASE/api/campaigns/$ID/approve" -H 'Content-Type: application
 
 - `readiness`'teki her uyarı `acks`'te olmalı; eksikse 422 `WARNINGS_NOT_ACCEPTED` (`params.missing`). Uyarı varken `note` boşsa 422 `APPROVAL_NOTE_REQUIRED`. Uyarı yoksa ikisi de boş gönderilebilir (`{}`).
 - `note` NFC'den sonra en fazla 500 kod noktasıdır; aşarsa 422 `VALIDATION_FAILED` (`errors[]`: `/note`, `OUT_OF_RANGE`). `acks` en fazla 500 kimlik alır, her biri en fazla 200 karakter.
-- Engeller: 409 `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `AUDIENCE_EMPTY`; 422 `CONTENT_INVALID` (alan hatalarıyla). Taslak olmayan kampanya 409 `INVALID_TRANSITION`, eski sürüm 409 `VERSION_CONFLICT`.
+- Engeller: 409 `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `CONTENT_SETS_INCOMPLETE`, `AUDIENCE_EMPTY`, `CAMPAIGN_SCHEDULED`; 422 `CONTENT_INVALID` (alan hatalarıyla). Taslak olmayan kampanya 409 `INVALID_TRANSITION`, eski sürüm 409 `VERSION_CONFLICT`.
 - Onay; kitle ve içerik sürümlerini, kanalları, o anki SMS altbilgisini, onaylananın özetini (`approved_digest`), kabul edilen uyarıları ve gerekçeyi kaydeder. Sürüm artmaz (`ETag` aynı kalır). Sonraki her düzenleme onayı kaldırır ve kampanyayı taslağa döndürür (R13b).
 - Yanıt `200` ve kampanya ayrıntısı (`status: "approved"`, `approval` dolu). Aynı anahtar ve gövdeyle tekrar aynı yanıtı verir.
 
@@ -349,7 +360,7 @@ Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan g
 
 ### `GET /api/campaigns/{id}/events`
 
-SSE akışı (R21b, D7). Bağlanınca güncel anlık görüntü hemen gelir, sonra yalnızca değiştiğinde; olay gövdesi `/stats` ile aynıdır. Sunucu 500 ms'de bir okur; 15 sn'de bir `: ping` gönderir; `retry: 1000` ile tarayıcıya yeniden bağlanma süresini bildirir. Kampanya yoksa akış başlamadan JSON 404 döner.
+SSE akışı (R21b, D7; `Cache-Control: no-cache`, `X-Accel-Buffering: no`). Bağlanınca güncel anlık görüntü hemen gelir, sonra yalnızca değiştiğinde; olay gövdesi `/stats` ile aynıdır. Sunucu 500 ms'de bir okur; 15 sn'de bir `: ping` gönderir; `retry: 1000` ile tarayıcıya yeniden bağlanma süresini bildirir. Kampanya yoksa akış başlamadan JSON 404 döner.
 
 ```text
 retry: 1000
@@ -360,6 +371,14 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 
 : ping
 ```
+
+## Sağlık uçları (iç ağ)
+
+`GET /healthz` ve `GET /readyz` api'nin kendi uçlarıdır; nginx bunları yönlendirmez (web'in `/healthz`'i nginx'in kendisidir). Compose healthcheck'leri kullanır.
+
+- `/healthz` süreç ayaktaysa `200`: `{"status":"ok","service":"api"}`.
+- `/readyz` veritabanını dener: `{"status":"ok","service":"api","checks":{"database":"ok"}}`; başarısızsa `503`, `"status":"unavailable"` ve `"database":"fail"`. Hatanın ayrıntısı yalnızca logda.
+- worker ve mock-provider aynı uçları aynı biçimde sunar (`service` kendi adıdır). mock-llm'de iki uç da yalnızca süreci yoklar.
 
 ## Metrics (iç ağ, R22, D25)
 

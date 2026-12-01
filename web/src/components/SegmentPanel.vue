@@ -276,6 +276,7 @@ async function saveValues(conditions: Condition[]) {
         :error="error"
         :retry="retryable.has(error.code)"
         @retry="retry"
+        @reload="retry"
         @expired="error = null"
       />
       <p

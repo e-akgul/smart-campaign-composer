@@ -8,11 +8,13 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
 
 	"scc/internal/apperr"
+	"scc/internal/logx"
 	"scc/internal/textx"
 )
 
@@ -54,7 +56,7 @@ func (a *API) gate(route string, next http.Handler) http.Handler {
 		start := time.Now()
 		defer func() {
 			if p := recover(); p != nil {
-				a.log.Error("panic in handler", "request_id", rid, "panic", textx.Truncate(stringify(p), 300))
+				a.log.Error("panic in handler", "request_id", rid, "panic", logx.PanicValue(p), "stack", string(debug.Stack()))
 				if !rec.wrote {
 					a.fail(rec, r, apperr.New(apperr.Internal, "internal error"))
 				}
@@ -149,13 +151,3 @@ func (r *recorder) Write(b []byte) (int, error) {
 }
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
-
-func stringify(v any) string {
-	if err, ok := v.(error); ok {
-		return err.Error()
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return "non-string panic value"
-}

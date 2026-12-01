@@ -98,7 +98,7 @@ provider-faults: ## Recreate the mock provider with fault percentages (P5XX, P42
 	MOCK_PROVIDER_5XX_PERCENT=$(or $(P5XX),5) MOCK_PROVIDER_429_PERCENT=$(or $(P429),3) \
 		MOCK_PROVIDER_TIMEOUT_PERCENT=$(or $(PTIMEOUT),1) $(COMPOSE) up -d --wait mock-provider
 
-verify: ## Phase check: lint, test, stack health and the API smoke test; stops at the first failure
+verify: ## Phase check: lint, test, stack health, the API smoke test and the browser test; stops at the first failure
 	@sh scripts/verify.sh
 
 docs-check: ## Check that every make target mentioned in the docs exists

@@ -12,6 +12,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"scc/internal/httpx"
 	"scc/internal/ids"
 	"scc/internal/jsonx"
 	"scc/internal/textx"
@@ -445,40 +446,16 @@ func classify(err error, a *Attempt) time.Duration {
 // wait that does not fit into the rest of the step ends the step (Run).
 const retryAfterLimit = time.Hour
 
-// retryAfterAt reads the server's wait (RFC 9110 §10.2.3): retry-after-ms or
-// retry-after in whole milliseconds or seconds, or retry-after as an HTTP
-// date relative to now. Anything else (negative, fractional, "inf") is
-// ignored and the backoff applies; a value is never shortened.
+// retryAfterAt reads the server's wait with the one shared reader
+// (httpx.RetryAfter, D32): retry-after-ms, retry-after in seconds or as an
+// HTTP date relative to now; anything else is ignored and the backoff
+// applies; a value is never shortened below what the server asked.
 func retryAfterAt(h http.Header, now time.Time) time.Duration {
-	if d, ok := digits(h.Get("Retry-After-Ms"), time.Millisecond); ok {
-		return d
+	d, ok := httpx.RetryAfter(h, now)
+	if !ok {
+		return 0
 	}
-	v := strings.TrimSpace(h.Get("Retry-After"))
-	if d, ok := digits(v, time.Second); ok {
-		return d
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return min(max(t.Sub(now), 0), retryAfterLimit)
-	}
-	return 0
-}
-
-// digits parses a non-negative integer count of unit; a number too large
-// for a Duration becomes retryAfterLimit.
-func digits(v string, unit time.Duration) (time.Duration, bool) {
-	if v == "" {
-		return 0, false
-	}
-	for _, c := range v {
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n > int64(retryAfterLimit/unit) {
-		return retryAfterLimit, true
-	}
-	return time.Duration(n) * unit, true
+	return min(d, retryAfterLimit)
 }
 
 // backoff is the wait before retry n: the configured function, or 1 s, 2 s

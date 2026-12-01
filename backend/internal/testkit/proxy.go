@@ -90,7 +90,7 @@ func (p *Proxy) Restore(t testing.TB) {
 			p.serve(ln)
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // retry interval while the port is still held
 	}
 	t.Fatalf("proxy restore: %v", err)
 }

@@ -10,6 +10,7 @@ linters:
     - errorlint
     - forbidigo
     - noctx
+    - nolintlint
   settings:
     errcheck:
       # Writes to stdout/stderr or a hash cannot usefully fail here.
@@ -30,6 +31,19 @@ linters:
         # (D5, R36c). Enforced in the packages that build SQL.
         - pattern: ^fmt\.(Sprint|Sprintf|Sprintln)$
           msg: build SQL only from constant fragments and $n parameters
+        # D32: a fixed sleep made tests slow or flaky again and again; wait
+        # for a condition with a deadline, or say why the time itself matters.
+        - pattern: ^time\.Sleep$
+          msg: "wait for a condition with a deadline, or justify the fixed time: //nolint:forbidigo // <reason> (D32)"
+        # D9, D32: campaign decisions are taken on the database clock
+        # (clock.app_now()). Enforced in the packages that decide; dispatch
+        # keeps its Go-side pace on purpose (D2) and is not listed.
+        - pattern: ^time\.(Now|Since|Until)$
+          msg: "decide on the database clock (clock.app_now(), D9); a Go-side pace or timer is a D9 exception: //nolint:forbidigo // D9: <reason>"
+    nolintlint:
+      # Every exception names its reason (D32).
+      require-explanation: true
+      require-specific: true
   exclusions:
     rules:
       - path: internal/config/
@@ -41,6 +55,14 @@ linters:
           - forbidigo
       - path-except: internal/(segment|campaign|dispatch|idem|live|mockprovider)/
         text: build SQL only
+        linters:
+          - forbidigo
+      - path-except: internal/(campaign|live|idem|segment|content)/
+        text: database clock
+        linters:
+          - forbidigo
+      - path: _test\.go
+        text: database clock
         linters:
           - forbidigo
       - path: _test\.go

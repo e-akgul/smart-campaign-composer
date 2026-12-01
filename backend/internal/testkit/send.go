@@ -162,6 +162,6 @@ func Expand(t testing.TB, pool *pgxpool.Pool, id string) {
 		if time.Now().After(deadline) {
 			t.Fatalf("campaign %s not expanded after 10 s", id)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 }

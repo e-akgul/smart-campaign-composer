@@ -304,7 +304,9 @@ describe('value correction retry (R39f)', () => {
     }
     const { w, sent } = await failedSave([failure(409, 'VERSION_CONFLICT')], [detail, { ...detail, version: 3, segment: theirs }])
     expect(w.find('[data-test="segment-error"]').text()).toContain('siz bakarken değişti')
-    await w.find('[data-test="segment-error"] [data-test="retry"]').trigger('click')
+    // D32: a conflict offers the reload, not a retry.
+    expect(w.find('[data-test="segment-error"] [data-test="retry"]').exists()).toBe(false)
+    await w.find('[data-test="segment-error"] [data-test="reload-campaign"]').trigger('click')
     await flushPromises()
     expect(w.find('[data-test="value-form"]').exists()).toBe(false)
     expect(w.find('[data-test="rule"]').text()).toContain('Ankara')

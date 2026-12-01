@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { ApiError, errorFromEvent, newIdempotencyKey, request, toApiError, type FieldError } from '../api/client'
+import { ApiError, errorFromEvent, request, toApiError, type FieldError } from '../api/client'
+import { createActionKeys } from '../api/keys'
 import { postSSE } from '../api/sse'
 import type {
   CampaignDetail,
@@ -275,15 +276,8 @@ export const useCampaignStore = defineStore('campaign', () => {
   // One Idempotency-Key per action, kept until the action succeeds: a retry
   // after a lost answer repeats the same request and gets the server's first
   // answer instead of acting twice (R39b, D13).
-  const actionKeys = new Map<string, string>()
-  function actionKey(action: string): string {
-    let key = actionKeys.get(action)
-    if (!key) {
-      key = newIdempotencyKey()
-      actionKeys.set(action, key)
-    }
-    return key
-  }
+  const keys = createActionKeys()
+  const actionKey = keys.key
 
   // Approval locks the campaign at the version the person saw; every
   // warning is accepted by its id, with the reason (R13, R13g).
@@ -298,7 +292,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
       idempotencyKey: actionKey(action),
     })
-    actionKeys.delete(action)
+    keys.done(action)
     await settleAnswer(current.id, r)
   }
 
@@ -314,7 +308,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
       idempotencyKey: actionKey(action),
     })
-    actionKeys.delete(action)
+    keys.done(action)
     await refresh()
     return r.data
   }
@@ -333,7 +327,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
       idempotencyKey: actionKey(action),
     })
-    actionKeys.delete(action)
+    keys.done(action)
     await settleAnswer(current.id, r)
   }
 
@@ -350,7 +344,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
       idempotencyKey: actionKey(action),
     })
-    actionKeys.delete(action)
+    keys.done(action)
     await settleAnswer(current.id, r)
   }
 

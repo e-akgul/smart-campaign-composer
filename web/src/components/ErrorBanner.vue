@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 
 import type { ApiError } from '../api/client'
 import { errorMessage, fieldMessageAt } from '../i18n/errors'
@@ -43,6 +43,13 @@ watch(
 onBeforeUnmount(stop)
 
 const counting = computed(() => left.value !== null)
+// D32: a version conflict is never retried as it was (it would only conflict
+// again); where the parent listens for reload, the way out is offered even if
+// it did not ask for it.
+const listensForReload = Boolean(getCurrentInstance()?.vnode.props?.onReload)
+const conflict = computed(() => props.error?.code === 'VERSION_CONFLICT')
+const offerRetry = computed(() => props.retry && !counting.value && !conflict.value)
+const offerReload = computed(() => props.reload || (conflict.value && listensForReload))
 const shown = computed(() => props.error !== null && left.value !== 0)
 const textWith = (wait: number | null) => {
   if (!props.error) return ''
@@ -78,7 +85,7 @@ const spoken = computed(() => textWith(first.value))
       </li>
     </ul>
     <button
-      v-if="retry && !counting"
+      v-if="offerRetry"
       type="button"
       data-test="retry"
       @click="emit('retry')"
@@ -86,7 +93,7 @@ const spoken = computed(() => textWith(first.value))
       Tekrar dene
     </button>
     <button
-      v-if="reload"
+      v-if="offerReload"
       type="button"
       data-test="reload-campaign"
       @click="emit('reload')"

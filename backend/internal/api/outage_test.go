@@ -12,7 +12,7 @@ import (
 
 func getStatus(t *testing.T, url string) (int, string) {
 	t.Helper()
-	res, err := http.Get(url) //nolint:noctx // test helper
+	res, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}

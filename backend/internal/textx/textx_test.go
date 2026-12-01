@@ -128,10 +128,10 @@ func TestSharedVectors(t *testing.T) {
 // "İstanbul" would miss "istanbul". (In JavaScript, "İ".toLowerCase() is even
 // two code points.) FoldKey makes these rules explicit.
 func TestStdlibCaseRulesAreNotTurkish(t *testing.T) {
-	if strings.ToUpper("i") != "I" || strings.ToLower("I") != "i" { //nolint:forbidigo // demonstrates the forbidden calls
+	if strings.ToUpper("i") != "I" || strings.ToLower("I") != "i" {
 		t.Fatal("stdlib casing changed; revisit the premise of textx")
 	}
-	if strings.EqualFold("İstanbul", "istanbul") { //nolint:forbidigo // demonstrates the forbidden call
+	if strings.EqualFold("İstanbul", "istanbul") {
 		t.Fatal("strings.EqualFold now folds İ; revisit the premise of textx")
 	}
 	if textx.FoldKey("İstanbul") != textx.FoldKey("istanbul") || textx.FoldKey("ISPARTA") != "isparta" {

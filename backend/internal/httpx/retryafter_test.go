@@ -26,6 +26,8 @@ func TestRetryAfterForms(t *testing.T) {
 		{"garbage", "soon", 0, false},
 		{"fraction", "1.5", 0, false},
 		{"absent", "", 0, false},
+		{"plus sign", "+5", 0, false},
+		{"overflow is the bound", "99999999999999999999", 24 * time.Hour, true},
 	} {
 		h := http.Header{}
 		if c.value != "" {
@@ -35,5 +37,21 @@ func TestRetryAfterForms(t *testing.T) {
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: %v %v, want %v %v", c.name, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+// D32: Retry-After-Ms (whole milliseconds) comes first; a bad one falls back
+// to Retry-After.
+func TestRetryAfterMilliseconds(t *testing.T) {
+	ref := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	h := http.Header{}
+	h.Set("Retry-After-Ms", "1500")
+	h.Set("Retry-After", "9")
+	if got, ok := httpx.RetryAfter(h, ref); got != 1500*time.Millisecond || !ok {
+		t.Fatalf("ms first: %v %v", got, ok)
+	}
+	h.Set("Retry-After-Ms", "soon")
+	if got, ok := httpx.RetryAfter(h, ref); got != 9*time.Second || !ok {
+		t.Fatalf("bad ms falls back: %v %v", got, ok)
 	}
 }

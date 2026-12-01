@@ -104,7 +104,7 @@ func TestServeDrainsInFlightRequests(t *testing.T) {
 	started := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		close(started)
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(300 * time.Millisecond) //nolint:forbidigo // a slow handler for the shutdown drain
 		_, _ = io.WriteString(w, "done")
 	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

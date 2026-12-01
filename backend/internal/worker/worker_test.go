@@ -56,7 +56,7 @@ func waitDone(t *testing.T, d *testdb.DB, id string, within time.Duration) strin
 		if strings.HasPrefix(status, "completed") {
 			return status
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	t.Fatalf("campaign %s still sending after %v", id, within)
 	return ""
@@ -70,7 +70,7 @@ func waitCount(t *testing.T, d *testdb.DB, sql, id string) {
 		if count(t, d, sql, id) > 0 {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // poll interval of a condition wait with a deadline
 	}
 	t.Fatalf("still nothing after 10 s: %s", sql)
 }
