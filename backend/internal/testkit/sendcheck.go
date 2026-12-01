@@ -21,6 +21,9 @@ type ChannelCheck struct {
 	DuplicateAddresses, DoubleAccept int
 	Requests, Attempts               int
 	RateLimited, Fault429, Peak      int
+	// SentPeak is Peak over our side: requests by the moment they left the
+	// worker, in any 1 s window.
+	SentPeak int
 }
 
 // SendCheck runs the send-check of a campaign as the admin role.
@@ -44,7 +47,7 @@ func SendCheck(t testing.TB, admin *pgxpool.Pool, campaignID string) []ChannelCh
 	for rows.Next() {
 		var c ChannelCheck
 		if err := rows.Scan(&c.Channel, &c.Status, &c.Total, &c.Sent, &c.Accepted, &c.DuplicateAddresses,
-			&c.DoubleAccept, &c.Requests, &c.Attempts, &c.RateLimited, &c.Fault429, &c.Peak); err != nil {
+			&c.DoubleAccept, &c.Requests, &c.Attempts, &c.RateLimited, &c.Fault429, &c.Peak, &c.SentPeak); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, c)

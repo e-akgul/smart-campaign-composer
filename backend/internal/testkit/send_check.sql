@@ -13,7 +13,13 @@
 -- rate_limited         the provider's own "too fast" 429s (must be 0)
 -- fault_429            the provider's injected 429s (expected, shown apart)
 -- peak                 most requests of the channel in any 1 s window while the
---                      campaign was sending, all campaigns together (≤ 100)
+--                      campaign was sending, all campaigns together, as the
+--                      provider logged their arrival (≤ 100)
+-- sent_peak            the same window over our side: attempts by the moment
+--                      the request left the worker (send_attempts.started_at),
+--                      all campaigns together (≤ 100). Next to peak it tells
+--                      whether an excess began when we sent or only on arrival.
+--                      A refused connection counts too, so it errs high.
 WITH c AS (
     SELECT id, status, send_started_at, coalesce(completed_at, clock.app_now()) AS ended_at
     FROM campaigns WHERE id = current_setting('scc.check_campaign')::uuid
@@ -47,12 +53,20 @@ WITH c AS (
         FROM mock_provider.request_log l, c
         WHERE l.received_at >= c.send_started_at AND l.received_at <= c.ended_at) w
     GROUP BY channel
+), sent_peak AS (
+    SELECT channel, max(n) AS sent_peak FROM (
+        SELECT a.channel, count(*) OVER (PARTITION BY a.channel ORDER BY a.started_at
+               RANGE BETWEEN CURRENT ROW AND interval '999999 microseconds' FOLLOWING) AS n
+        FROM send_attempts a, c
+        WHERE a.started_at >= c.send_started_at AND a.started_at <= c.ended_at) w
+    GROUP BY channel
 )
 SELECT msg.channel, (SELECT status FROM c), msg.total, msg.sent,
        coalesce(acc.accepted, 0), coalesce(acc.duplicate_addresses, 0), coalesce(dbl.double_accepts, 0),
        coalesce(log.requests, 0), coalesce(att.attempts, 0),
-       coalesce(log.rate_limited, 0), coalesce(log.fault_429, 0), coalesce(peak.peak, 0)
+       coalesce(log.rate_limited, 0), coalesce(log.fault_429, 0), coalesce(peak.peak, 0),
+       coalesce(sent_peak.sent_peak, 0)
 FROM msg
 LEFT JOIN acc USING (channel) LEFT JOIN dbl USING (channel) LEFT JOIN log USING (channel)
-LEFT JOIN att USING (channel) LEFT JOIN peak USING (channel)
+LEFT JOIN att USING (channel) LEFT JOIN peak USING (channel) LEFT JOIN sent_peak USING (channel)
 ORDER BY msg.channel DESC

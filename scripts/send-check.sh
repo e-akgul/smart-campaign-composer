@@ -66,15 +66,17 @@ fi
 set -- $dash
 dash_sms=${1:-0} dash_email=${2:-0}
 
-printf '%-6s %-24s %8s %10s %9s %9s %13s %9s %9s %8s %13s %8s\n' \
-	channel status messages dashboard accepted dup_addr double_accept requests attempts own_429 injected_429 peak_1s
+# sent_1s: our requests in any 1 s window, by the moment they left the
+# worker; peak_1s: the same window as the provider logged their arrival.
+printf '%-6s %-24s %8s %10s %9s %9s %13s %9s %9s %8s %13s %8s %8s\n' \
+	channel status messages dashboard accepted dup_addr double_accept requests attempts own_429 injected_429 sent_1s peak_1s
 fail=0
-while read -r ch st total sent accepted dup dbl requests attempts own injected peak; do
+while read -r ch st total sent accepted dup dbl requests attempts own injected peak sent_peak; do
 	[ -n "$ch" ] || continue
 	shown=$dash_sms
 	[ "$ch" = email ] && shown=$dash_email
-	printf '%-6s %-24s %8s %10s %9s %9s %13s %9s %9s %8s %13s %8s\n' \
-		"$ch" "$st" "$total" "$shown" "$accepted" "$dup" "$dbl" "$requests" "$attempts" "$own" "$injected" "$peak"
+	printf '%-6s %-24s %8s %10s %9s %9s %13s %9s %9s %8s %13s %8s %8s\n' \
+		"$ch" "$st" "$total" "$shown" "$accepted" "$dup" "$dbl" "$requests" "$attempts" "$own" "$injected" "$sent_peak" "$peak"
 	problems=""
 	case $st in completed*) ;; *) problems="$problems; still $st" ;; esac
 	[ "$shown" = "$sent" ] || problems="$problems; the dashboard shows $shown, the database $sent"
@@ -101,12 +103,13 @@ while read -r ch st total sent accepted dup dbl requests attempts own injected p
 	else
 		[ "$requests" = "$attempts" ] || problems="$problems; $requests provider requests but $attempts recorded attempts reached it"
 	fi
-	[ "$peak" -le "$limit" ] || problems="$problems; $peak requests in one second"
+	[ "$sent_peak" -le "$limit" ] || problems="$problems; we sent $sent_peak requests in one second"
+	[ "$peak" -le "$limit" ] || problems="$problems; $peak requests arrived in one second (we sent at most $sent_peak)"
 	if [ -n "$problems" ]; then
 		echo "FAIL $ch${problems}"
 		fail=1
 	else
-		echo "ok   $ch: dashboard sent $shown = provider accepted $accepted; no duplicates; own 429s 0 (injected 429s $injected); peak $peak/s"
+		echo "ok   $ch: dashboard sent $shown = provider accepted $accepted; no duplicates; own 429s 0 (injected 429s $injected); peak sent $sent_peak/s, arrived $peak/s"
 	fi
 done <<EOF
 $rows

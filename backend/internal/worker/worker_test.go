@@ -82,6 +82,12 @@ func check(t *testing.T, d *testdb.DB, id string) []testkit.ChannelCheck {
 		if c.Sent != c.Accepted || c.DuplicateAddresses != 0 || c.DoubleAccept != 0 || c.RateLimited != 0 || c.Requests != c.Attempts {
 			t.Errorf("send-check %+v", c)
 		}
+		// Our side of the 1 s window is measured wherever anything was
+		// sent (the tests run faster than 90/s; the limit itself is checked
+		// in TestTwoWorkersShareTheLimit).
+		if c.Attempts > 0 && c.SentPeak < 1 {
+			t.Errorf("send-check our peak %d: %+v", c.SentPeak, c)
+		}
 	}
 	return cs
 }
@@ -217,8 +223,9 @@ func TestShutdownReleasesWaitingMessages(t *testing.T) {
 	}
 }
 
-// R15a, R15b, Y10: two workers share one limit per channel: the provider
-// never sees more than rate+1 requests in any 1 s window and never says
+// R15a, R15b, Y10: two workers share one limit per channel: neither our
+// side (when the requests left) nor the provider (when they arrived) sees
+// more than rate+1 requests in any 1 s window, and the provider never says
 // "too fast".
 func TestTwoWorkersShareTheLimit(t *testing.T) {
 	d := testdb.Seeded(t)
@@ -230,8 +237,8 @@ func TestTwoWorkersShareTheLimit(t *testing.T) {
 		t.Fatalf("status %s", st)
 	}
 	for _, c := range check(t, d, id) {
-		if c.Peak > 21 || c.Total < 20 {
-			t.Fatalf("peak %d for %d messages at 20/s", c.Peak, c.Total)
+		if c.SentPeak > 21 || c.Peak > 21 || c.Total < 20 {
+			t.Fatalf("peak sent %d, arrived %d for %d messages at 20/s", c.SentPeak, c.Peak, c.Total)
 		}
 	}
 }
