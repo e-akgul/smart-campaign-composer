@@ -127,7 +127,9 @@ Bir kampanya Türkçenin yanında İngilizce de yazılabilir (D30). Seed'deki ku
 - Dili İngilizce olan alıcıya İngilizce metin gider; adı yoksa "Valued customer" yazılır, e-postanın abonelikten çıkma satırı da İngilizcedir. Diğer herkes Türkçesini alır.
 - İngilizce açık ama İngilizce metin yoksa onay beklenir ("İngilizce metin eksik").
 
-**Nasıl denenir:** örnek brief'le kampanya oluşturun, İngilizce seçeneğini açın, kitleyi ve içeriği üretin. İçerik adımında "İngilizce" sekmesine geçin. Önizle'de dili İngilizce olan bir alıcı seçin: "Bu alıcı İngilizce metni alır" yazar. Gönderimden sonra `make psql` ile `SELECT variant, count(*) FROM messages WHERE campaign_id = '<id>' GROUP BY 1;` İngilizce mesajları sayar.
+**A/B varyantları:** "A/B testi: her dilde iki metin" açılırsa model her dilde aynı teklifi iki farklı biçimde yazar (Türkçe A ve B, İngilizce A ve B). Her dilin alıcıları kişiye göre sabit biçimde ikiye bölünür: aynı kişi SMS'te ve e-postada aynı metni alır. Dashboard "Metin setleri" kartında her kolu ayrı sayar. Kazanan seçilmez: sahte sağlayıcı açılma ya da tıklama verisi üretmiyor. Küçük kitlede kollar tam yarı yarıya olmayabilir; pay kartta görünür.
+
+**Nasıl denenir:** örnek brief'le kampanya oluşturun, İngilizce seçeneğini (ve isterseniz A/B testini) açın, kitleyi ve içeriği üretin. İçerik adımında "İngilizce" sekmesine geçin. Önizle'de dili İngilizce olan bir alıcı seçin: "Bu alıcı İngilizce metni alır" yazar. Gönderimden sonra `make psql` ile `SELECT variant, count(*) FROM messages WHERE campaign_id = '<id>' GROUP BY 1;` İngilizce mesajları sayar.
 
 ## Tarayıcı testi ve ekran görüntüleri
 

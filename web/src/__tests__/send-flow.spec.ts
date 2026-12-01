@@ -276,7 +276,7 @@ describe('sending', () => {
       expect(b.attributes('disabled'), b.text()).toBeDefined()
     }
     const boxes = w.findAll('input[type="checkbox"]')
-    expect(boxes.length).toBe(3) // two channels and the English option (D30)
+    expect(boxes.length).toBe(4) // two channels, the English option and the A/B test (D30)
     for (const c of boxes) {
       expect(c.attributes('disabled')).toBeDefined()
     }
@@ -334,6 +334,39 @@ describe('dashboard', () => {
     // Review #3: skipped messages show on the channel's own card.
     expect(card.find('[data-test="card-skipped"]').text()).toBe('15')
     expect(w.find('[data-test="sent-total"]').text()).toContain('1.700')
+  })
+
+  // D30, R53: with more than one text set the dashboard counts each; the
+  // winner cannot be named without opens or clicks, and it says so.
+  it('shows the counters of each text set', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const c = (sent: number) => ({ total: 100, pending: 100 - sent, in_flight: 0, retry: 0, sent, failed: 0, skipped: 0 })
+    FakeSource.all.at(-1)?.emit(snapshot({ variants: { tr: c(40), tr_b: { ...c(38), total: 96, pending: 58 } } } as Partial<Snapshot>))
+    await flushPromises()
+    const v = w.find('[data-test="variants"]').text()
+    expect(v).toContain('Türkçe A')
+    expect(v).toContain('Türkçe B')
+    expect(v).toContain('40')
+    expect(v).toContain('38')
+    expect(v).toContain('açılma')
+    // The share is within the language: A and B of Turkish add up to 100.
+    expect(v).toContain('%51')
+    expect(v).toContain('%49')
+  })
+
+  it('does not speak of an A/B test when the sets are only languages', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const c = (sent: number) => ({ total: 100, pending: 100 - sent, in_flight: 0, retry: 0, sent, failed: 0, skipped: 0 })
+    FakeSource.all.at(-1)?.emit(snapshot({ variants: { tr: c(40), en: c(10) } } as Partial<Snapshot>))
+    await flushPromises()
+    expect(w.find('[data-test="variants"]').exists()).toBe(true)
+    expect(w.find('[data-test="ab-note"]').exists()).toBe(false)
   })
 
   // D29: once the send has started, the dashboard comes first and the

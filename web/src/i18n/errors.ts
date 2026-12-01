@@ -39,7 +39,7 @@ export const errorMessages: Record<string, string> = {
   CONTENT_INVALID: 'İçerik geçersiz.',
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
   CONTENT_REQUIRED: 'Önce içeriği üretin ya da kendiniz yazın.',
-  CONTENT_SETS_INCOMPLETE: 'İngilizce metin eksik: içeriği yeniden üretin ya da İngilizce sekmesini doldurun.',
+  CONTENT_SETS_INCOMPLETE: 'Bir metin seti eksik: içeriği yeniden üretin ya da eksik sekmeyi doldurun.',
   AUDIENCE_EMPTY: 'Ulaşılabilecek kimse yok: kitlede izni ve geçerli adresi olan kişi kalmadı.',
   CAMPAIGN_SCHEDULED: 'Kampanya planlanmış; değiştirmek için önce planı iptal edin.',
   SEND_AT_IN_PAST: 'Geçmiş bir an seçilemez; en az {min_seconds} sn sonrasını seçin.',

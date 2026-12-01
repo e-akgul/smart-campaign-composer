@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { watchCampaign, type LiveState } from '../api/live'
 import type { ChannelName, Snapshot } from '../api/types'
-import { channelLabels, excludedLabels, failureLabels, istanbulClockTime, statusLabels } from '../i18n/tr'
+import { channelLabels, excludedLabels, failureLabels, istanbulClockTime, setLabel, statusLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { dashboardRows } from '../stores/dashboard'
 import { useMetaStore } from '../stores/meta'
@@ -82,6 +82,23 @@ const cards = computed(() =>
     return [{ ch, c, percent: c.total ? Math.floor((done / c.total) * 100) : 0, peak: Math.max(0, ...history.value[ch]) }]
   }),
 )
+// D30: the counters of each text set, in set order.
+const variantRows = computed(() => {
+  const v = snap.value?.variants
+  if (!v) return []
+  const keys = ['tr', 'tr_b', 'en', 'en_b'].filter((k) => v[k])
+  // The share of an arm within its language: A and B of Turkish add up to
+  // 100, and so do A and B of English (R53).
+  const langTotal = (k: string) => {
+    const lang = k.replace(/_b$/, '')
+    return (v[lang]?.total ?? 0) + (v[`${lang}_b`]?.total ?? 0)
+  }
+  return keys.map((k) => {
+    const c = v[k]!
+    const t = langTotal(k)
+    return { key: k, label: setLabel(k, keys), c, share: t ? Math.round((c.total / t) * 100) : 0 }
+  })
+})
 const share = (n: number) => `${snap.value?.totals.total ? (n / snap.value.totals.total) * 100 : 0}%`
 
 // D28: a scheduled send shows when it was planned and when it started; a
@@ -277,6 +294,51 @@ function rate(n: number): string {
         </p>
       </section>
     </div>
+
+    <!-- D30, R53: each text set counted on its own. -->
+    <section
+      v-if="snap && !snap.expanding && variantRows.length"
+      class="card"
+      data-test="variants"
+    >
+      <div class="card-head">
+        <h2>Metin setleri</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Set</th>
+              <th>Toplam</th>
+              <th>Gönderildi</th>
+              <th>Başarısız</th>
+              <th>Atlandı</th>
+              <th>Dildeki pay</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="r in variantRows"
+              :key="r.key"
+            >
+              <td>{{ r.label }}</td>
+              <td>{{ fmt.format(r.c.total) }}</td>
+              <td>{{ fmt.format(r.c.sent) }}</td>
+              <td>{{ fmt.format(r.c.failed) }}</td>
+              <td>{{ fmt.format(r.c.skipped) }}</td>
+              <td>%{{ r.share }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p
+        v-if="variantRows.some((r) => r.key.endsWith('_b'))"
+        class="muted"
+        data-test="ab-note"
+      >
+        A/B testinde her kişi hep aynı kolda kalır; kollar her dilin kitlesini yaklaşık yarı yarıya böler. Kazanan seçilemez: sahte sağlayıcı açılma ya da tıklama verisi üretmiyor.
+      </p>
+    </section>
 
     <section
       v-if="snap && !snap.expanding"

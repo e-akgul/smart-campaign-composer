@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { fieldMessage } from '../i18n/errors'
-import { discardText, setKeys, setLabels } from '../i18n/tr'
+import { discardText, setKeys, setLabel } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ContentEditor from './ContentEditor.vue'
 import ContentWarnings from './ContentWarnings.vue'
@@ -31,7 +31,7 @@ const rawFields = [
   { key: 'email_body', label: 'E-posta gövdesi' },
 ] as const
 // The text sets of the campaign (D30) and the ones its content lacks.
-const keys = computed(() => setKeys(store.detail?.content_languages))
+const keys = computed(() => setKeys(store.detail?.content_languages, store.detail?.ab_test))
 const missing = computed(() => {
   const b = store.detail?.readiness?.blockers.find((x) => x.code === 'CONTENT_SETS_INCOMPLETE')
   return (b?.params?.missing as string[] | undefined) ?? []
@@ -165,7 +165,7 @@ async function generate() {
           :data-test="`set-tab-${k}`"
           @click="streamTab = k"
         >
-          {{ setLabels[k] }}
+          {{ setLabel(k, keys) }}
         </button>
       </div>
       <!-- The editor's two-column frame: the raw text on the left, the

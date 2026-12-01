@@ -69,8 +69,11 @@ type Snapshot struct {
 	Channels       map[string]Channel `json:"channels"`
 	FailureReasons map[string]int     `json:"failure_reasons"`
 	SkipReasons    map[string]int     `json:"skip_reasons"`
-	Progress       float64            `json:"progress"`
-	AsOf           time.Time          `json:"as_of"`
+	// Variants are the counters per text set (D30) when a campaign sends
+	// more than one: the arms of an A/B test, the languages.
+	Variants map[string]Counters `json:"variants,omitempty"`
+	Progress float64             `json:"progress"`
+	AsOf     time.Time           `json:"as_of"`
 }
 
 // key identifies the content of a snapshot apart from Seq and AsOf, which
@@ -97,18 +100,18 @@ const (
 // snapshotSQL is one statement, so every number comes from one MVCC snapshot
 // and the counters always add up (R20c): the messages by channel, status and
 // reason, and the attempts by channel.
-const snapshotSQL = `SELECT c.status, c.version, c.status = 'sending' AND c.expanded_at IS NULL, clock.app_now(), g.kind, g.channel, g.status, g.reason, g.n, g.recent, g.throttled
+const snapshotSQL = `SELECT c.status, c.version, c.status = 'sending' AND c.expanded_at IS NULL, clock.app_now(), g.kind, g.channel, g.status, g.reason, g.n, g.recent, g.throttled, g.variant
 FROM campaigns c
 LEFT JOIN LATERAL (
     SELECT 'm' AS kind, m.channel, m.status, m.reason, count(*) AS n,
            count(*) FILTER (WHERE m.sent_at > clock.app_now() - make_interval(secs => $2)) AS recent,
-           0::bigint AS throttled
-    FROM messages m WHERE m.campaign_id = c.id GROUP BY m.channel, m.status, m.reason
+           0::bigint AS throttled, m.variant
+    FROM messages m WHERE m.campaign_id = c.id GROUP BY m.channel, m.status, m.reason, m.variant
     UNION ALL
     SELECT 'a', a.channel, NULL, NULL, count(*),
            count(*) FILTER (WHERE a.started_at > clock.app_now() - make_interval(secs => $2 + $3)
                               AND a.started_at <= clock.app_now() - make_interval(secs => $3)),
-           count(*) FILTER (WHERE a.http_status = 429)
+           count(*) FILTER (WHERE a.http_status = 429), NULL
     FROM send_attempts a WHERE a.campaign_id = c.id GROUP BY a.channel
 ) g ON true
 WHERE c.id = $1`
@@ -129,10 +132,10 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 	found := false
 	for rows.Next() {
 		var (
-			kind, channel, mstatus, reason *string
-			n, recent, throttled           *int
+			kind, channel, mstatus, reason, variant *string
+			n, recent, throttled                    *int
 		)
-		if err := rows.Scan(&s.Status, &s.Version, &s.Expanding, &s.AsOf, &kind, &channel, &mstatus, &reason, &n, &recent, &throttled); err != nil {
+		if err := rows.Scan(&s.Status, &s.Version, &s.Expanding, &s.AsOf, &kind, &channel, &mstatus, &reason, &n, &recent, &throttled, &variant); err != nil {
 			return Snapshot{}, fmt.Errorf("scan snapshot: %w", err)
 		}
 		found = true
@@ -151,6 +154,14 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 		ch.SentPerSecond += float64(*recent) / rateWindow
 		s.Channels[*channel] = ch
 		s.Totals.add(*mstatus, *n)
+		if variant != nil {
+			if s.Variants == nil {
+				s.Variants = map[string]Counters{}
+			}
+			v := s.Variants[*variant]
+			v.add(*mstatus, *n)
+			s.Variants[*variant] = v
+		}
 		if reason != nil {
 			switch *mstatus {
 			case "failed":
@@ -169,6 +180,10 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 	if s.Totals.Total > 0 {
 		done := s.Totals.Sent + s.Totals.Failed + s.Totals.Skipped
 		s.Progress = float64(done) / float64(s.Totals.Total)
+	}
+	// One set is the campaign's only text: no per-variant counters.
+	if len(s.Variants) < 2 {
+		s.Variants = nil
 	}
 	return s, nil
 }

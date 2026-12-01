@@ -107,7 +107,7 @@ func usedSet(c Campaign, cv *ContentVersion) (content.Set, []string) {
 	all := cv.Set()
 	used := content.Set{}
 	var missing []string
-	for _, k := range content.SetKeys(c.ContentLanguages, false) {
+	for _, k := range content.SetKeys(c.ContentLanguages, c.ABTest) {
 		if t, ok := all[k]; ok {
 			used[k] = t
 		} else {
@@ -283,7 +283,8 @@ func approvalDigest(d Detail, footer string) (string, error) {
 		// Languages beyond Turkish (D30); absent for a Turkish-only
 		// campaign, so its digest is the one it always had.
 		Languages []string `json:"content_languages,omitempty"`
-	}{d.Brief, d.Channels, d.CTAURL, textx.NFC(footer), d.Segment.ID, d.Content.ID, contentDigest(d), extraLanguages(d.ContentLanguages)})
+		ABTest    bool     `json:"ab_test,omitempty"`
+	}{d.Brief, d.Channels, d.CTAURL, textx.NFC(footer), d.Segment.ID, d.Content.ID, contentDigest(d), extraLanguages(d.ContentLanguages), d.ABTest})
 	if err != nil {
 		return "", err
 	}

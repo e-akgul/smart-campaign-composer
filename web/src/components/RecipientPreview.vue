@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { Preview } from '../api/types'
-import { languageLabels, setLabels } from '../i18n/tr'
+import { languageLabels, setKeys, setLabel } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ErrorBanner from './ErrorBanner.vue'
 
@@ -27,6 +27,9 @@ const shown = computed(
       : worstSet.value === 'tr' ? preview.value?.worst_case : preview.value?.worst_cases?.[worstSet.value]) ?? null,
 )
 const langLabel = (v: string) => languageLabels[v.replace(/_b$/, '')] ?? v
+// Set names as the tabs and the dashboard give them ("Türkçe A").
+const allKeys = computed(() => setKeys(store.detail?.content_languages, store.detail?.ab_test))
+const name = (k: string) => setLabel(k, allKeys.value)
 
 async function load(userId?: number) {
   loading.value = true
@@ -71,7 +74,7 @@ function choose(event: Event) {
           :key="k"
           :value="k"
         >
-          {{ setLabels[k] ?? k }}
+          {{ name(k) }}
         </option>
       </select>
       <select
@@ -100,10 +103,10 @@ function choose(event: Event) {
         data-test="preview-variant"
       >
         <template v-if="selected">
-          Bu alıcı {{ setLabels[shown.variant] ?? shown.variant }} metni alır (dili {{ langLabel(shown.variant) }}).
+          Bu alıcı {{ name(shown.variant) }} metni alır (dili {{ langLabel(shown.variant) }}).
         </template>
         <template v-else>
-          {{ setLabels[shown.variant] ?? shown.variant }} metnin en kötü durumu.
+          {{ name(shown.variant) }} metnin en kötü durumu.
         </template>
       </p>
       <h4>SMS ({{ shown.sms_length }} / 160 karakter)</h4>

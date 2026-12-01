@@ -86,6 +86,12 @@ async function send() {
       <p class="num">
         Toplam {{ fmt.format(total) }} mesaj; {{ duration }} sürer.
       </p>
+      <p
+        v-if="store.detail?.ab_test"
+        data-test="send-ab"
+      >
+        A/B testi açık: her dildeki kitle ikiye bölünür, her kişi hep aynı metni alır.
+      </p>
       <p class="muted">
         Gönderim başlayınca geri alınamaz ve kampanya düzenlenemez. İzni o ana kadar kalkan kişiler atlanır.
       </p>

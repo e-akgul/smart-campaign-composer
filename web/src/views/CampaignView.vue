@@ -9,6 +9,7 @@ import CampaignSummary from '../components/CampaignSummary.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import ABToggle from '../components/ABToggle.vue'
 import LanguageToggle from '../components/LanguageToggle.vue'
 import LLMCallsPanel from '../components/LLMCallsPanel.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
@@ -39,12 +40,14 @@ const editingBrief = ref(false)
 const draftBrief = ref('')
 const channels = ref<ChannelName[]>([])
 const languages = ref<string[]>(['tr'])
+const ab = ref(false)
 watch(
   () => store.detail,
   (d) => {
     if (d) {
       channels.value = [...d.channels]
       languages.value = [...(d.content_languages ?? ['tr'])]
+      ab.value = d.ab_test === true
     }
   },
   { immediate: true },
@@ -103,6 +106,11 @@ async function saveBrief() {
 async function saveLanguages(next: string[]) {
   languages.value = [...next]
   if (!(await save({ content_languages: next })) && store.detail) languages.value = [...(store.detail.content_languages ?? ['tr'])]
+}
+
+async function saveAB(next: boolean) {
+  ab.value = next
+  if (!(await save({ ab_test: next })) && store.detail) ab.value = store.detail.ab_test === true
 }
 
 async function saveChannels(next: ChannelName[]) {
@@ -278,6 +286,11 @@ async function reload() {
                 v-model="languages"
                 :disabled="saving || locked || store.contentDirty || working"
                 @update:model-value="saveLanguages"
+              />
+              <ABToggle
+                v-model="ab"
+                :disabled="saving || locked || store.contentDirty || working"
+                @update:model-value="saveAB"
               />
               <p
                 v-if="store.detail.cta_url"

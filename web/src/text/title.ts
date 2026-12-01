@@ -16,7 +16,7 @@ function firstSentence(text: string): string {
 }
 
 export function campaignTitle(brief: string): string {
-  const text = trimSpace(brief.normalize('NFC')).replace(/^[\s.!?]+/u, '')
+  const text = trimSpace((brief ?? '').normalize('NFC')).replace(/^[\s.!?]+/u, '')
   const first = firstSentence(text)
   if (!word.test(first) && !/\p{L}|\p{N}/u.test(first)) return 'Adsız kampanya'
   const runes = [...first]

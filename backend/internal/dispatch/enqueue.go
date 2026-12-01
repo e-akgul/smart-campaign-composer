@@ -47,8 +47,10 @@ func Freeze(ctx context.Context, tx pgx.Tx, campaignID string, ch segment.Channe
 // nothing twice. Consent and contact are checked again before sending
 // (Prepare, R6c). Each message records its text set (D30): the English set
 // for an English speaker when the campaign writes for English and the
-// approved content has it, the Turkish one otherwise; campaign.variantFor
-// makes the same choice for the preview. It returns the number of messages
+// approved content has it, the Turkish one otherwise; with an A/B test,
+// the B set of that language for the people whose md5 bucket is 1, the
+// same on every channel. campaign.variantFor makes the same choice for the
+// preview. It returns the number of messages
 // created.
 func Enqueue(ctx context.Context, tx pgx.Tx, campaignID, contentVersionID, channel string, at time.Time) (int, error) {
 	tag, err := tx.Exec(ctx, `INSERT INTO messages
@@ -57,12 +59,15 @@ func Enqueue(ctx context.Context, tx pgx.Tx, campaignID, contentVersionID, chann
 		SELECT message_id($1::uuid, $2::text, a.id), $1::uuid, a.id, $2::text, a.address, $3::uuid,
 		       jsonb_build_object('first_name', u.first_name, 'last_name', u.last_name, 'city', coalesce(ct.display, '')),
 		       $4, $5::timestamptz, $5::timestamptz, $5::timestamptz,
-		       CASE WHEN u.language = 'en' AND 'en' = ANY (c.content_languages) AND cv.variants ? 'en' THEN 'en' ELSE 'tr' END
+		       l.lang || CASE WHEN c.ab_test AND cv.variants ? (l.lang || '_b')
+		                 AND get_byte(decode(md5($1::uuid::text || ':' || a.id::text), 'hex'), 0) % 2 = 1 THEN '_b' ELSE '' END
 		FROM send_audiences s
 		CROSS JOIN LATERAL unnest(s.user_ids, s.addresses) AS a(id, address)
 		JOIN users u ON u.id = a.id
 		JOIN campaigns c ON c.id = s.campaign_id
 		JOIN content_versions cv ON cv.id = $3::uuid
+		CROSS JOIN LATERAL (SELECT CASE WHEN u.language = 'en' AND 'en' = ANY (c.content_languages) AND cv.variants ? 'en'
+		                               THEN 'en' ELSE 'tr' END AS lang) l
 		LEFT JOIN cities ct ON ct.code = u.city_code
 		WHERE s.campaign_id = $1::uuid AND s.channel = $2::text
 		ON CONFLICT DO NOTHING`, campaignID, channel, contentVersionID, string(Pending), at)

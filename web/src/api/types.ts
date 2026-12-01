@@ -156,6 +156,8 @@ export interface CampaignDetail {
   generation: { in_progress: boolean }
   /** The languages the campaign writes for (D30): ["tr"] or ["tr", "en"]. */
   content_languages?: string[]
+  /** A second text set per language, each language split in two (D30, R53). */
+  ab_test?: boolean
   segment: SegmentVersion | null
   content: ContentVersion | null
   content_env: ContentEnv | null
@@ -213,6 +215,8 @@ export interface Snapshot {
   channels: Partial<Record<ChannelName, ChannelSnapshot>>
   failure_reasons: Record<string, number>
   skip_reasons: Record<string, number>
+  /** Counters per text set when there is more than one (D30). */
+  variants?: Record<string, Counters>
   progress: number
   as_of: string
 }

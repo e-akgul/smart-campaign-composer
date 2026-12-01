@@ -139,9 +139,19 @@ export const fieldLabels: Record<string, string> = { sms_text: 'SMS', email_subj
 export const setLabels: Record<string, string> = { tr: 'Türkçe', en: 'İngilizce', tr_b: 'Türkçe B', en_b: 'İngilizce B' }
 
 /** The sets a campaign writes, in tab order (content.SetKeys). */
-export function setKeys(languages: string[] | undefined): string[] {
+export function setKeys(languages: string[] | undefined, ab = false): string[] {
   const langs = languages ?? ['tr']
-  return ['tr', 'en'].filter((l) => l === 'tr' || langs.includes(l))
+  return ['tr', 'tr_b', 'en', 'en_b'].filter((k) => {
+    const lang = k.replace(/_b$/, '')
+    return (lang === 'tr' || langs.includes(lang)) && (ab || !k.endsWith('_b'))
+  })
+}
+
+/** A set's name among the sets shown: with an A/B test the first set of a
+ * language is "A". */
+export function setLabel(k: string, keys: string[]): string {
+  if (!k.endsWith('_b') && keys.includes(`${k}_b`)) return `${setLabels[k] ?? k} A`
+  return setLabels[k] ?? k
 }
 
 // "en/sms_text" names the English set's SMS; a Turkish field has no prefix.

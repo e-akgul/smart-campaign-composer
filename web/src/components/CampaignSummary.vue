@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 import type { CampaignDetail } from '../api/types'
-import { channelLabels, istanbulShortTime, istanbulTime } from '../i18n/tr'
+import { channelLabels, istanbulShortTime, istanbulTime, setKeys, setLabel } from '../i18n/tr'
 
 // The side column (D29): what goes out (reach per channel, total messages),
 // where the campaign stands and the one thing to do next, as a link to the
@@ -32,7 +32,11 @@ const checks = computed<Check[]>(() => {
   ]
   if (c.segment && blockers.value.includes('AUDIENCE_EMPTY')) list.push({ text: 'Kitlede ulaşılabilecek kimse yok', state: 'warn' })
   list.push({ text: c.content ? 'İçerik hazır' : 'İçerik henüz yok', state: c.content ? 'ok' : 'todo' })
-  if (c.content && blockers.value.includes('CONTENT_SETS_INCOMPLETE')) list.push({ text: 'İngilizce metin eksik', state: 'warn' })
+  if (c.content && blockers.value.includes('CONTENT_SETS_INCOMPLETE')) {
+    const missing = ((c.readiness?.blockers.find((b) => b.code === 'CONTENT_SETS_INCOMPLETE')?.params?.missing as string[] | undefined) ?? [])
+    const keys = setKeys(c.content_languages, c.ab_test)
+    list.push({ text: `Eksik metin: ${missing.map((k) => setLabel(k, keys)).join(', ')}`, state: 'warn' })
+  }
   if (c.content && blockers.value.includes('CONTENT_INVALID')) list.push({ text: 'Bir metin sınırı aşıyor', state: 'warn' })
   if (props.dirty) list.push({ text: 'Kaydedilmemiş değişiklik var', state: 'warn' })
   if (warnings.value) list.push({ text: `${warnings.value} uyarı onayda tek tek kabul edilmeli`, state: 'warn' })
@@ -49,7 +53,7 @@ const next = computed<{ text: string; target: string; ready: boolean }>(() => {
   if (blockers.value.includes('AUDIENCE_EMPTY')) return { text: 'Kitleyi genişletin: kimseye gitmiyor', target: '#step-audience', ready: true }
   if (!c.content) return { text: 'İçeriği üret ya da yaz', target: '#step-content', ready: true }
   if (props.dirty) return { text: 'İçerikteki değişiklikleri kaydedin', target: '#step-content', ready: true }
-  if (blockers.value.includes('CONTENT_SETS_INCOMPLETE')) return { text: 'İngilizce metni yazın ya da içeriği yeniden üretin', target: '#step-content', ready: true }
+  if (blockers.value.includes('CONTENT_SETS_INCOMPLETE')) return { text: 'Eksik metni yazın ya da içeriği yeniden üretin', target: '#step-content', ready: true }
   if (blockers.value.length) return { text: 'Metni sınırların içine getirin', target: '#step-content', ready: true }
   if (warnings.value) return { text: `Onayla: önce ${warnings.value} uyarıyı kabul edin`, target: '#step-approval', ready: true }
   return { text: 'Onayla', target: '#step-approval', ready: true }

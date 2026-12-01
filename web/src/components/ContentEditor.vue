@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ContentEnv, ContentTexts, ContentVersion } from '../api/types'
-import { setLabels } from '../i18n/tr'
+import { setLabel } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { fieldLength, normalizeText, smsInfo } from '../text/count'
 import ErrorBanner from './ErrorBanner.vue'
@@ -74,7 +74,7 @@ const incomplete = computed(() =>
   }),
 )
 function tabLabel(k: string): string {
-  let s = setLabels[k] ?? k
+  let s = setLabel(k, props.keys)
   if (changedOf(k)) s += ' •'
   if (props.missing.includes(k) && !changedOf(k)) s += ' · eksik'
   return s

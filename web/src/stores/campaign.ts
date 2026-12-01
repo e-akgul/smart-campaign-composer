@@ -36,6 +36,7 @@ export interface CampaignChanges {
   channels?: ChannelName[]
   cta_url?: string
   content_languages?: string[]
+  ab_test?: boolean
 }
 
 /** The body of PUT /content: the Turkish texts and the other sets (D30). */

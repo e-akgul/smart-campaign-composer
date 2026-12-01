@@ -59,7 +59,7 @@ Arayüzün sunucudan öğrendikleri: etkin LLM sağlayıcısı ve istenen model 
 
 ### `POST /api/campaigns`
 
-Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir; şema büyük harfle yazılmışsa küçük harfle saklanır, süslü parantez içeremez (D15). `content_languages` (D30, R54) kampanyanın hangi dillerde yazılacağıdır: `["tr"]` (varsayılan) ya da `["tr", "en"]`; Türkçe her zaman listededir, bilinmeyen dil 422 `VALIDATION_FAILED` (`/content_languages`). İngilizce açıksa dili İngilizce olan alıcıya İngilizce metin gider.
+Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir; şema büyük harfle yazılmışsa küçük harfle saklanır, süslü parantez içeremez (D15). `content_languages` (D30, R54) kampanyanın hangi dillerde yazılacağıdır: `["tr"]` (varsayılan) ya da `["tr", "en"]`; Türkçe her zaman listededir, bilinmeyen dil 422 `VALIDATION_FAILED` (`/content_languages`). İngilizce açıksa dili İngilizce olan alıcıya İngilizce metin gider. `ab_test` (boolean, R53) her dilde ikinci bir metin seti ister (`tr_b`, `en_b`); her dilin alıcıları `md5("<kampanya id>:<kullanıcı id>")`'nin ilk baytının tek ya da çift olmasına göre ikiye bölünür, kişi iki kanalda da aynı kolda kalır.
 
 ```sh
 curl -sS -X POST "$BASE/api/campaigns" -H 'Content-Type: application/json' \
@@ -109,7 +109,7 @@ Kampanyanın `status` değeri: `draft`, `approved`, `scheduled` (D28), `sending`
 
 ### `PATCH /api/campaigns/{id}`
 
-Brief, kanal seti, CTA bağlantısı ya da `content_languages` (`If-Match` gerekli). Verilmeyen alan değişmez; `cta_url` için boş metin (`""`) bağlantıyı siler, `null` değişiklik sayılmaz. Sürüm artar; onaylı kampanya taslağa döner (D8).
+Brief, kanal seti, CTA bağlantısı, `content_languages` ya da `ab_test` (`If-Match` gerekli). Verilmeyen alan değişmez; `cta_url` için boş metin (`""`) bağlantıyı siler, `null` değişiklik sayılmaz. Sürüm artar; onaylı kampanya taslağa döner (D8).
 
 ```sh
 curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' \
@@ -340,6 +340,7 @@ Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan g
 ```
 
 - `channels.<kanal>`: durum sayaçları, `sent_per_s` (son 5 sn'de kabul edilen / 5), `requests_per_s` (sağlayıcıya giden istekler, tekrarlar dahil; son 5 sn'lik pencere, kayıt yanıtla yazıldığı için 1 sn geriden), `attempts` (toplam istek) ve `throttled` (429 yanıtı alan istek). Hız sınırının saydığı `requests_per_s`'tir (D24).
+- `variants` (D30): kampanya birden fazla metin setiyle gidiyorsa set başına sayaçlar (`tr`, `tr_b`, `en`, `en_b`; her biri `totals` gibi). Tek setli kampanyada alan yoktur.
 - `failure_reasons`: `rejected` (400/422), `exhausted` (denemeler ya da süre bitti), `outcome_unknown` (belirsiz ve sağlayıcıdan sonuç alınamadı), `render_limit` (kişiselleştirme sınırı aştı), `payload_mismatch`. `skip_reasons`: `no_consent`, `invalid_contact`.
 - `expanding`: kampanya `sending` ama worker mesajları henüz oluşturmadı. O kısa anda sayılar sıfırdır, arayüz "Mesajlar kuyruğa alınıyor…" der.
 - `progress` = (gönderildi + başarısız + atlandı) / toplam. Bütün mesajlar bitince durum `completed`, başarısız varsa `completed_with_failures` olur.

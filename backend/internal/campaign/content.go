@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec // a bucket, not a secret: the same hash as the SQL split
 	"fmt"
 	"slices"
 	"strconv"
@@ -160,7 +161,7 @@ func (s *Service) StartContent(ctx context.Context, id string, version int) (*Co
 // Run streams the content step to obs and stores a valid result with a CAS
 // on the version and the lease (D13). A failure saves nothing (R7d).
 func (j *ContentJob) Run(ctx context.Context, obs llm.Observer) (Detail, error) {
-	keys := content.SetKeys(j.lease.languages, false)
+	keys := content.SetKeys(j.lease.languages, j.lease.ab)
 	step := ContentStep(j.env, j.lease.brief, j.audience, j.lease.channels, keys, obs)
 	res, err := j.s.runner.Run(ctx, step, j.s.recorder(j.id))
 	if err != nil {
@@ -202,7 +203,7 @@ func (j *ContentJob) Run(ctx context.Context, obs llm.Observer) (Detail, error) 
 // order the draft shows them (D30).
 func (j *ContentJob) Fields() []string {
 	var out []string
-	for _, key := range content.SetKeys(j.lease.languages, false) {
+	for _, key := range content.SetKeys(j.lease.languages, j.lease.ab) {
 		for _, f := range []string{content.FieldSMS, content.FieldSubject, content.FieldBody} {
 			out = append(out, content.FieldName(key, f))
 		}
@@ -263,7 +264,7 @@ func (s *Service) PutContent(ctx context.Context, id string, version int, in Con
 		return Detail{}, err
 	}
 	// Only the sets the campaign writes for are taken (D30).
-	allowed := content.SetKeys(c.ContentLanguages, false)
+	allowed := content.SetKeys(c.ContentLanguages, c.ABTest)
 	set := content.Set{content.SetTR: in.Content}
 	for k, v := range in.Variants {
 		if !slices.Contains(allowed, k) || k == content.SetTR {
@@ -385,7 +386,7 @@ func (s *Service) Preview(ctx context.Context, id string, userID int64) (Preview
 		if err != nil {
 			return p, err
 		}
-		key := variantFor(c, &cv, r.language)
+		key := variantFor(c, &cv, r.language, userID)
 		out := s.render(c, cv.Set()[key], key, r.values, r.values, url, r.sms, r.email)
 		out.UserID = userID
 		p.Recipient = &out
@@ -393,16 +394,32 @@ func (s *Service) Preview(ctx context.Context, id string, userID int64) (Preview
 	return p, nil
 }
 
-// variantFor is the set a recipient of a language gets (D30): the English
-// one for an English speaker when the campaign writes for English and has
-// it; Turkish otherwise. dispatch.Enqueue makes the same choice in SQL.
-func variantFor(c Campaign, cv *ContentVersion, language string) string {
+// variantFor is the set a recipient gets (D30): the English one for an
+// English speaker when the campaign writes for English and has it, Turkish
+// otherwise; with an A/B test, the B set of that language for the half of
+// the people whose bucket is 1 (abBucket). dispatch.Enqueue makes the same
+// choice in SQL.
+func variantFor(c Campaign, cv *ContentVersion, language string, userID int64) string {
+	key := content.SetTR
 	if language == "en" && contains(c.ContentLanguages, "en") {
 		if _, ok := cv.Variants[content.SetEN]; ok {
-			return content.SetEN
+			key = content.SetEN
 		}
 	}
-	return content.SetTR
+	if c.ABTest && abBucket(c.ID, userID) == 1 {
+		if _, ok := cv.Variants[key+"_b"]; ok {
+			key += "_b"
+		}
+	}
+	return key
+}
+
+// abBucket is a person's arm of a campaign's A/B test: the first byte of
+// md5("<campaign id>:<user id>"), even or odd. Deterministic, so a person
+// gets the same arm on every channel and every expansion (D30).
+func abBucket(campaignID string, userID int64) int {
+	sum := md5.Sum([]byte(campaignID + ":" + strconv.FormatInt(userID, 10)))
+	return int(sum[0] % 2)
 }
 
 func (s *Service) render(c Campaign, tpl content.Content, key string, smsValues, emailValues map[string]string, unsubscribe string, sms, email bool) Rendered {

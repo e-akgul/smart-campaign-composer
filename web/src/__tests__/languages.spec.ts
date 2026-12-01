@@ -126,7 +126,7 @@ describe('the English set', () => {
     stub([{ ...base, content: contentVersion({}), readiness: { ready: false, blockers: [{ code: 'CONTENT_SETS_INCOMPLETE', params: { missing: ['en'] } }], warnings: [] } }])
     const w = await page()
     expect(w.find('[data-test="set-tab-en"]').text()).toContain('eksik')
-    expect(w.find('[data-test="summary-blockers"]').text()).toContain('İngilizce metin eksik')
+    expect(w.find('[data-test="summary-blockers"]').text()).toContain('Eksik metin: İngilizce')
   })
 })
 
@@ -213,5 +213,48 @@ describe('review V1', () => {
   it('names the set of a field error', () => {
     expect(fieldMessageAt('/en/email_body', 'BODY_TOO_LONG', { length: 5001, limit: 5000 })).toMatch(/^İngilizce: /)
     expect(fieldMessageAt('/email_body', 'BODY_TOO_LONG', { length: 5001, limit: 5000 })).not.toMatch(/^İngilizce/)
+  })
+})
+
+describe('A/B test (R53)', () => {
+  it('turns the A/B test on with a PATCH', async () => {
+    const sent = stub([{ ...base, ab_test: false }], (method) =>
+      method === 'PATCH' ? new Response(JSON.stringify({ ...base, version: 4, ab_test: true }), { status: 200, headers: { ETag: '"4"' } }) : null,
+    )
+    const w = await page()
+    await w.find('[data-test="ab-test"]').setValue(true)
+    await flushPromises()
+    expect(sent.find((s) => s.method === 'PATCH')?.body).toEqual({ ab_test: true })
+  })
+
+  it('gives each language an A and a B tab', async () => {
+    const b = { ...tr, sms_text: '{{first_name}}, %30 indirim: B' }
+    const enB = { ...en, sms_text: '{{first_name}}, 30% off: B' }
+    stub([{ ...base, ab_test: true, content: contentVersion({ tr_b: b, en, en_b: enB }) }])
+    const w = await page()
+    expect(w.find('[data-test="set-tab-tr"]').text()).toContain('Türkçe A')
+    await w.find('[data-test="set-tab-en_b"]').trigger('click')
+    expect(w.find('[data-test="edit-sms_text"]').element).toHaveProperty('value', enB.sms_text)
+    await w.find('[data-test="set-tab-tr_b"]').trigger('click')
+    expect(w.find('[data-test="live-sms"]').text()).toContain(': B')
+  })
+})
+
+describe('review V2', () => {
+  it('keeps the A/B option shut while an edit is unsaved or the model works', async () => {
+    stub([{ ...base, content: contentVersion() }])
+    const w = await page()
+    expect(w.find('[data-test="ab-test"]').attributes('disabled')).toBeUndefined()
+    await w.find('[data-test="edit-sms_text"]').setValue('Yeni metin')
+    expect(w.find('[data-test="ab-test"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('says in the send dialog that the audience is split', async () => {
+    const approved = { ...base, status: 'approved', ab_test: true, content: contentVersion(), readiness: null,
+      approval: { approved_at: '2026-12-02T06:30:00Z', approved_by: 'demo-operator', channels: ['sms', 'email'], sms_footer: '', accepted_warnings: [], note: null } }
+    stub([approved])
+    const w = await page()
+    await w.find('[data-test="open-send"]').trigger('click')
+    expect(w.find('[data-test="send-ab"]').text()).toContain('ikiye bölünür')
   })
 })

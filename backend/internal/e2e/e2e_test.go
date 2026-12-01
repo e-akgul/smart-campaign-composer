@@ -186,8 +186,9 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		var raw struct {
-			Status    string `json:"status"`
-			Expanding bool   `json:"expanding"`
+			Status    string          `json:"status"`
+			Expanding bool            `json:"expanding"`
+			Variants  json.RawMessage `json:"variants"`
 			Totals    struct {
 				Total    int `json:"total"`
 				Pending  int `json:"pending"`
@@ -200,6 +201,10 @@ func TestSampleBriefEndToEnd(t *testing.T) {
 		}
 		if code, _ := c.call("GET", "/api/campaigns/"+created.ID+"/stats", "", "", &raw); code != 200 {
 			t.Fatalf("stats: %d", code)
+		}
+		// D30: one text set, no per-set counters.
+		if raw.Variants != nil {
+			t.Fatalf("a single-set campaign reports variants: %s", raw.Variants)
 		}
 		tt := raw.Totals
 		// The worker creates the messages in one transaction (D24): every

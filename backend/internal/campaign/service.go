@@ -74,6 +74,8 @@ type CreateInput struct {
 	CTAURL   *string  `json:"cta_url"`
 	// ContentLanguages: Turkish always; "en" adds an English set (D30).
 	ContentLanguages []string `json:"content_languages"`
+	// ABTest: a second text set per language (D30, R53).
+	ABTest bool `json:"ab_test"`
 }
 
 // Create validates the input and inserts a draft campaign inside tx (the API
@@ -98,7 +100,7 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, in CreateInput) (Detail
 	if err != nil {
 		return Detail{}, err
 	}
-	c, err := insert(ctx, tx, ids.New(), brief, channels, cta, languages)
+	c, err := insert(ctx, tx, ids.New(), brief, channels, cta, languages, in.ABTest)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -183,6 +185,7 @@ type PatchInput struct {
 	Channels         *[]string `json:"channels"`
 	CTAURL           *string   `json:"cta_url"`
 	ContentLanguages *[]string `json:"content_languages"`
+	ABTest           *bool     `json:"ab_test"`
 }
 
 // Patch edits brief, channel set or CTA link at the version the client saw.
@@ -211,6 +214,9 @@ func (s *Service) Patch(ctx context.Context, id string, version int, in PatchInp
 			return Detail{}, err
 		}
 		changes = append(changes, setLanguages(languages))
+	}
+	if in.ABTest != nil {
+		changes = append(changes, setABTest(*in.ABTest))
 	}
 	if in.CTAURL != nil {
 		cta, err := checkCTA(in.CTAURL)

@@ -35,6 +35,8 @@ func campaignProperties() map[string]any {
 		"cta_url":  map[string]any{"type": []any{"string", "null"}},
 		// D30: the languages the campaign writes for; Turkish is always one.
 		"content_languages": map[string]any{"type": "array", "maxItems": 2, "items": map[string]any{"type": "string", "enum": []any{"tr", "en"}}},
+		// D30, R53: a second text set per language, each language split in two.
+		"ab_test": map[string]any{"type": "boolean"},
 	}
 }
 
