@@ -185,6 +185,7 @@ async function reload() {
 <style scoped>
 .title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.8rem;
 }
@@ -212,6 +213,7 @@ async function reload() {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
 }
 .cta {

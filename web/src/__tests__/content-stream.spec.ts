@@ -320,6 +320,34 @@ describe('content generation', () => {
     expect(w.find('[data-test="draft-discarded"]').text()).toContain('SMS en kötü durumda 190 karakter')
   })
 
+  // R7c: the note says why the draft went away. A stream that broke off or
+  // ran out of time was cut, not invalid; saying "invalid" would blame the
+  // text for a connection problem.
+  it('says a draft that broke off was cut, not invalid', async () => {
+    const s = eventStream()
+    stub([detail], s)
+    const w = await render()
+    await w.find('[data-test="generate-content"]').trigger('click')
+    s.send('started', { campaign_id: id })
+    s.send('attempt', { n: 1, kind: 'initial', wait_ms: 0 })
+    s.send('field_delta', { n: 1, field: 'sms_text', text: 'yarım' })
+    s.send('draft_discarded', { n: 1, reason: 'retryable_error', errors: [] })
+    await flushPromises()
+    const note = w.find('[data-test="draft-discarded"]').text()
+    expect(note).toContain('1. taslak yarıda kesildi')
+    expect(note).not.toContain('geçersiz')
+
+    s.send('attempt', { n: 2, kind: 'retry', wait_ms: 0 })
+    s.send('draft_discarded', { n: 2, reason: 'timeout', errors: [] })
+    await flushPromises()
+    expect(w.find('[data-test="draft-discarded"]').text()).toContain('2. taslak yarıda kesildi')
+
+    s.send('attempt', { n: 3, kind: 'retry', wait_ms: 0 })
+    s.send('draft_discarded', { n: 3, reason: 'invalid', errors: [] })
+    await flushPromises()
+    expect(w.find('[data-test="draft-discarded"]').text()).toContain('3. taslak geçersizdi')
+  })
+
   // R7d: an error replaces the draft with a Turkish message and a retry.
   it('replaces the draft with the error', async () => {
     const s = eventStream()

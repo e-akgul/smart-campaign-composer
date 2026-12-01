@@ -105,6 +105,14 @@ export function contentWarningText(w: Warning): string {
   return w.code
 }
 
+/** Why a streamed draft the person saw was thrown away (R7c), by the
+ * attempt's outcome: a stream that broke off or ran out of time was cut,
+ * not invalid. */
+export function discardText(n: number, reason: string): string {
+  if (reason === 'retryable_error' || reason === 'timeout') return `${n}. taslak yarıda kesildi ve atıldı; model yeniden yazıyor.`
+  return `${n}. taslak geçersizdi ve atıldı; model yeniden yazıyor.`
+}
+
 // The AI log of a campaign (R32d).
 export const llmStepLabels: Record<string, string> = { segment: 'Kitle', content: 'İçerik' }
 export const llmKindLabels: Record<string, string> = { initial: 'ilk deneme', retry: 'tekrar', repair: 'onarım' }

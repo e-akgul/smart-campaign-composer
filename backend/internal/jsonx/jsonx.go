@@ -187,14 +187,16 @@ func (s *Schema) ValidateValue(v any) []Issue {
 
 var printer = message.NewPrinter(language.English)
 
-const maxIssues = 20
+// MaxIssues caps a validation report: the UI, the error body and the repair
+// prompt get the first problems, never an unbounded list.
+const MaxIssues = 20
 
 // collect turns the error tree into issues. An anyOf/oneOf failure becomes one
 // NO_MATCHING_SHAPE issue at the value that matched no branch (with the first
 // branch errors as detail); listing every branch's errors as separate issues
 // would mislead both the UI and the repair prompt.
 func collect(ve *jsonschema.ValidationError, out *[]Issue) {
-	if len(*out) >= maxIssues {
+	if len(*out) >= MaxIssues {
 		return
 	}
 	keyword := lastKeyword(ve)

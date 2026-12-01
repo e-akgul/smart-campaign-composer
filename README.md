@@ -97,7 +97,7 @@ Bir kontrol tutmazsa komut 1 ile çıkar. `make api-smoke` aynı kontrolleri ör
 Çalışan yığını bilerek bozar ve her adımın sonunda send-check'i koşar:
 - **rate:** hatalar kapalı, iki worker ve aynı anda iki kampanya; kanal başına hiçbir 1 saniyede 100'den fazla istek yok, 2.000'i aşan kanalda ortalama 80/sn'nin üstünde.
 - **kill-worker:** gönderimin yaklaşık %30'unda worker `kill -9` ile öldürülür, 5 sn sonra yeniden başlar. Uçuştaki mesajlar kira dolunca (30 sn) yeniden alınır; kayıp ve çift yok.
-- **provider-down:** mock sağlayıcı 30 sn durur; mesajlar tekrar denenerek tamamlanır.
+- **provider-down:** mock sağlayıcı 30 sn durur; mesajlar tekrar denenerek tamamlanır. Bu adımda enjekte hatalar kapalıdır, tek arıza kesintidir: 6. deneme ilkinden en az 49,6 sn sonra geldiği için 30 sn'lik kesinti tek başına bir mesajı tüketemez (D26).
 - **db-down:** Postgres 20 sn durur; bu sürede API 503 döner, sonra kendiliğinden toparlanır.
 - **all-fail:** sağlayıcı her isteği reddeder; her mesaj 6. denemede `failed`, kampanya `completed_with_failures` olur, sonsuz tekrar yok.
 

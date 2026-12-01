@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 
 import type { ContentField } from '../api/types'
 import { fieldMessage } from '../i18n/errors'
-import { fieldLabels } from '../i18n/tr'
+import { discardText, fieldLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ContentEditor from './ContentEditor.vue'
 import ContentWarnings from './ContentWarnings.vue'
@@ -99,7 +99,7 @@ async function generate() {
         class="discarded"
         data-test="draft-discarded"
       >
-        <p>{{ lastDiscard.n }}. taslak geçersizdi ve atıldı; model yeniden yazıyor.</p>
+        <p>{{ discardText(lastDiscard.n, lastDiscard.reason) }}</p>
         <ul v-if="lastDiscard.errors.length">
           <li
             v-for="(e, i) in lastDiscard.errors"
@@ -133,6 +133,7 @@ async function generate() {
         :error="run.error"
         retry
         @retry="retry"
+        @expired="store.dismissContentError()"
       />
     </div>
 
@@ -183,6 +184,7 @@ async function generate() {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.8rem;
   align-items: center;
 }

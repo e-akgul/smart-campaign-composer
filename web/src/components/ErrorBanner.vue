@@ -1,22 +1,72 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import type { ApiError } from '../api/client'
 import { errorMessage, fieldMessage } from '../i18n/errors'
 
 const props = withDefaults(defineProps<{ error: ApiError | null; retry?: boolean }>(), { retry: false })
-const emit = defineEmits<{ retry: [] }>()
-const message = computed(() => (props.error ? errorMessage(props.error.code, props.error.params) : ''))
+// expired: the wait of a RATE_LIMITED error is over; the parent drops the
+// error, and with it the box around this banner.
+const emit = defineEmits<{ retry: []; expired: [] }>()
+
+// RATE_LIMITED carries the wait in seconds (R36g). It is counted down on the
+// screen, and the message goes away when the wait is over: a fixed "4 sn
+// sonra" would soon be untrue. No retry is offered meanwhile; it would only be
+// refused again.
+const left = ref<number | null>(null)
+const first = ref<number | null>(null)
+let tick: ReturnType<typeof setInterval> | undefined
+function stop() {
+  if (tick !== undefined) clearInterval(tick)
+  tick = undefined
+}
+watch(
+  () => props.error,
+  (e) => {
+    stop()
+    const wait = e?.code === 'RATE_LIMITED' ? Number(e.params.retry_after) : NaN
+    left.value = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : null
+    first.value = left.value
+    if (left.value === null) return
+    tick = setInterval(() => {
+      if (left.value !== null && left.value > 0) left.value -= 1
+      if (left.value === 0) {
+        stop()
+        emit('expired')
+      }
+    }, 1000)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(stop)
+
+const counting = computed(() => left.value !== null)
+const shown = computed(() => props.error !== null && left.value !== 0)
+const textWith = (wait: number | null) => {
+  if (!props.error) return ''
+  const params = wait === null ? props.error.params : { ...props.error.params, retry_after: wait }
+  return errorMessage(props.error.code, params)
+}
+const message = computed(() => textWith(left.value))
+// What a screen reader reads: the alert as it first appeared. The ticking
+// seconds are only shown; an alert whose text changes is read again.
+const spoken = computed(() => textWith(first.value))
 </script>
 
 <template>
   <div
-    v-if="error"
+    v-if="error && shown"
     class="error"
     role="alert"
     data-test="error"
   >
-    <p>{{ message }}</p>
+    <p v-if="counting">
+      <span class="visually-hidden">{{ spoken }}</span>
+      <span aria-hidden="true">{{ message }}</span>
+    </p>
+    <p v-else>
+      {{ message }}
+    </p>
     <ul v-if="error.errors.length">
       <li
         v-for="(f, i) in error.errors"
@@ -26,8 +76,9 @@ const message = computed(() => (props.error ? errorMessage(props.error.code, pro
       </li>
     </ul>
     <button
-      v-if="retry"
+      v-if="retry && !counting"
       type="button"
+      data-test="retry"
       @click="emit('retry')"
     >
       Tekrar dene
@@ -49,5 +100,16 @@ const message = computed(() => (props.error ? errorMessage(props.error.code, pro
 ul {
   margin: 0 0 0.4rem;
   padding-left: 1.2rem;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

@@ -36,6 +36,7 @@ const canApprove = computed(
     allAccepted.value &&
     (!needsNote.value || trimSpace(note.value) !== '') &&
     noteLength.value <= noteMax &&
+    !store.contentDirty &&
     !approving.value &&
     !props.busy,
 )
@@ -131,6 +132,13 @@ async function approve() {
           Onayla
         </button>
       </div>
+      <p
+        v-if="store.contentDirty"
+        class="muted"
+        data-test="unsaved-content"
+      >
+        İçerikte kaydedilmemiş değişiklik var. Onaylamadan önce kaydedin; onay kaydedilmiş içeriği kilitler.
+      </p>
     </template>
     <div
       v-else-if="d.status === 'approved' && d.approval"
@@ -153,7 +161,16 @@ async function approve() {
       <p class="muted">
         Bir düzenleme onayı kaldırır; gönderim için yeniden onay gerekir.
       </p>
-      <SendDialog :busy="props.busy" />
+      <!-- R13: what goes out is the approved text; while the editor shows
+           another, unsaved one, the send waits. -->
+      <p
+        v-if="store.contentDirty"
+        class="muted"
+        data-test="unsaved-content"
+      >
+        İçerikte kaydedilmemiş değişiklik var. Gönderilecek olan onaylanan metindir: değişikliği kaydedin (onay kalkar) ya da geri alın.
+      </p>
+      <SendDialog :busy="props.busy || store.contentDirty" />
     </div>
   </section>
 </template>

@@ -216,6 +216,102 @@ describe('generated audience', () => {
   })
 })
 
+describe('value correction retry (R39f)', () => {
+  // R39f, R39c: after a failed save of corrected values, "Tekrar dene" saves
+  // the same values again; it never asks the LLM for a new rule (which would
+  // throw the person's edits away).
+  it('retries the save, not the generation', async () => {
+    const corrected = { ...segment, source: 'human', llm: undefined }
+    const sent = stub([
+      { status: 200, body: { ...detail, version: 2, segment } },
+      failure(503, 'UNAVAILABLE'),
+      { status: 200, body: { ...detail, version: 3, segment: corrected } },
+    ])
+    const w = await render()
+    await w.find('[data-test="generate-segment"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-test="edit-values"]').trigger('click')
+    await w.find('[data-test="window-1"]').setValue('7')
+    await w.find('[data-test="value-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.find('[data-test="segment-error"]').text()).toContain('Sunucu şu an yanıt veremiyor')
+    await w.find('[data-test="segment-error"] [data-test="retry"]').trigger('click')
+    await flushPromises()
+    expect(sent.filter((x) => x.method === 'POST')).toHaveLength(1) // the first generation only
+    const puts = sent.filter((x) => x.method === 'PUT')
+    expect(puts).toHaveLength(2)
+    expect(puts[1]?.body).toEqual(puts[0]?.body)
+    expect(puts[1]?.headers['If-Match']).toBe('"2"')
+    expect(w.find('[data-test="provenance"]').text()).toBe('Değerler elle düzeltildi.')
+  })
+
+  async function failedSave(answers: Answer[], details?: unknown[]) {
+    const sent = stub([{ status: 200, body: { ...detail, version: 2, segment } }, ...answers], details)
+    const w = await render()
+    await w.find('[data-test="generate-segment"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-test="edit-values"]').trigger('click')
+    await w.find('[data-test="window-1"]').setValue('7')
+    await w.find('[data-test="value-form"]').trigger('submit')
+    await flushPromises()
+    return { w, sent }
+  }
+  const puts = (sent: Sent[]) => sent.filter((x) => x.method === 'PUT')
+
+  // The form is still open after the failure; what it holds now is what the
+  // person wants saved.
+  it('retries with the values the form holds now', async () => {
+    const corrected = { ...segment, source: 'human', llm: undefined }
+    const { w, sent } = await failedSave([failure(503, 'UNAVAILABLE'), { status: 200, body: { ...detail, version: 3, segment: corrected } }])
+    await w.find('[data-test="window-1"]').setValue('14')
+    await w.find('[data-test="segment-error"] [data-test="retry"]').trigger('click')
+    await flushPromises()
+    expect(puts(sent)).toHaveLength(2)
+    expect((puts(sent)[1]?.body as { conditions: { window_days?: number }[] }).conditions[1]?.window_days).toBe(14)
+    expect(puts(sent)[1]?.headers['If-Match']).toBe('"2"')
+  })
+
+  // Giving up the edit gives up its failed save too: nothing is left to
+  // retry with values the person threw away.
+  it('drops the failed save when the edit is cancelled', async () => {
+    const { w, sent } = await failedSave([failure(503, 'UNAVAILABLE')])
+    expect(w.find('[data-test="segment-error"]').exists()).toBe(true)
+    await w.find('[data-test="cancel-values"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="segment-error"]').exists()).toBe(false)
+    expect(w.find('[data-test="value-form"]').exists()).toBe(false)
+    expect(puts(sent)).toHaveLength(1)
+  })
+
+  // R39b: a second click while the save runs does nothing.
+  it('saves once on a double click of "Tekrar dene"', async () => {
+    const { w, sent } = await failedSave([failure(503, 'UNAVAILABLE'), 'pending'])
+    const retry = w.find('[data-test="segment-error"] [data-test="retry"]')
+    void retry.trigger('click')
+    void retry.trigger('click')
+    await flushPromises()
+    expect(puts(sent)).toHaveLength(2)
+  })
+
+  // S7, D13: after a conflict the page shows the rule the other tab saved;
+  // the form with the old values closes, so a later save cannot put them
+  // over that rule unseen.
+  it('closes the form with the old values after a version conflict', async () => {
+    const theirs = {
+      ...segment,
+      id: '33333333-4444-4555-8666-777777777777',
+      rule: { ...segment.rule, conditions: [{ field: 'city', op: 'in', values: ['ankara'] }, ...segment.rule.conditions.slice(1)] },
+    }
+    const { w, sent } = await failedSave([failure(409, 'VERSION_CONFLICT')], [detail, { ...detail, version: 3, segment: theirs }])
+    expect(w.find('[data-test="segment-error"]').text()).toContain('siz bakarken değişti')
+    await w.find('[data-test="segment-error"] [data-test="retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="value-form"]').exists()).toBe(false)
+    expect(w.find('[data-test="rule"]').text()).toContain('Ankara')
+    expect(puts(sent)).toHaveLength(1)
+  })
+})
+
 describe('generation in another tab', () => {
   // R33d: the lease of another tab disables the button; the page follows it
   // and enables the button when that generation ends, without a reload.

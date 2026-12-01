@@ -7,6 +7,7 @@ import type { CampaignDetail, ChannelName } from '../api/types'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import { errorMessage, fieldMessage } from '../i18n/errors'
 import { countRunes, trimSpace } from '../text/count'
 
 const router = useRouter()
@@ -16,12 +17,19 @@ const ctaURL = ref('')
 const sending = ref(false)
 const error = ref<ApiError | null>(null)
 
+// A refusal of the brief is shown under the field (R1b); other errors in
+// the banner, with a retry for the transient ones (R39c).
+const briefError = ref('')
+const briefCodes = new Set(['BRIEF_EMPTY', 'BRIEF_TOO_SHORT', 'BRIEF_TOO_LONG'])
+const retryable = new Set(['NETWORK', 'UNAVAILABLE', 'INTERNAL'])
+
 // One key per user action: a retry after a network error reuses it, so the
 // campaign is created at most once (R39b, S1). Editing the form starts a new
 // action.
 let key = ''
 watch([brief, channels, ctaURL], () => {
   key = ''
+  briefError.value = ''
 })
 
 const valid = computed(() => {
@@ -39,7 +47,17 @@ async function submit() {
     const r = await request<CampaignDetail>('/api/campaigns', { method: 'POST', body, idempotencyKey: key })
     await router.push(`/kampanyalar/${r.data.id}`)
   } catch (e) {
-    error.value = toApiError(e)
+    const err = toApiError(e)
+    const field = err.errors.find((f) => f.path === '/brief')
+    if (briefCodes.has(err.code)) {
+      briefError.value = errorMessage(err.code, err.params)
+      error.value = null
+    } else if (field) {
+      briefError.value = fieldMessage(field.code, field.params)
+      error.value = null
+    } else {
+      error.value = err
+    }
   } finally {
     sending.value = false
   }
@@ -56,6 +74,7 @@ async function submit() {
       <BriefEditor
         v-model="brief"
         :disabled="sending"
+        :server-error="briefError"
       />
       <ChannelToggles
         v-model="channels"
@@ -70,7 +89,11 @@ async function submit() {
           :disabled="sending"
         >
       </label>
-      <ErrorBanner :error="error" />
+      <ErrorBanner
+        :error="error"
+        :retry="error !== null && retryable.has(error.code)"
+        @retry="submit"
+      />
       <div>
         <button
           type="submit"

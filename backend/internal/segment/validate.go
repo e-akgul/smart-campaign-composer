@@ -70,6 +70,11 @@ func (v *Validator) Parse(raw []byte) (Rule, []jsonx.Issue) {
 	if err := dec.Decode(&doc); err != nil {
 		return Rule{}, []jsonx.Issue{{Code: jsonx.CodeInvalidJSON, Params: map[string]any{"detail": err.Error()}}}
 	}
+	// R3c: list lengths are checked as sent, before canonicalize folds
+	// duplicates; a list longer than its field allows is a violation.
+	if issues := longLists(doc); len(issues) > 0 {
+		return Rule{}, issues
+	}
 	v.canonicalize(doc)
 	if issues := v.unknownCities(doc); len(issues) > 0 {
 		return Rule{}, issues
@@ -93,6 +98,39 @@ func (v *Validator) Parse(raw []byte) (Rule, []jsonx.Issue) {
 		return Rule{}, issues
 	}
 	return r, nil
+}
+
+// longLists reports value lists longer than their field allows, as the model
+// or the person sent them: a language list has one place per language, any
+// other list MaxValues (the schema's maxItems). The report is capped like the
+// schema's: it goes into the error body, the call record and the repair
+// prompt.
+func longLists(doc any) []jsonx.Issue {
+	m, _ := doc.(map[string]any)
+	conds, _ := m["conditions"].([]any)
+	var issues []jsonx.Issue
+	for i, c := range conds {
+		cm, _ := c.(map[string]any)
+		values, ok := cm["values"].([]any)
+		if !ok {
+			continue
+		}
+		limit := MaxValues
+		if f, _ := cm["field"].(string); textx.LowerASCII(strings.TrimSpace(f)) == "language" {
+			limit = len(Languages)
+		}
+		if len(values) <= limit {
+			continue
+		}
+		issues = append(issues, jsonx.Issue{
+			Path: "/conditions/" + strconv.Itoa(i) + "/values", Code: jsonx.CodeOutOfRange,
+			Params: map[string]any{"max": limit, "length": len(values)},
+		})
+		if len(issues) == jsonx.MaxIssues {
+			break
+		}
+	}
+	return issues
 }
 
 // canonicalize rewrites, in place, the strings whose spelling the model (or a
@@ -165,7 +203,8 @@ func (v *Validator) canonicalize(doc any) {
 }
 
 // unknownCities reports city values that matched no canonical city after
-// canonicalization ("Istanbull"), with their exact path (R31).
+// canonicalization ("Istanbull"), with their exact path (R31); the report is
+// capped like the schema's.
 func (v *Validator) unknownCities(doc any) []jsonx.Issue {
 	m, _ := doc.(map[string]any)
 	conds, _ := m["conditions"].([]any)
@@ -184,6 +223,9 @@ func (v *Validator) unknownCities(doc any) []jsonx.Issue {
 					Code:   CodeUnknownCity,
 					Params: map[string]any{"value": textx.Truncate(s, 60)},
 				})
+				if len(issues) == jsonx.MaxIssues {
+					return issues
+				}
 			}
 		}
 	}

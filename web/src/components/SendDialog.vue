@@ -108,6 +108,7 @@ async function send() {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
 }
 .muted {

@@ -80,7 +80,13 @@ function fill(template: string, params: Record<string, unknown> = {}): string {
   return template.replace(/\{(\w+)\}/g, (_, name: string) => (name in params ? String(params[name]) : `{${name}}`))
 }
 
+// RATE_LIMITED without a usable wait says "biraz sonra" instead of showing
+// an unfilled placeholder (R36g; the API always sends one, this is the
+// fallback).
+const rateLimitedNoWait = 'Kısa sürede çok fazla üretim başlatıldı. Biraz sonra tekrar deneyin.'
+
 export function errorMessage(code: string, params?: Record<string, unknown>): string {
+  if (code === 'RATE_LIMITED' && !(Number(params?.retry_after) > 0)) return rateLimitedNoWait
   return fill(errorMessages[code] ?? errorMessages.INTERNAL ?? '', params)
 }
 

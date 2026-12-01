@@ -101,6 +101,8 @@ onMounted(() => load())
 <style scoped>
 .title {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
   justify-content: space-between;
   align-items: center;
 }
@@ -125,10 +127,15 @@ onMounted(() => load())
 }
 .meta {
   display: flex;
-  gap: 0.8rem;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.8rem;
   align-items: center;
   font-size: 0.85rem;
   color: #616e7c;
   margin-top: 0.4rem;
+}
+/* Each item stays whole; a narrow card puts the next one on a new line. */
+.meta > * {
+  white-space: nowrap;
 }
 </style>

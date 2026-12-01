@@ -29,6 +29,7 @@ const label = computed(() => {
 <style scoped>
 .provider {
   font-size: 0.8rem;
+  white-space: nowrap;
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
   background: #e4e7eb;

@@ -103,6 +103,7 @@ function choose(event: Event) {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
   align-items: center;
 }

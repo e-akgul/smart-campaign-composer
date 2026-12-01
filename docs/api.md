@@ -184,7 +184,7 @@ Elle yazılan ya da düzeltilen kural (R5c, Y7; `If-Match` gerekli). LLM çıkt�
 ```
 
 - Alanlar: `city` (`in`, `not_in`; değerler şehir kodu ya da adı, Türkçe büyük/küçük harf farkı önemsiz), `language` (`in`; `tr`, `en`), `cart_add_count` ve `purchase_count` (`gte`, `lte`, `eq`; `value` 0–1.000; `window_days` 1–365, şimdiden geriye 24 saatlik günler).
-- Sınırlar: en fazla 20 koşul, her alan bir kez; koşulsuz kural ve `gte 0` gibi her zaman doğru koşul reddedilir (R3d).
+- Sınırlar: en fazla 20 koşul, her alan bir kez; koşulsuz kural ve `gte 0` gibi her zaman doğru koşul reddedilir (R3d). Bir şehir listesi en fazla 50, dil listesi en fazla 2 değer alır; uzunluk gönderildiği hâliyle, tekrarlar katlanmadan önce sayılır (R3c; aşarsa `OUT_OF_RANGE`, `/conditions/{i}/values`, `{max, length}`). Bir yanıt en fazla 20 alan hatası taşır.
 - Hata: 422 `SEGMENT_INVALID`, `errors[]` alan yollarıyla.
 
 ### `POST /api/campaigns/{id}/content`

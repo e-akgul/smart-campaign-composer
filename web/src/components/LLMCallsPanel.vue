@@ -135,6 +135,7 @@ summary {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.8rem;
   align-items: center;
   margin: 0.6rem 0;

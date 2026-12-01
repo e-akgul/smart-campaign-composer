@@ -209,6 +209,10 @@ th {
 th:first-child,
 td:first-child {
   text-align: left;
+  /* The channel stays in view when a narrow screen scrolls the table. */
+  position: sticky;
+  left: 0;
+  background: #fff;
 }
 .total td {
   font-weight: 600;

@@ -72,6 +72,7 @@ onBeforeUnmount(() => {
 
 async function generate() {
   error.value = null
+  saveFailed.value = false
   elapsed.value = 0
   stopTimer()
   timer = setInterval(() => {
@@ -87,25 +88,52 @@ async function generate() {
   }
 }
 
+// The error on screen came from saving corrected values (R39f): "Tekrar
+// dene" then saves what the form holds now, never a copy from before the
+// failure and never a new rule (which would throw the edits away); leaving
+// the form drops the failed save.
+const saveFailed = ref(false)
+const form = ref<InstanceType<typeof SegmentValueForm> | null>(null)
+
 async function retry() {
   if (error.value?.code === 'VERSION_CONFLICT' && store.detail) {
+    // The page shows what the other tab saved; the form with the old values
+    // closes, so they cannot be saved over it unseen (S7, D13).
     error.value = null
+    saveFailed.value = false
+    editing.value = false
     await store.load(store.detail.id)
+    return
+  }
+  if (saveFailed.value && form.value) {
+    form.value.submit()
     return
   }
   await generate()
 }
 
+function cancelEdit() {
+  editing.value = false
+  if (saveFailed.value) {
+    error.value = null
+    saveFailed.value = false
+  }
+}
+
+// One save at a time (R39b): a second click while it runs does nothing, and
+// the old error goes away so its "Tekrar dene" cannot be clicked again.
 async function saveValues(conditions: Condition[]) {
   const s = segment.value
-  if (!s) return
+  if (!s || saving.value) return
   saving.value = true
+  error.value = null
   try {
     await store.putSegment({ conditions, unmapped: s.rule.unmapped, channel_hint: s.rule.channel_hint })
-    error.value = null
+    saveFailed.value = false
     editing.value = false
   } catch (e) {
     error.value = toApiError(e)
+    saveFailed.value = true
   } finally {
     saving.value = false
   }
@@ -156,6 +184,7 @@ async function saveValues(conditions: Condition[]) {
         :error="error"
         :retry="retryable.has(error.code)"
         @retry="retry"
+        @expired="error = null"
       />
       <p
         v-if="reason"
@@ -199,11 +228,13 @@ async function saveValues(conditions: Condition[]) {
       </template>
       <SegmentValueForm
         v-else
+        ref="form"
+        :key="segment.id"
         :rule="segment.rule"
         :cities="meta.meta?.cities ?? []"
         :disabled="disabled"
         @submit="saveValues"
-        @cancel="editing = false"
+        @cancel="cancelEdit"
       />
       <SegmentWarnings :warnings="segment.warnings" />
       <p
@@ -250,6 +281,7 @@ async function saveValues(conditions: Condition[]) {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.8rem;
   align-items: center;
 }

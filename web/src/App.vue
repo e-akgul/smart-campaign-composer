@@ -1,5 +1,16 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
+
+import ErrorBanner from './components/ErrorBanner.vue'
 import ProviderBadge from './components/ProviderBadge.vue'
+import { useMetaStore } from './stores/meta'
+
+// The server facts (limits, cities, the LLM provider) load once; when they
+// cannot, the page says so and offers a retry (R39a).
+const metaStore = useMetaStore()
+onMounted(() => {
+  void metaStore.load()
+})
 </script>
 
 <template>
@@ -12,6 +23,17 @@ import ProviderBadge from './components/ProviderBadge.vue'
     </RouterLink>
     <ProviderBadge />
   </header>
+  <div
+    v-if="metaStore.error"
+    class="meta-error"
+    data-test="meta-error"
+  >
+    <ErrorBanner
+      :error="metaStore.error"
+      retry
+      @retry="metaStore.load()"
+    />
+  </div>
   <RouterView />
 </template>
 
@@ -27,9 +49,16 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.6rem;
   padding: 0.8rem 1.2rem;
   background: #fff;
   border-bottom: 1px solid #e4e7eb;
+}
+
+.meta-error {
+  max-width: 60rem;
+  margin: 1rem auto 0;
+  padding: 0 1rem;
 }
 
 .brand {
@@ -47,6 +76,7 @@ body {
 button,
 .button {
   font: inherit;
+  white-space: nowrap;
   padding: 0.45rem 0.9rem;
   border-radius: 6px;
   border: 1px solid #3e4c59;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,8 @@ func TestValidRuleIsAccepted(t *testing.T) {
 // absolute dates; every problem is reported with its path.
 func TestInvalidRulesAreRejectedWithPaths(t *testing.T) {
 	many := strings.Repeat(`{"field":"language","op":"in","values":["tr"]},`, 21)
+	// R3c: at most 50 values in a list.
+	values := strings.TrimSuffix(strings.Repeat(`"istanbul",`, 51), ",")
 	for _, c := range []struct {
 		name, doc, code, path string
 	}{
@@ -77,6 +80,9 @@ func TestInvalidRulesAreRejectedWithPaths(t *testing.T) {
 		{"absolute date", withCondition(`{"field":"cart_add_count","op":"gte","value":1,"window_days":30,"since":"2026-11-01"}`), jsonx.CodeNoMatchingShape, "/conditions/0"},
 		{"unknown city", withCondition(`{"field":"city","op":"in","values":["Istanbull"]}`), segment.CodeUnknownCity, "/conditions/0/values/0"},
 		{"empty values", withCondition(`{"field":"city","op":"in","values":[]}`), jsonx.CodeNoMatchingShape, "/conditions/0"},
+		// Counted as sent, before duplicates fold (R31): a list over the
+		// schema's maxItems is a schema violation, not something to fix.
+		{"too many values", withCondition(`{"field":"city","op":"in","values":[` + values + `]}`), jsonx.CodeOutOfRange, "/conditions/0/values"},
 		{"too many conditions", `{"status":"ok","reason":"","conditions":[` + strings.TrimSuffix(many, ",") + `],"unmapped":[],"channel_hint":"none"}`, jsonx.CodeOutOfRange, "/conditions"},
 		{"unknown top-level field", `{"status":"ok","reason":"","conditions":[],"unmapped":[],"channel_hint":"none","sql":"x"}`, jsonx.CodeUnknownField, ""},
 		{"missing field", `{"status":"ok","conditions":[],"unmapped":[],"channel_hint":"none"}`, jsonx.CodeMissingField, ""},
@@ -95,6 +101,49 @@ func TestInvalidRulesAreRejectedWithPaths(t *testing.T) {
 				t.Fatalf("issues %+v, want %s at %s", issues, c.code, c.path)
 			}
 		})
+	}
+}
+
+// R3c: a value list is counted as sent, before spellings fold. A city list
+// takes at most MaxValues values and a language list at most as many as
+// there are languages; exactly at the limit passes. Many long lists give a
+// report capped like the schema's, since it goes into the error body, the
+// call record and the repair prompt.
+func TestListLengthsAreCountedAsSent(t *testing.T) {
+	list := func(v string, n int) string { return strings.TrimSuffix(strings.Repeat(`"`+v+`",`, n), ",") }
+	cities := func(n int) string { return `{"field":"city","op":"in","values":[` + list("istanbul", n) + `]}` }
+
+	r, issues := validator(t).Parse([]byte(withCondition(cities(segment.MaxValues))))
+	if len(issues) > 0 || len(r.Conditions[0].Values) != 1 {
+		t.Fatalf("%d values: %+v %+v", segment.MaxValues, r.Conditions, issues)
+	}
+
+	_, issues = validator(t).Parse([]byte(withCondition(cities(segment.MaxValues + 1))))
+	if len(issues) != 1 || issues[0].Code != jsonx.CodeOutOfRange || issues[0].Path != "/conditions/0/values" ||
+		issues[0].Params["max"] != segment.MaxValues || issues[0].Params["length"] != segment.MaxValues+1 {
+		t.Fatalf("%d values: %+v", segment.MaxValues+1, issues)
+	}
+
+	_, issues = validator(t).Parse([]byte(withCondition(`{"field":"language","op":"in","values":["tr","TR","tr"]}`)))
+	if len(issues) != 1 || issues[0].Code != jsonx.CodeOutOfRange || issues[0].Params["max"] != len(segment.Languages) ||
+		issues[0].Params["length"] != 3 {
+		t.Fatalf("three languages: %+v", issues)
+	}
+
+	doc := `{"status":"ok","reason":"","conditions":[` +
+		strings.TrimSuffix(strings.Repeat(cities(segment.MaxValues+1)+",", 30), ",") +
+		`],"unmapped":[],"channel_hint":"none"}`
+	if _, issues = validator(t).Parse([]byte(doc)); len(issues) != jsonx.MaxIssues {
+		t.Fatalf("30 long lists: %d issues, want %d", len(issues), jsonx.MaxIssues)
+	}
+
+	unknown := make([]string, segment.MaxValues)
+	for i := range unknown {
+		unknown[i] = `"yok` + strconv.Itoa(i) + `"`
+	}
+	_, issues = validator(t).Parse([]byte(withCondition(`{"field":"city","op":"in","values":[` + strings.Join(unknown, ",") + `]}`)))
+	if len(issues) != jsonx.MaxIssues || issues[0].Code != segment.CodeUnknownCity {
+		t.Fatalf("%d unknown cities: %d issues, want %d", segment.MaxValues, len(issues), jsonx.MaxIssues)
 	}
 }
 

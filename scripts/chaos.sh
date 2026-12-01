@@ -10,6 +10,7 @@
 #                  window above 100 requests per channel, average >= 80/s
 #   kill-worker    kill -9 the worker at about 30 %, start it again
 #   provider-down  stop the mock provider for 30 s in the middle of a send
+#                  (faults off: the outage is the only failure)
 #   db-down        stop Postgres for 20 s in the middle of a send
 #   all-fail       the provider fails every request: no endless retries
 # The mock provider and the worker count are put back to the compose
@@ -194,7 +195,12 @@ step_kill_worker() {
 }
 
 step_provider_down() {
-	echo "== provider-down: the mock provider stops for 30 s (R35d, S26)"
+	echo "== provider-down: the mock provider stops for 30 s, faults off (R35d, S26)"
+	# The outage is the only failure here. With the default faults on, a
+	# message that lost two attempts to the outage failed at the sixth when
+	# four injected faults came in a row (about 4 % of runs): D4 at work, not
+	# the outage. all-fail covers running out of attempts.
+	faults 0 0 0
 	id=$(campaign "$everyone")
 	send "$id" || bad "provider-down: send"
 	wait_share "$id" 20 || bad "provider-down: 20 % not reached"
@@ -203,7 +209,10 @@ step_provider_down() {
 	$compose start mock-provider >/dev/null 2>&1
 	s=$(wait_done "$id" 300)
 	expect "provider-down: the campaign completes ($s)" sh -c "[ '$s' = completed ]"
+	n=$(sql "SELECT coalesce(max(c), 0) FROM (SELECT count(*) AS c FROM send_attempts WHERE campaign_id = :'id' AND http_status IS NULL AND outcome = 'retryable' GROUP BY message_id) x" id="$id")
+	echo "     at most $n attempts of one message fell into the outage; the sixth comes at least 49.6 s after the first (D4)"
 	check "provider-down" "$id" outage
+	faults
 }
 
 step_db_down() {

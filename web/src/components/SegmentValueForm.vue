@@ -23,6 +23,10 @@ function toggle(c: Condition, value: string, on: boolean) {
 function submit() {
   emit('submit', draft.value.map((c) => ({ ...c })))
 }
+
+// The panel's "Tekrar dene" after a failed save sends what the form holds
+// now (R39f).
+defineExpose({ submit })
 </script>
 
 <template>
@@ -107,6 +111,7 @@ function submit() {
       <button
         type="button"
         :disabled="disabled"
+        data-test="cancel-values"
         @click="emit('cancel')"
       >
         Vazgeç
@@ -136,6 +141,7 @@ input[type='number'] {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
 }
 </style>

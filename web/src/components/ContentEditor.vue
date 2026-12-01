@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ContentEnv, ContentTexts, ContentVersion } from '../api/types'
@@ -42,6 +42,19 @@ const changed = computed(
     draft.value.email_body !== start.email_body,
 )
 
+// R8d: what is left of each limit, or by how much it is exceeded.
+function remaining(length: number, limit: number): string {
+  return length <= limit ? `kalan ${limit - length}` : `${limit} sınırını ${length - limit} aşıyor`
+}
+
+// Approval waits for unsaved edits (R8d): they would not be what is approved.
+watch(changed, (v) => {
+  store.contentDirty = v
+}, { immediate: true })
+onBeforeUnmount(() => {
+  store.contentDirty = false
+})
+
 async function save() {
   saving.value = true
   try {
@@ -69,6 +82,11 @@ async function save() {
           data-test="count-sms_text"
         >{{ smsLen }} / 160</span>
       </span>
+      <small
+        class="remaining"
+        :class="{ over: smsLen > 160 }"
+        data-test="remaining-sms_text"
+      >{{ remaining(smsLen, 160) }}</small>
       <textarea
         v-model="draft.sms_text"
         rows="3"
@@ -88,6 +106,11 @@ async function save() {
           data-test="count-email_subject"
         >{{ subjectLen }} / 80</span>
       </span>
+      <small
+        class="remaining"
+        :class="{ over: subjectLen > 80 }"
+        data-test="remaining-email_subject"
+      >{{ remaining(subjectLen, 80) }}</small>
       <input
         v-model="draft.email_subject"
         :disabled="disabled || saving"
@@ -102,6 +125,11 @@ async function save() {
           data-test="count-email_body"
         >{{ bodyLen }} / 5000</span>
       </span>
+      <small
+        class="remaining"
+        :class="{ over: bodyLen > 5000 }"
+        data-test="remaining-email_body"
+      >{{ remaining(bodyLen, 5000) }}</small>
       <textarea
         v-model="draft.email_body"
         rows="8"
@@ -144,6 +172,10 @@ label {
   font-size: 0.85rem;
   color: #616e7c;
   font-variant-numeric: tabular-nums;
+}
+.remaining {
+  font-size: 0.8rem;
+  color: #616e7c;
 }
 .over {
   color: #ab091e;

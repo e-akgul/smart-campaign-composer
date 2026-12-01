@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import { ApiError, errorFromEvent, newIdempotencyKey, request, toApiError, type FieldError } from '../api/client'
 import { postSSE } from '../api/sse'
@@ -40,16 +40,38 @@ export const useCampaignStore = defineStore('campaign', () => {
   const loading = ref(false)
   const error = ref<ApiError | null>(null)
 
+  // Work runs for one campaign; its answer may come back after the person
+  // has opened another. Such an answer is dropped: it would show one
+  // campaign's state on the other's page, and the next action would go with
+  // the wrong id and version.
+  function settle(id: string, d: CampaignDetail): boolean {
+    if (detail.value?.id !== id) return false
+    detail.value = d
+    return true
+  }
+
+  // Each load is numbered; only the latest one lands (a slow answer for the
+  // campaign opened before does not replace the one opened after).
+  let loads = 0
   async function load(id: string): Promise<void> {
+    const n = ++loads
+    if (detail.value?.id !== id) {
+      // The page now shows another campaign: the run of the one left behind
+      // is not this page's.
+      content.value = idleRun()
+    }
     loading.value = true
     try {
-      detail.value = (await request<CampaignDetail>(`/api/campaigns/${id}`)).data
+      const d = (await request<CampaignDetail>(`/api/campaigns/${id}`)).data
+      if (n !== loads) return
+      detail.value = d
       error.value = null
     } catch (e) {
+      if (n !== loads) return
       detail.value = null
       error.value = toApiError(e)
     } finally {
-      loading.value = false
+      if (n === loads) loading.value = false
     }
   }
 
@@ -61,7 +83,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       body: changes,
       ifMatch: current.version,
     })
-    detail.value = r.data
+    settle(current.id, r.data)
   }
 
   // Re-reads the campaign without touching the loading and error state, to
@@ -71,7 +93,7 @@ export const useCampaignStore = defineStore('campaign', () => {
     const current = detail.value
     if (!current) return
     try {
-      detail.value = (await request<CampaignDetail>(`/api/campaigns/${current.id}`)).data
+      settle(current.id, (await request<CampaignDetail>(`/api/campaigns/${current.id}`)).data)
     } catch {
       // keep what is shown
     }
@@ -79,20 +101,25 @@ export const useCampaignStore = defineStore('campaign', () => {
 
   // The LLM turns the brief into the audience rule (R2). The version the
   // user saw goes along: an edit made meanwhile wins (D13).
-  const generating = ref(false)
+  // The campaign whose audience is being generated here; the page of
+  // another campaign is not busy with it.
+  const generatingFor = ref<string | null>(null)
+  const generating = computed(() => generatingFor.value !== null && generatingFor.value === detail.value?.id)
+  // R8d: the content editor holds unsaved changes; approval waits for them.
+  const contentDirty = ref(false)
   async function generateSegment(): Promise<void> {
     const current = detail.value
     if (!current || generating.value) return
-    generating.value = true
+    generatingFor.value = current.id
     try {
       const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/segment`, {
         method: 'POST',
         body: {},
         ifMatch: current.version,
       })
-      detail.value = r.data
+      settle(current.id, r.data)
     } finally {
-      generating.value = false
+      if (generatingFor.value === current.id) generatingFor.value = null
     }
   }
 
@@ -105,7 +132,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       body: input,
       ifMatch: current.version,
     })
-    detail.value = r.data
+    settle(current.id, r.data)
   }
 
   const idleRun = (): ContentRun => ({ status: 'idle', attempt: 0, draft: emptyTexts(), discarded: [], error: null })
@@ -119,9 +146,14 @@ export const useCampaignStore = defineStore('campaign', () => {
     const run = content.value
     if (!current || run.status === 'waiting' || run.status === 'streaming') return
     content.value = { status: 'waiting', attempt: 1, draft: emptyTexts(), discarded: [], error: null }
+    // This run; when the person opens another campaign the page gets a new
+    // one, and what still arrives here is dropped.
+    const mine = content.value
+    const isMine = () => content.value === mine
     let ended = false
     try {
       await postSSE(`/api/campaigns/${current.id}/content`, { body: {}, ifMatch: current.version }, (e) => {
+        if (!isMine()) return
         const data = JSON.parse(e.data) as Record<string, unknown>
         const r = content.value
         const n = Number(data.n ?? 0)
@@ -145,7 +177,7 @@ export const useCampaignStore = defineStore('campaign', () => {
             if (n === r.attempt) r.draft = emptyTexts()
             break
           case 'result':
-            detail.value = data as unknown as CampaignDetail
+            settle(current.id, data as unknown as CampaignDetail)
             r.status = 'done'
             ended = true
             break
@@ -156,14 +188,20 @@ export const useCampaignStore = defineStore('campaign', () => {
             break
         }
       })
-      if (!ended) {
+      if (!ended && isMine()) {
         content.value.status = 'error'
         content.value.error = new ApiError(0, 'NETWORK', 'the stream ended early')
       }
     } catch (e) {
+      if (!isMine()) return
       content.value.status = 'error'
       content.value.error = toApiError(e)
     }
+  }
+
+  // The wait of a RATE_LIMITED error is over: the error box goes away (R36g).
+  function dismissContentError(): void {
+    if (content.value.status === 'error') content.value = idleRun()
   }
 
   /**
@@ -211,7 +249,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       idempotencyKey: actionKey(action),
     })
     actionKeys.delete(action)
-    detail.value = r.data
+    settle(current.id, r.data)
   }
 
   // Send queues the approved campaign (R14a); the page reads it again for the
@@ -240,7 +278,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       body: texts,
       ifMatch: current.version,
     })
-    detail.value = r.data
+    settle(current.id, r.data)
   }
 
   // R32d: every recorded model call of the open campaign, oldest first.
@@ -258,9 +296,9 @@ export const useCampaignStore = defineStore('campaign', () => {
   }
 
   return {
-    detail, loading, error, load, refresh, patch,
+    detail, loading, error, load, refresh, patch, contentDirty,
     generating, generateSegment, putSegment,
-    content, generateContent, refreshForContentRetry, putContent, loadPreview, loadLLMCalls,
+    content, generateContent, refreshForContentRetry, dismissContentError, putContent, loadPreview, loadLLMCalls,
     approve, send,
   }
 })
