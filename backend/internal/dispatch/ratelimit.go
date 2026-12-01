@@ -62,3 +62,7 @@ func Reserve(ctx context.Context, db DB, channel string, n int, interval time.Du
 }
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+
+// reserve is Reserve; a test replaces it to slow a reply down
+// (SetReserve, export_test.go).
+var reserve = Reserve

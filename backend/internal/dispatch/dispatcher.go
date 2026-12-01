@@ -92,6 +92,8 @@ type channelRun struct {
 	interval    time.Duration
 	outstanding atomic.Int64
 	lastSlot    atomic.Int64 // unix nanoseconds of the latest reserved slot
+	pace        sync.Mutex
+	nextSend    time.Time // this worker's earliest next send on the channel (paced)
 	senders     chan struct{}
 	wg          sync.WaitGroup
 }
@@ -166,7 +168,7 @@ func (c *channelRun) round(ctx context.Context) bool {
 	if len(ready) == 0 {
 		return true
 	}
-	slots, err := Reserve(ctx, x.d.Control, c.ch, len(ready), c.interval)
+	slots, err := reserve(ctx, x.d.Control, c.ch, len(ready), c.interval)
 	if err != nil {
 		x.d.Log.Error("reserve failed", "channel", c.ch, "error", err.Error())
 		ids := make([]string, len(ready))
@@ -188,6 +190,32 @@ func (c *channelRun) round(ctx context.Context) bool {
 	}
 	c.lastSlot.Store(base.Add(slots.Offset(len(ready) - 1)).UnixNano())
 	return true
+}
+
+// paced reports whether this worker may send on the channel now and, if
+// so, books the moment: its sends stay one interval apart, within the late
+// tolerance, whatever the shared row's slots say (a local GCRA). A
+// reservation's deadlines are counted from the moment its reply arrives, so a
+// slow reply (a commit or the network on a busy machine) moves a batch later
+// than its slots, and the next batch, answered at once, would land on top of
+// it: on CI 106 requests left in one second. A send that comes too soon
+// takes a new slot, like a late one (D2). This covers one worker's own
+// batches only: another worker's batch can still meet a late one (D2).
+func (c *channelRun) paced(now time.Time, tolerance time.Duration) bool {
+	c.pace.Lock()
+	defer c.pace.Unlock()
+	if now.Before(c.nextSend.Add(-tolerance)) {
+		return false
+	}
+	c.nextSend = later(c.nextSend, now).Add(c.interval)
+	return true
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func (c *channelRun) start() {
@@ -223,7 +251,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 			c.release(token, []string{m.ID})
 			return
 		}
-		if time.Since(deadline) <= cfg.LateTolerance {
+		if time.Since(deadline) <= cfg.LateTolerance && c.paced(time.Now(), cfg.LateTolerance) {
 			break
 		}
 		<-c.senders
@@ -231,7 +259,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 			c.release(token, []string{m.ID})
 			return
 		}
-		s, err := Reserve(ctx, x.d.Control, c.ch, 1, c.interval)
+		s, err := reserve(ctx, x.d.Control, c.ch, 1, c.interval)
 		if err != nil {
 			c.release(token, []string{m.ID})
 			return
