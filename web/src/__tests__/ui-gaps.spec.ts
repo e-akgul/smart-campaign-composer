@@ -131,6 +131,42 @@ describe('new campaign (R1b, R39b, R39c)', () => {
     expect(posts).toHaveLength(2)
     expect(posts[1]!.headers['Idempotency-Key']).not.toBe(posts[0]!.headers['Idempotency-Key'])
   })
+
+  // D32, Faz 6 review #2: the key belongs to the form's content. Going back to
+  // the content of a request whose answer was lost repeats that request (the
+  // server answers with the campaign it made, not a second one).
+  it('uses the first key again when the form goes back to the same content', async () => {
+    const sent = stub({ 'GET /api/meta': [ok(meta)], 'POST /api/campaigns': ['network', 'network', 'pending'] })
+    const w = await newCampaign()
+    const a = 'Sepette ürün bırakanlara %30 indirim hatırlatması gönder.'
+    await w.find('textarea').setValue(a)
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    await w.find('textarea').setValue('Sepette ürün bırakanlara %25 indirim hatırlatması gönder.')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    await w.find('textarea').setValue(a)
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    const keys = sent.filter((s) => s.method === 'POST').map((s) => s.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(3)
+    expect(keys[1]).not.toBe(keys[0])
+    expect(keys[2]).toBe(keys[0])
+  })
+
+  it('takes a new key after the campaign was created', async () => {
+    const created = { status: 201, body: { id: 'c-1' } }
+    const sent = stub({ 'GET /api/meta': [ok(meta)], 'POST /api/campaigns': [created, 'pending'] })
+    const w = await newCampaign()
+    await w.find('textarea').setValue('Sepette ürün bırakanlara %30 indirim hatırlatması gönder.')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    const keys = sent.filter((s) => s.method === 'POST').map((s) => s.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(2)
+    expect(keys[1]).not.toBe(keys[0])
+  })
 })
 
 describe('server facts (R39a)', () => {

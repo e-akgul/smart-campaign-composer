@@ -81,7 +81,7 @@ scripts/                 smoke.sh, api-smoke.sh, e2e.sh, send-check.sh, chaos.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
 .githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
-.github/workflows/       CI: lint, make test, compose smoke, gizli bilgi taraması
+.github/workflows/       CI: lint, make test, compose smoke, tarayıcı testi, chaos, imaj taraması, gizli bilgi taraması
 ai-sessions/             temizlenmiş oturum kayıtları; .raw/ git dışı
 ```
 

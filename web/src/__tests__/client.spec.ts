@@ -21,22 +21,27 @@ describe('api client', () => {
     expect(r.version).toBe(7)
   })
 
-  it('creates a fresh key per call unless one is given', async () => {
-    const keys: string[] = []
-    const fetchImpl = (async (_url: string, init: RequestInit) => {
-      keys.push((init.headers as Record<string, string>)['Idempotency-Key'] ?? '')
+  // D32, Faz 6 review #1: a request that changes data carries a key from
+  // src/api/keys.ts; one that forgot it is refused before it leaves, instead
+  // of going out with a fresh key that no retry would ever repeat.
+  it('refuses a change without an Idempotency-Key', async () => {
+    let called = 0
+    const fetchImpl = (async () => {
+      called++
       return new Response('{}', { status: 200 })
     }) as typeof fetch
-    await request('/api/x', { method: 'POST' }, fetchImpl)
-    await request('/api/x', { method: 'POST' }, fetchImpl)
-    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/)
-    expect(keys[0]).not.toBe(keys[1])
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+      await expect(request('/api/x', { method }, fetchImpl)).rejects.toThrow(/Idempotency-Key/)
+    }
+    expect(called).toBe(0)
+    await request('/api/x', {}, fetchImpl)
+    expect(called).toBe(1)
   })
 
   it('maps the error envelope to an ApiError with Turkish text', async () => {
     const body = { error: { code: 'BRIEF_TOO_SHORT', message: 'short', params: { min: 10, length: 4 } } }
     const fetchImpl = (async () => new Response(JSON.stringify(body), { status: 422 })) as typeof fetch
-    const err = await request('/api/x', { method: 'POST' }, fetchImpl).catch((e: unknown) => e)
+    const err = await request('/api/x', { method: 'POST', idempotencyKey: 'key-0000002' }, fetchImpl).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     const e = err as ApiError
     expect(e.status).toBe(422)

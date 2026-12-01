@@ -1,6 +1,6 @@
 # Gereksinim Matrisi — Smart Campaign Composer
 
-**Belge durumu:** Faz 5 kapandı (2026-12-01, tag `faz-5`). Faz 1–5 kapanış kayıtları §8'de. Faz 6 (teslim) sürüyor. **Kararlar:** Y1–Y25 önerilen varsayımlarla kabul edildi (§4, "Karar" sütunu); bu kararlara bağlı R satırları güncellendi. §5'teki kapsam ayrımı (MVP / Bonus / Kapsam dışı) ve bonus sırası da kabul edildi. Faz 1 kapanış notları (ton, tarih/son gün, abonelikten çıkma satırı, R48b, Durum sütunu) işlendi. İkinci bağımsız kontrolün bulguları (A61 ve A63 hariç) eklendi (§7).
+**Belge durumu:** Faz 6 kapandı (2026-12-01, tag `faz-6`). Faz 1–6 kapanış kayıtları §8'de. **Kararlar:** Y1–Y25 önerilen varsayımlarla kabul edildi (§4, "Karar" sütunu); bu kararlara bağlı R satırları güncellendi. §5'teki kapsam ayrımı (MVP / Bonus / Kapsam dışı) ve bonus sırası da kabul edildi. Faz 1 kapanış notları (ton, tarih/son gün, abonelikten çıkma satırı, R48b, Durum sütunu) işlendi. İkinci bağımsız kontrolün bulguları (A61 ve A63 hariç) eklendi (§7).
 
 **Kaynaklar:** [case-brief.md](case-brief.md). **C** = §1 case dokümanı; **B** = §2 aday beklentileri, §3 proje kısıtları ve §4 Faz 1 kapanış notları.
 
@@ -106,9 +106,9 @@ Bu belge kod ya da mimari seçimi içermez. Mimari ve teknik kararlar Faz 2'de b
 | R45 | NF | Olumsuz senaryo testleri | En az: geçersiz LLM çıktısı sınıfları (R24), segment enjeksiyonu (R3), limit aşımı (R8, R9), bilinmeyen değişken (R10), izinsiz alıcı (R6), sağlayıcı 5xx/429/zaman aşımı (R17), çökme (R35), eşzamanlı istek (R33), geçersiz durum geçişi (R34); ayrıca architecture.md §10'daki kayıp ve çift gönderim senaryolarının (S1–S39) her biri en az bir testle karşılanır; test adları senaryoyu anlatır | B §Test ("olumlu ve olumsuz senaryolar birlikte") | ◆ | MVP | tamam |
 | R46 | NF | README.md | Kurulum ve ön koşullar, kısa mimari özeti (bileşen şeması), kullanım akışı, test komutları, env tablosu, mock ve gerçek LLM modunun nasıl seçildiği, bilinen sınırlamalar (ör. "gerçek modelle canlı doğrulanmadı"), kapsam dışı bırakılanlar, geliştirme fırsatları; Türkçe; içindeki her komut R49'a göre doğrulanmış; README'de adı geçen her bileşen kodda var | C §Teslim, §Kapsam notu; ◆ sınırlamalar ve geliştirme fırsatları: B §Kapsam | ◐ | MVP | tamam |
 | R47 | NF | DECISIONS.md | Her önemli karar (teknoloji seçimleri dahil) için bağlam, ≥ 2 alternatif, seçim, gerekçe, trade-off; en az: diller/çatılar, DB, kuyruk, hız sınırlayıcı, tekillik + retry, LLM çıktı stratejisi (yapılandırılmış çıktı + stream), segment DSL, canlı iletim (SSE/WS/polling), mock tasarımı, test stratejisi; Ek B'deki review sorularının her biri yanıtlanmış | C §Teslim; ◆ alternatifler ve trade-off: B §Mimari | ◐ | MVP | tamam |
-| R48 | NF | AI araç yönergeleri projeye özgü | (a) CLAUDE.md: dizin haritası, çalışan komutlar, dil kuralları, mimari sınırlar, değişiklik tarifleri (ör. yeni segment alanı ya da yeni prompt sürümü ekleme); (b) Faz 3'te kurulacak her hook, skill ve subagent (ve rule) somut bir işi otomatikleştirir (ör. ai-sessions gizli bilgi taraması, commit öncesi lint/test); amacı, tetiklenme koşulu ve nasıl doğrulandığı CLAUDE.md'de yazılı; her biri en az bir kez çalıştırılır ve sonucu kaydedilir | B §Proje yapısı; (b) MVP ve Faz 3: B §Faz 1 kapanış notları | ◆ | MVP ((b): Faz 3) | kısmi |
+| R48 | NF | AI araç yönergeleri projeye özgü | (a) CLAUDE.md: dizin haritası, çalışan komutlar, dil kuralları, mimari sınırlar, değişiklik tarifleri (ör. yeni segment alanı ya da yeni prompt sürümü ekleme); (b) Faz 3'te kurulacak her hook, skill ve subagent (ve rule) somut bir işi otomatikleştirir (ör. ai-sessions gizli bilgi taraması, commit öncesi lint/test); amacı, tetiklenme koşulu ve nasıl doğrulandığı CLAUDE.md'de yazılı; her biri en az bir kez çalıştırılır ve sonucu kaydedilir | B §Proje yapısı; (b) MVP ve Faz 3: B §Faz 1 kapanış notları | ◆ | MVP ((b): Faz 3) | tamam |
 | R49 | NF | Dokümandaki komutlar gerçekten çalışır | (a) README ve CLAUDE.md'deki komutlar Makefile hedefleri ya da compose komutlarıdır; (b) bir kontrol (ör. `make docs-check` ya da CI adımı) dokümanlarda geçen `make <hedef>` adlarının Makefile'da var olduğunu doğrular; (c) teslimden önce temiz klonda README adımları baştan sona uygulanır, sonuç kaydedilir; (d) `.env.example`, kodun okuduğu env değişkenleriyle birebir eşleşir (test) | B §Proje yapısı | ◆ | MVP | tamam |
-| R50 | NF | ai-sessions/ | (a) Tüm Claude oturumlarının export'ları (Claude Code export'u, claude.ai paylaşım linkleri) `ai-sessions/` altında; (b) `ai-sessions/README.md`: oturum listesi (faz, tarih, araç); (c) ◆ kullanılan diğer AI araçları ve kayıtları belirtilir; (d) ◆ temizlik taraması (ör. `make scrub-check`): API key desenleri, şifre, e-posta, telefon, yerel kullanıcı yolları için 0 eşleşme | C §AI araçları, §Teslim; (c, d) B §AI oturum kayıtları | ◐ | MVP | kısmi |
+| R50 | NF | ai-sessions/ | (a) Tüm Claude oturumlarının export'ları (Claude Code export'u, claude.ai paylaşım linkleri) `ai-sessions/` altında; (b) `ai-sessions/README.md`: oturum listesi (faz, tarih, araç); (c) ◆ kullanılan diğer AI araçları ve kayıtları belirtilir; (d) ◆ temizlik taraması (ör. `make scrub-check`): API key desenleri, şifre, e-posta, telefon, yerel kullanıcı yolları için 0 eşleşme | C §AI araçları, §Teslim; (c, d) B §AI oturum kayıtları | ◐ | MVP | tamam |
 | R51 | NF | Repo teslimi ve süre | (a) GitHub/GitLab'da değerlendiricinin erişebildiği repo; (b) git geçmişinde gizli bilgi yok (tarama 0 bulgu), `.env` hiç commit edilmemiş; (c) teslim **7 gün** içinde | C §Teslim, başlık | | MVP | kısmi |
 
 ### 1.8 Bonus (case'te listelenenler)
@@ -614,24 +614,100 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 
 **Dışa aktarılacak oturumlar** (`ai-session-export`, kullanıcı başlatır): Faz 5'in bu oturumu (M0–M5, bonuslar, denetim ve kapanış), önceki fazların oturumları.
 
-### Faz 6 — Teslim (sürüyor; kapanış kullanıcıda)
+### Faz 6 — Teslim (2026-12-01, tag `faz-6`)
 
-**Yapılanlar (2026-12-01):**
-- README tamamlandı: mimari özeti, sağlık ve metrics uçları, env tablosu, bilinen sınırlamalar ve geliştirme fırsatları, bağımlılık yönü.
-- DECISIONS, architecture, api.md ve requirements.md koda karşı denetlendi; bayat ve çelişen ifadeler düzeltildi, hiçbir kararın özü değişmedi.
-- Tekrar eden bulgu türlerine kalıcı önlemler eklendi (D32).
-- CLAUDE.md sadeleştirildi.
-- `dev/faz-5` master'a fast-forward ile alındı (`2973c4c`).
+**Hedef (kullanıcı):**
+- README'yi bitir.
+- Dokümanları kodla karşılaştırıp düzelt; requirements.md'yi son hâline getir.
+- Tekrar eden inceleme bulgularına kalıcı önlem al.
+- CLAUDE.md'yi sadeleştir.
+- `dev/faz-5`'i master'a al.
+- Teslim çıktılarını (repo, `docker compose up`, `make test`, README, DECISIONS, `ai-sessions/`) hazırla.
 
-**Kanıtlar:**
+**Yapılanlar**
+
+- **README:**
+  - "İskelet" notu kaldırıldı.
+  - Eklenenler: değerlendiren için kısa yol, örnek brief'le deneme, mimari özeti (şema, servisler, akış, ana kararlar), health check ve metrics uçları, env tablosu, bağımlılık yönü, son ölçümler.
+  - "Bilinen sınırlamalar" ve "Geliştirme fırsatları": gerçek Claude API'siyle denenmedi; A/B'de kazanan yok; kendine test gönderimi, sıklık sınırı, sessiz saatler, İYS ve SMS ret talimatı, UCS-2.
+- **Doküman–kod denetimi:**
+  - Dört ajan README, api.md, DECISIONS, architecture ve requirements.md'yi kodla karşılaştırdı; 60'tan fazla sapma düzeltildi.
+  - Hiçbiri bir kararın özünü değiştirmedi. Hepsi alınmış kararların (D25–D31, D20 ve R53 revizyonları) eski metinlere işlenmemiş hâliydi.
+  - Yapılmayan bonuslar (R56, R58–R60) için durum değeri "yapılmadı".
+- **D32 (kullanıcının seçtiği üç grup):**
+  - Lint: `time.Sleep` ve karar paketlerinde `time.Now` lint hatası; gerekçeli istisna zorunlu (nolintlint). Var olan 29 bekleme gerekçelendirildi.
+  - Tek okuyucular: panik logu yalnızca `logx.PanicValue` ile; Retry-After'ın tek okuyucusu `httpx.RetryAfter`.
+  - Arayüz:
+    - ErrorBanner 409'da "Tekrar dene" göstermez.
+    - Idempotency-Key yalnızca `src/api/keys.ts`'ten gelir.
+    - Her Vitest testi en az bir doğrulama yapar.
+  - Doküman policy testleri: tanımlı atıflar, var olan test adları, §8'de kanıt, belgelenmiş rotalar ve mock senaryoları.
+- **CLAUDE.md:** Yinelenen bölümler (komutlar, D18, NFC açıklamaları, "Son doğrulama" sütunu) bağlantıya çevrildi. CLAUDE.md'den düşen bilinen sınırlar D18'e taşındı.
+- **Master ve repo:**
+  - `dev/faz-5` master'a fast-forward ile alındı.
+  - Repo public yapıldı (kullanıcı kararı; commit'lerdeki e-posta adresinin görüneceği bilerek).
+- **Oturum dökümü:** Tek oturum (Faz 1–6) tam metin Markdown olarak `ai-sessions/`'ta (kullanıcı teyidi: case boyunca başka oturum ya da AI aracı yok):
+  - ana döküm ve 55 ajan dökümü;
+  - 118 görüntü;
+  - yerel yol, kullanıcı adı, git kimliği, ad ve soyad temizlendi; scrub ve gitleaks bulgusu olan örnek değerler `<redacted>`.
+- **Kapanış düzeltmeleri** (kullanıcının seçimiyle, önce testle):
+  - Veri değiştiren istek artık anahtarsız gönderilmez (`request()` reddeder); kampanya düzenleme, kitle üretimi, kural ve içerik kaydı da eylem anahtarı taşır.
+  - Yeni kampanya formunun anahtar testleri eklendi.
+
+**Kararlar ve kayıt yerleri**
+
+| Karar | Kayıt yeri |
+|---|---|
+| Tekrar eden bulgulara kalıcı önlemler; kapanış incelemesi | D32 |
+| CLAUDE.md sadeleştirmesi; bilinen sınırlar D18'de | D18 revizyonu |
+| Repo public; master fast-forward; tek oturumun tam metin dökümü, ad ve soyad `<redacted>` | Bu kayıt |
+| Doküman sapmaları kararın özünü değiştirmediği için sorulmadan düzeltildi | Bu kayıt |
+
+**Kanıtlar** (kapanış kodu: bu kaydı ekleyen commit; aksi yazılmadıkça)
 
 | Kanıt | Sonuç |
 |---|---|
-| `make lint`, `make test`, `make docs-check`, `make scrub-check` (`2973c4c`) | exit 0; 30 Go paketi ve 215 web testi; D32'nin policy testleri ilk koşuda kanıtsız iki §8 satırı buldu (R19, R43), düzeltildi |
-| GitHub Actions 46693025424 (master, `2973c4c`) | Yedi iş success: lint, make test, compose smoke, browser test, chaos, image scan, secret scan |
-| Temiz klon (R49c), elle | GitHub'daki master boş klasöre klonlandı (`2973c4c`, `.env` yok). Proje adı yerel veri volume'una dokunmamak için `-p scc-fresh`, başka ayar yok. `docker compose up`: altı servis healthy, web `/healthz` 200, `/api/meta` yanıt veriyor. Klonda `make test`: exit 0, 150 sn, 30 Go paketi ve 215 web testi |
+| `make verify` | exit 0, 524 sn: lint 40 sn, test 246 sn, stack 9 sn (6/6 healthy, migrate-seed 0, smoke 13/13), api-smoke 137 sn (43 kontrol, 0 FAIL; bütün seed'e gönder 16 ms; üç kampanyada send-check), e2e 92 sn (1 passed, 19,4 sn) |
+| `make test`, üç ardışık koşu | 246, 256, 254 sn; üçü de exit 0; her birinde 30 Go paketi ve 217 web testi (R43e, R43f). Faz 5'e göre uzun: disk için Docker build cache'i silinmişti, imajlar baştan derlendi (muhtemel neden, ölçülmedi) |
+| `make docs-check`, `make scrub-check`, `make secrets-scan` | exit 0; 0 bulgu; gitleaks git geçmişinde ve dosyalarda sızıntı bulmadı |
+| GitHub Actions | 46693025424 (`2973c4c`) ve 46721880657 (`d54789e`), master: yedi iş success |
+| Temiz klon (R49c), elle | GitHub'daki master (`2973c4c`) boş klasöre klonlandı, `.env` yok. Proje adı yerel volume'a dokunmamak için `-p scc-fresh`. `docker compose up`: altı servis healthy, `/healthz` 200. Klonda `make test` exit 0, 150 sn |
+| `scripts/clean-clone-check.sh` | kayıt commit'inden sonra koşar; sonuç tag'lenen commit'te |
+| Repo erişimi (R51a) | `gh repo view`: PUBLIC; giriş yapmadan repo sayfası ve README 200 |
+| Git geçmişinde env dosyası (R51b) | yalnızca `.env.example`; gitleaks geçmişte sızıntı yok |
+| Commit mesajları | Faz 6'nın commit'lerinde ASCII dışı karakter 0 (R41) |
+| Bağımsız denetim | requirements-auditor: R46–R51, R40a, R36f ve D32 önlemlerinin varlığı. code-reviewer: D32 değişikliklerinde 0 kritik, 0 yüksek, 4 orta, 9 düşük; iki orta düzeltildi, açık kalanlar D32'de |
+| D32'nin ilk koşuları | Kanıt testi kanıtsız iki §8 satırı buldu (R19, R43); bulgu türünü yakalayan iki eski test kırıldı ve düzeltildi; lint ve ESLint kuralları deneme dosyalarıyla doğrulandı |
 
-**Açık kalanlar:** R48b ve R50 (oturum kayıtlarının dışa aktarımı; `/ai-session-export` kullanıcı başlatır), R51 (repo erişimi ve süre), R36a, R39a–b, R40c, R52 (Faz 5 kaydındaki gibi).
+**Durum güncellemesi**
+
+| ID | Eski → yeni | Kanıt |
+|---|---|---|
+| R40 | kısmi → kısmi | (a) README'de bağımlılık yönü (koddan çıkarıldı, döngü yok). (c) jsonx %69,0 |
+| R46 | açık → tamam | README (kurulum, mimari şeması, akış, test komutları, env tablosu, LLM seçimi, sınırlamalar, kapsam dışı, fırsatlar); TestDocsMentionOnlyExistingMakeTargets; TestEnvParity |
+| R47 | açık → tamam | DECISIONS D0–D32, Ek B'nin 8 sorusu; TestEveryReferenceIsDefined; doküman denetimi |
+| R48 | kısmi → tamam | (a) CLAUDE.md; (b) her araç koştu: ai-session-export bu fazda (`d54789e`), diğerleri önceki kayıtlarda; TestAgentFrontmatter, TestSkillFrontmatter |
+| R49 | kısmi → tamam | (a), (b) `make docs-check`; (c) temiz klon (elle, `2973c4c`) ve clean-clone-check.sh; (d) TestEnvParity |
+| R50 | kısmi → tamam | (a) `ai-sessions/` tam döküm ve 55 ajan; (b) ai-sessions/README.md; (c) başka AI aracı yok; (d) `make scrub-check` 0, TestAISessionsAreClean |
+| R51 | kısmi → kısmi | (a) repo public (`gh repo view`); (b) gitleaks ve geçmişte yalnızca `.env.example`. (c) teslim anı kullanıcının mailiyle |
+
+**Açık kalanlar**
+
+- **Gereksinimler:**
+  - R51c: teslim, kullanıcı maili gönderince.
+  - R36a: imajlarda gizli bilgi taraması.
+  - R39a ve R39b'nin iki testi.
+  - R40c: jsonx %69.
+  - R52: ±5 sn ölçülmedi.
+- **D32'deki açık düşükler ve önceden var olan iki orta bulgu.**
+- **Seçilmeyen önlemler:**
+  - recover'lı goroutine sarmalayıcısı, `statement_timeout`;
+  - mutasyon düğmelerinin dirty kilidi;
+  - bayat yanıt yardımcısı;
+  - Türkçe uzunluk kenarları;
+  - testsiz değişiklik kuralı.
+
+**Dışa aktarılan oturumlar:** Tek oturum (Faz 1–6) ve 55 ajanı, `ai-sessions/2026-11-28-faz-1-6-teslim.md`. Export bu kapanıştan önce alındı; kapanışın kendi adımları dökümde yok.
 
 ## Ek A — İzlenebilirlik
 

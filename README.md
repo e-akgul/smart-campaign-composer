@@ -245,7 +245,7 @@ Test kapsamı:
 - **all-fail:** sağlayıcı her isteği reddeder; her mesaj 6. denemede `failed`, kampanya `completed_with_failures`, sonsuz tekrar yok.
 
 **Son ölçümler** (2026-12-01; ayrıntı ve koşu numaraları [requirements.md §8](docs/requirements.md)'de):
-- `make verify` 5/5 geçti; `make test` üç ardışık koşuda yeşil (30 Go paketi, 210 web testi).
+- `make verify` 5/5 geçti; `make test` üç ardışık koşuda yeşil (30 Go paketi, 217 web testi).
 - CI'da chaos: iki worker ve iki kampanyada kanal başına tepe 91/sn, ortalama 89,4/sn, sağlayıcının kendi 429'u 0. Kesinti ve çökme adımlarında kayıp ve çift 0.
 - `make scale-check` (yerel arm64, 100.000 kullanıcı): bütün tabanın sayımı 0,96 sn (sınır 2 sn); 139.454 mesaj gönderden 0,36 sn sonra kuyruktaydı (sınır 30 sn).
 
@@ -375,7 +375,7 @@ Test ve doğrulama komutları [yukarıda](#testler-ve-doğrulama).
 ```
 backend/   Go modülü: api, worker, migrate-seed (cmd/scc), mock-llm, mock-provider; internal/ paketleri
 web/       Vue 3 + TypeScript arayüzü, nginx yapılandırması, e2e/ (Playwright)
-scripts/   smoke, api-smoke, e2e, send-check, chaos, scale-check, verify, temiz klon kontrolü
+scripts/   smoke, api-smoke, e2e, send-check, chaos, scale-check, smoke-live, image-scan, secrets-scan, verify, temiz klon kontrolü
 docs/      mimari, API, gereksinimler, ekran görüntüleri
 .claude/   Claude Code izin kuralları, hook'lar, skill'ler ve subagent'lar
 ai-sessions/  Claude oturumlarının temizlenmiş dışa aktarımları
@@ -385,7 +385,8 @@ ai-sessions/  Claude oturumlarının temizlenmiş dışa aktarımları
 
 ```
 api, worker  →  campaign  →  dispatch, llm  →  content, segment  →  jsonx, textx
-api → live, idem, llmprovider;  dispatch, worker → provider → httpx;  her yerden → apperr, logx, metrics, ids
+api → llm, live, idem, llmprovider;  worker → idem;  llm → httpx;  dispatch, worker → provider → httpx;  her yerden → apperr, logx, metrics, ids
+mockllm → llm, content, segment (yalnızca sahte modelin süreci)
 ```
 
 Giriş noktaları (`cmd/scc`: api, worker, migrate-seed) yalnızca `config` üzerinden ortamı okur ve paketleri birbirine bağlar. Paketlerin sorumlulukları [CLAUDE.md](CLAUDE.md#dizin-haritası)'de.

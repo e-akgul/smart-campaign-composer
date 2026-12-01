@@ -57,7 +57,10 @@ export async function request<T>(path: string, opts: RequestOptions = {}, fetchI
   let body: string | undefined
   if (method !== 'GET') {
     headers['Content-Type'] = 'application/json'
-    headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey()
+    // D32: a change carries the key of its action (src/api/keys.ts). A fresh
+    // key made here would never be repeated by a retry.
+    if (!opts.idempotencyKey) throw new Error(`${method} ${path}: a request that changes data needs an Idempotency-Key from src/api/keys.ts`)
+    headers['Idempotency-Key'] = opts.idempotencyKey
     body = JSON.stringify(opts.body ?? {})
   }
   if (opts.ifMatch !== undefined) headers['If-Match'] = `"${opts.ifMatch}"`

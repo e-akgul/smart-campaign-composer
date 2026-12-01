@@ -736,7 +736,13 @@ Her karar şu başlıklarla yazılır: bağlam, seçenekler, karar, gerekçe, be
   - **İlk koşunun bulguları (2026-12-01):** Kendi Go imajlarımızda (distroless) HIGH ya da CRITICAL yok. web (nginx Alpine) 6 HIGH. postgres 7 HIGH (Alpine paketleri, örneğin libxml2) ve gosu'nun Go kütüphanesinde 25 HIGH ile 1 CRITICAL (CVE-2025-68121, crypto/tls).
   - **Kabul edilen istisna:** CVE-2025-68121 `scripts/image-scan/postgres.ignore`'da gerekçesiyle durur. gosu yalnızca kullanıcı değiştirip sunucuyu başlatır, TLS bağlantısı açmaz. Sabitlenmiş digest `postgres:16-alpine`'ın en yenisidir (2026-11-18); daha yeni bir imaj bu gosu'yu yeniden derlemedi. İmaj güncellenince istisna yeniden değerlendirilir.
   - **Alternatif (seçilmedi):** Yalnızca rapor; hiç kırmızı olmazdı.
-  - **(c) Claude Code sandbox'ı (kullanıcı kararı, Faz 5 planının 12. kararı):** Kapalı kalır. Faz 5'in Docker ağırlıklı işiyle (Docker soketi, ağ) çakışır. Katman 1 ve 2'nin metin eşleştirmesi olması bilinen sınır olarak CLAUDE.md'de yazılı.
+  - **(c) Claude Code sandbox'ı (kullanıcı kararı, Faz 5 planının 12. kararı):** Kapalı kalır. Faz 5'in Docker ağırlıklı işiyle (Docker soketi, ağ) çakışır. Katman 1 ve 2'nin metin eşleştirmesi olması aşağıdaki bilinen sınırlarda yazılı.
+- **Bilinen sınırlar (2026-12-01, Faz 6; önceden CLAUDE.md'deydi):**
+  - İzin kuralları ve bash-guard metin ve yol eşleştirmesidir, işletim sistemi düzeyinde değildir. bash-guard dosya adını kendisi kuran bir betiği göremez. Tam kapsama Claude Code sandbox'ıyla olur (yukarıda (c): kapalı).
+  - `.githooks/pre-commit` dosya araçlarıyla değiştirilebilir. Bunu `Edit(/.githooks/**)` deny kuralı engellerdi; bakım kolaylığı için eklenmedi.
+  - Git takma adları ve betik içinden yapılan commit'ler commit-gate'i atlar; pre-commit hook'u ve CI yine çalışır.
+  - Subagent'lar yalnızca Read, Grep ve Glob kullanır (`TestAgentFrontmatter`). requirements-auditor komut çalıştıramaz, oturumda yapılıp kayda geçmemiş ölçümleri göremez; bu yüzden kanıtlar faz kaydına (requirements.md §8) yazılır.
+  - Subagent'lar CLAUDE.md'yi oturumun başındaki hâliyle görür; oturum içinde değişen bir kural görev mesajında tekrar yazılır.
 - **Durum:** Kabul (2026-11-29; kullanıcı isteğiyle, Faz 3 içinde; 2026-12-01'de Faz 5'te revize edildi).
 
 ## D19 — API sözleşmesi ve istek kapısı
@@ -1172,6 +1178,19 @@ Seçilmeyen düşükler (faz kaydına açık): api istek kapısı panik değerin
   - Meşru sabit beklemeler ve Go saati kullanımları her seferinde gerekçe ister.
   - Doküman testleri anlamsal kaymayı (yanlış bir cümleyi) yakalamaz, yalnızca adları ve atıfları denetler.
   - Kanıt testi kanıtın iddiayı gerçekten sınadığını bilemez.
+- **Faz 6 kapanış incelemesi (2026-12-01):** code-reviewer D32 değişikliklerinde kritik ve yüksek bulgu bulmadı; 4 orta, 9 düşük. Kullanıcının seçtikleri önce testle düzeltildi:
+  - `request()` anahtar verilmezse kendisi yeni bir anahtar üretiyordu; "anahtarlar yalnızca keys.ts'te" kuralı bu yolu görmüyordu. Veri değiştiren istek artık anahtarsız gönderilmez; kampanya düzenleme, kitle üretimi, kural ve içerik kaydı da eylem anahtarı taşır.
+  - Yeni kampanya formunun anahtar davranışının testleri eklendi: aynı içeriğe dönüşte aynı anahtar, başarıdan sonra yeni anahtar.
+  - Açık kalan düşükler:
+    - kanıt deseninin gevşekliği ve tanınmayan durum değerlerinin atlanması;
+    - panik testinin yalnızca `"panic"` anahtarına bakması;
+    - Retry-After deseninin küçük harfi ve `Values`'u görmemesi;
+    - ErrorBanner'ın `@reload.once` dinleyicisini görmemesi;
+    - banner etiket deseninin `>` içeren öznitelikte kesilmesi;
+    - sağlayıcı testindeki 100 ms'lik sıra beklemesi;
+    - LLM'in Retry-After tarihini yanıtın `Date`'i yerine yerel saatle okuması.
+  - Orta önemdeki iki bulgu önceden vardı ve açık kaldı: api'nin kesinti testindeki 50 denemeli toparlanma döngüsü ve kapının panik yolunun davranış testi.
+  - `expect.hasAssertions` "en az bir doğrulama" ister: boş bir `findAll`, testte başka bir doğrulama varsa yine geçer.
 - **Durum:** Kabul (2026-12-01).
 - **İlgili:** R33, R36e, R40, R43, R45, R47, R49, D9, D13, D17, D31.
 

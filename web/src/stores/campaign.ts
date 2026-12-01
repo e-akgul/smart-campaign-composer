@@ -54,6 +54,10 @@ export const useCampaignStore = defineStore('campaign', () => {
   // has opened another. Such an answer is dropped: it would show one
   // campaign's state on the other's page, and the next action would go with
   // the wrong id and version.
+  // One Idempotency-Key per action, kept until it succeeds (D13, D32): the
+  // action names the campaign, the version seen and the body.
+  const keys = createActionKeys()
+
   function settle(id: string, d: CampaignDetail): boolean {
     if (detail.value?.id !== id) return false
     detail.value = d
@@ -101,11 +105,14 @@ export const useCampaignStore = defineStore('campaign', () => {
   async function patch(changes: CampaignChanges): Promise<void> {
     const current = detail.value
     if (!current) return
+    const action = `patch:${current.id}:${current.version}:${JSON.stringify(changes)}`
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}`, {
       method: 'PATCH',
       body: changes,
       ifMatch: current.version,
+      idempotencyKey: keys.key(action),
     })
+    keys.done(action)
     settle(current.id, r.data)
     if (changes.brief !== undefined && current.segment && changes.brief !== current.brief) {
       briefChangedAfterAudience.value = current.id
@@ -148,11 +155,14 @@ export const useCampaignStore = defineStore('campaign', () => {
     generatingSince.value = Date.now()
     segmentError.value = null
     try {
+      const action = `segment:${current.id}:${current.version}`
       const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/segment`, {
         method: 'POST',
         body: {},
         ifMatch: current.version,
+        idempotencyKey: keys.key(action),
       })
+      keys.done(action)
       settle(current.id, r.data)
       if (briefChangedAfterAudience.value === current.id) briefChangedAfterAudience.value = null
     } catch (e) {
@@ -167,11 +177,14 @@ export const useCampaignStore = defineStore('campaign', () => {
   async function putSegment(input: SegmentInput): Promise<void> {
     const current = detail.value
     if (!current) return
+    const action = `put-segment:${current.id}:${current.version}:${JSON.stringify(input)}`
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/segment`, {
       method: 'PUT',
       body: input,
       ifMatch: current.version,
+      idempotencyKey: keys.key(action),
     })
+    keys.done(action)
     settle(current.id, r.data)
     if (briefChangedAfterAudience.value === current.id) briefChangedAfterAudience.value = null
   }
@@ -276,7 +289,6 @@ export const useCampaignStore = defineStore('campaign', () => {
   // One Idempotency-Key per action, kept until the action succeeds: a retry
   // after a lost answer repeats the same request and gets the server's first
   // answer instead of acting twice (R39b, D13).
-  const keys = createActionKeys()
   const actionKey = keys.key
 
   // Approval locks the campaign at the version the person saw; every
@@ -352,11 +364,14 @@ export const useCampaignStore = defineStore('campaign', () => {
   async function putContent(texts: ContentInput): Promise<void> {
     const current = detail.value
     if (!current) return
+    const action = `put-content:${current.id}:${current.version}:${JSON.stringify(texts)}`
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/content`, {
       method: 'PUT',
       body: texts,
       ifMatch: current.version,
+      idempotencyKey: keys.key(action),
     })
+    keys.done(action)
     settle(current.id, r.data)
   }
 
