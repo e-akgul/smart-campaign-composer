@@ -85,7 +85,7 @@ func TestComposeRules(t *testing.T) {
 }
 
 func TestDockerfileRules(t *testing.T) {
-	for file, user := range map[string]string{"backend/Dockerfile": "USER 65532:65532", "web/Dockerfile": "USER 101:101"} {
+	for file, user := range map[string]string{"backend/Dockerfile": "USER 65532:65532", "web/Dockerfile": "USER 101:101", "web/e2e/Dockerfile": "USER pwuser"} {
 		text := readFile(t, file)
 		for _, m := range dockerArg.FindAllStringSubmatch(text, -1) {
 			if strings.HasSuffix(m[1], "_IMAGE") && !strings.Contains(m[2], "@sha256:") {

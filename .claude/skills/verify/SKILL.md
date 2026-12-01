@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Faz sonu doğrulaması. make lint, make test, yığını başlatıp servislerin health durumu ve örnek brief'le API smoke testi sırayla çalışır; ilk hatada durur ve sonucu kısa bir tabloyla raporlar. Claude Code'un yerleşik /verify komutunun yerine geçer.
+description: Faz sonu doğrulaması. make lint, make test, yığını başlatıp servislerin health durumu ve örnek brief'le API smoke testi ve tarayıcı testi sırayla çalışır; ilk hatada durur ve sonucu kısa bir tabloyla raporlar. Claude Code'un yerleşik /verify komutunun yerine geçer.
 disable-model-invocation: true
 allowed-tools: Bash(make verify)
 ---
@@ -11,11 +11,12 @@ Kullanım: `/verify`, her fazın sonunda ve faz kapanışından önce.
 
 ## Adımlar
 
-1. `make verify` komutunu Bash'te `run_in_background: true` ile çalıştır ve bitiş bildirimini bekle; ara çıktıyı okuma. Komut `scripts/verify.sh`'yi çalıştırır. Betik dört adımı sırayla koşar ve ilk hatada durur:
+1. `make verify` komutunu Bash'te `run_in_background: true` ile çalıştır ve bitiş bildirimini bekle; ara çıktıyı okuma. Komut `scripts/verify.sh`'yi çalıştırır. Betik beş adımı sırayla koşar ve ilk hatada durur:
    1. **lint**: `make lint`
    2. **test**: `make test`
    3. **stack**: `make up` (`docker compose up -d --build --wait`), her servisin health durumu ve `make smoke` kontrolleri
    4. **api-smoke**: örnek brief'le API düzeyinde smoke testi (`scripts/api-smoke.sh`); betik henüz yoksa "yok"
+   5. **e2e**: örnek brief'in tarayıcıda yeni kampanya sayfasından biten gönderime kadar Playwright testi ve send-check (`scripts/e2e.sh`); betik yoksa "yok"
 2. Sonucu `.cache/verify/summary.txt` dosyasından oku ve şu tabloyla raporla:
 
    | Adım | Sonuç | Süre | Not |

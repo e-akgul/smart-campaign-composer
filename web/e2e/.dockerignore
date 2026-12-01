@@ -1,0 +1,9 @@
+# Build context of the browser test image (web/e2e). Never send environment
+# files (R36a, D16); results and screenshots stay out too.
+node_modules
+test-results
+playwright-report
+.env
+.env.*
+**/.env
+**/.env.*

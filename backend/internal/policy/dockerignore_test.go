@@ -12,6 +12,7 @@ func TestDockerignoresKeepEnvFilesOut(t *testing.T) {
 	for file, want := range map[string][]string{
 		"backend/Dockerfile.dockerignore": {".env", "**/.env"},
 		"web/.dockerignore":               {".env", ".env.*", "**/.env", "**/.env.*"},
+		"web/e2e/.dockerignore":           {".env", ".env.*", "**/.env", "**/.env.*"},
 	} {
 		lines := map[string]bool{}
 		for _, l := range strings.Split(readFile(t, file), "\n") {

@@ -66,6 +66,7 @@ COPY docs/ /src/docs/
 COPY ai-sessions/ /src/ai-sessions/
 COPY .claude/ /src/.claude/
 COPY web/Dockerfile web/.dockerignore web/package.json /src/web/
+COPY web/e2e/Dockerfile web/e2e/.dockerignore /src/web/e2e/
 COPY .github/ /src/.github/
 COPY .githooks/ /src/.githooks/
 COPY scripts/ /src/scripts/

@@ -16,6 +16,8 @@
 !web/Dockerfile
 !web/.dockerignore
 !web/package.json
+!web/e2e/Dockerfile
+!web/e2e/.dockerignore
 !.github/
 !.githooks/
 !scripts/
@@ -25,5 +27,6 @@
 .env
 **/.env
 ai-sessions/.raw/
+docs/img/
 .claude/settings.local.json
 **/.DS_Store

@@ -7,6 +7,8 @@
 #              every service, and the host smoke checks (scripts/smoke.sh)
 #   api-smoke  the sample brief through the API (scripts/api-smoke.sh). Until
 #              that script exists, the step is reported as NONE.
+#   e2e        the sample brief in a browser, Playwright (scripts/e2e.sh;
+#              NONE without it)
 # Results: PASS, FAIL, SKIPPED (not run after a failure), NONE (no test yet).
 # The summary is printed at the end and written to .cache/verify/summary.txt.
 # Each step's full output is in .cache/verify/<step>.log; for a failed step,
@@ -90,7 +92,16 @@ step_api_smoke() {
 	sh scripts/api-smoke.sh
 }
 
-for step in lint test stack api-smoke; do
+step_e2e() {
+	if [ ! -f scripts/e2e.sh ]; then
+		none=1
+		detail="no scripts/e2e.sh yet (browser test: R57)"
+		return 0
+	fi
+	sh scripts/e2e.sh
+}
+
+for step in lint test stack api-smoke e2e; do
 	if [ -n "$failed" ]; then
 		record "$step" SKIPPED - "not run: $failed failed"
 		continue

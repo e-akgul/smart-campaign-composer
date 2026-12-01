@@ -18,7 +18,7 @@ GO_IMAGE   := golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca
 NODE_IMAGE := node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
-.PHONY: help up down reset logs ps test lint actionlint smoke api-smoke send-check metrics chaos provider-faults scale-check smoke-live image-scan verify docs-check scrub-check secrets-scan hooks go-tidy web-lock psql
+.PHONY: help up down reset logs ps test lint actionlint smoke api-smoke e2e screenshots send-check metrics chaos provider-faults scale-check smoke-live image-scan verify docs-check scrub-check secrets-scan hooks go-tidy web-lock psql
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_.-]+:[^=]*## / {printf "  %-12s %s\n", $$1, $$2}' Makefile
@@ -65,6 +65,12 @@ smoke: ## Check the running stack from the host (needs curl)
 
 api-smoke: ## Run the sample brief through the running stack via nginx (needs curl)
 	@sh scripts/api-smoke.sh
+
+e2e: ## Browser test (Playwright) in the running stack: the sample brief from the new campaign page to a completed send, then the send-check
+	@sh scripts/e2e.sh
+
+screenshots: ## README screenshots into docs/img/ (desktop and phone width) from the same browser flow, with the mock LLM
+	@SCREENSHOTS=1 sh scripts/e2e.sh
 
 send-check: ## Compare a finished send with the mock provider's records (CAMPAIGN=<id>; CRASH=1 after a crash, OUTAGE=1 after an outage)
 	@sh scripts/send-check.sh "$$CAMPAIGN"
@@ -119,10 +125,12 @@ go-tidy: ## Run go mod tidy in a container (no host Go needed)
 		-e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomod -e GOTOOLCHAIN=local \
 		$(GO_IMAGE) go mod tidy
 
-web-lock: ## Regenerate web/package-lock.json in a container (no host Node needed)
-	docker run --rm -v "$(CURDIR)/web:/app" -w /app --user "$$(id -u):$$(id -g)" \
-		-e HOME=/tmp -e npm_config_cache=/tmp/.npm -e npm_config_update_notifier=false \
-		$(NODE_IMAGE) npm install --package-lock-only --no-audit --no-fund
+web-lock: ## Regenerate web/package-lock.json and web/e2e/package-lock.json in a container (no host Node needed)
+	for d in web web/e2e; do \
+		docker run --rm -v "$(CURDIR)/$$d:/app" -w /app --user "$$(id -u):$$(id -g)" \
+			-e HOME=/tmp -e npm_config_cache=/tmp/.npm -e npm_config_update_notifier=false \
+			$(NODE_IMAGE) npm install --package-lock-only --no-audit --no-fund || exit 1; \
+	done
 
 psql: ## Open psql in the database as the migration (admin) role
 	$(COMPOSE) exec postgres psql -U scc_migrator -d scc

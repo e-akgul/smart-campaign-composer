@@ -18,8 +18,8 @@ func TestVerifyScript(t *testing.T) {
 		"postgres|running|healthy|0", "mock-llm|running|healthy|0", "mock-provider|running|healthy|0",
 		"api|running|healthy|0", "worker|running|healthy|0", "web|running|healthy|0", "migrate-seed|exited||0",
 	}, "\n") + "\n"
-	all := func(lint, test, stack, api string) map[string]string {
-		return map[string]string{"lint": lint, "test": test, "stack": stack, "api-smoke": api}
+	all := func(lint, test, stack, api, e2e string) map[string]string {
+		return map[string]string{"lint": lint, "test": test, "stack": stack, "api-smoke": api, "e2e": e2e}
 	}
 
 	cases := []struct {
@@ -27,17 +27,20 @@ func TestVerifyScript(t *testing.T) {
 		failMake string // make target the stub fails
 		services string // what `docker compose ps` prints
 		apiSmoke bool   // scripts/api-smoke.sh exists
+		e2e      string // scripts/e2e.sh: "" absent, "pass", "fail"
 		exit     int
 		results  map[string]string
 		ran      string // make targets called, in order
 		detail   string // expected in the summary
 	}{
-		{"all pass, no API smoke test yet", "", healthy, false, 0, all("PASS", "PASS", "PASS", "NONE"), "lint test up", "6/6 healthy, migrate-seed exit 0, smoke 12/12"},
-		{"API smoke test present", "", healthy, true, 0, all("PASS", "PASS", "PASS", "PASS"), "lint test up", "no scripts"},
-		{"lint fails: nothing else runs", "lint", healthy, false, 1, all("FAIL", "SKIPPED", "SKIPPED", "SKIPPED"), "lint", "not run: lint failed"},
-		{"test fails", "test", healthy, false, 1, all("PASS", "FAIL", "SKIPPED", "SKIPPED"), "lint test", "not run: test failed"},
-		{"an unhealthy service stops the run", "", strings.Replace(healthy, "api|running|healthy", "api|running|unhealthy", 1), false, 1, all("PASS", "PASS", "FAIL", "SKIPPED"), "lint test up", "not ready: api:running/unhealthy"},
-		{"migrate-seed failed", "", strings.Replace(healthy, "migrate-seed|exited||0", "migrate-seed|exited||1", 1), false, 1, all("PASS", "PASS", "FAIL", "SKIPPED"), "lint test up", "migrate-seed:exited/exit-1"},
+		{"all pass, no API smoke test yet", "", healthy, false, "", 0, all("PASS", "PASS", "PASS", "NONE", "NONE"), "lint test up", "6/6 healthy, migrate-seed exit 0, smoke 12/12"},
+		{"API smoke test and browser test present", "", healthy, true, "pass", 0, all("PASS", "PASS", "PASS", "PASS", "PASS"), "lint test up", "no scripts"},
+		{"API smoke test without the browser test", "", healthy, true, "", 0, all("PASS", "PASS", "PASS", "PASS", "NONE"), "lint test up", "no scripts/e2e.sh yet"},
+		{"the browser test fails", "", healthy, true, "fail", 1, all("PASS", "PASS", "PASS", "PASS", "FAIL"), "lint test up", "log: .cache/verify/e2e.log"},
+		{"lint fails: nothing else runs", "lint", healthy, false, "", 1, all("FAIL", "SKIPPED", "SKIPPED", "SKIPPED", "SKIPPED"), "lint", "not run: lint failed"},
+		{"test fails", "test", healthy, false, "", 1, all("PASS", "FAIL", "SKIPPED", "SKIPPED", "SKIPPED"), "lint test", "not run: test failed"},
+		{"an unhealthy service stops the run", "", strings.Replace(healthy, "api|running|healthy", "api|running|unhealthy", 1), false, "", 1, all("PASS", "PASS", "FAIL", "SKIPPED", "SKIPPED"), "lint test up", "not ready: api:running/unhealthy"},
+		{"migrate-seed failed", "", strings.Replace(healthy, "migrate-seed|exited||0", "migrate-seed|exited||1", 1), false, "", 1, all("PASS", "PASS", "FAIL", "SKIPPED", "SKIPPED"), "lint test up", "migrate-seed:exited/exit-1"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -56,6 +59,12 @@ func TestVerifyScript(t *testing.T) {
 			write("scripts/smoke.sh", "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo \"ok   check $i\"; done\n", 0o644)
 			if c.apiSmoke {
 				write("scripts/api-smoke.sh", "echo 'sample brief: campaign sent'\n", 0o644)
+			}
+			switch c.e2e {
+			case "pass":
+				write("scripts/e2e.sh", "echo 'e2e: passed'\n", 0o644)
+			case "fail":
+				write("scripts/e2e.sh", "echo 'e2e: FAILED'; exit 1\n", 0o644)
 			}
 			write("services.txt", c.services, 0o644)
 			write("bin/make", `#!/bin/sh
@@ -115,6 +124,8 @@ esac
 				t.Errorf("error.txt written for a passing run")
 			case c.failMake != "" && !strings.Contains(string(errText), "simulated "+c.failMake+" failure"):
 				t.Errorf("error.txt does not show the failing step's output:\n%s", errText)
+			case c.e2e == "fail" && !strings.Contains(string(errText), "e2e: FAILED"):
+				t.Errorf("error.txt does not show the browser test's output:\n%s", errText)
 			}
 		})
 	}
