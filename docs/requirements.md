@@ -107,7 +107,7 @@ Bu belge kod ya da mimari seçimi içermez. Mimari ve teknik kararlar Faz 2'de b
 | R46 | NF | README.md | Kurulum ve ön koşullar, kısa mimari özeti (bileşen şeması), kullanım akışı, test komutları, env tablosu, mock ve gerçek LLM modunun nasıl seçildiği, bilinen sınırlamalar (ör. "gerçek modelle canlı doğrulanmadı"), kapsam dışı bırakılanlar, geliştirme fırsatları; Türkçe; içindeki her komut R49'a göre doğrulanmış; README'de adı geçen her bileşen kodda var | C §Teslim, §Kapsam notu; ◆ sınırlamalar ve geliştirme fırsatları: B §Kapsam | ◐ | MVP | tamam |
 | R47 | NF | DECISIONS.md | Her önemli karar (teknoloji seçimleri dahil) için bağlam, ≥ 2 alternatif, seçim, gerekçe, trade-off; en az: diller/çatılar, DB, kuyruk, hız sınırlayıcı, tekillik + retry, LLM çıktı stratejisi (yapılandırılmış çıktı + stream), segment DSL, canlı iletim (SSE/WS/polling), mock tasarımı, test stratejisi; Ek B'deki review sorularının her biri yanıtlanmış | C §Teslim; ◆ alternatifler ve trade-off: B §Mimari | ◐ | MVP | tamam |
 | R48 | NF | AI araç yönergeleri projeye özgü | (a) CLAUDE.md: dizin haritası, çalışan komutlar, dil kuralları, mimari sınırlar, değişiklik tarifleri (ör. yeni segment alanı ya da yeni prompt sürümü ekleme); (b) Faz 3'te kurulacak her hook, skill ve subagent (ve rule) somut bir işi otomatikleştirir (ör. ai-sessions gizli bilgi taraması, commit öncesi lint/test); amacı, tetiklenme koşulu ve nasıl doğrulandığı CLAUDE.md'de yazılı; her biri en az bir kez çalıştırılır ve sonucu kaydedilir | B §Proje yapısı; (b) MVP ve Faz 3: B §Faz 1 kapanış notları | ◆ | MVP ((b): Faz 3) | kısmi |
-| R49 | NF | Dokümandaki komutlar gerçekten çalışır | (a) README ve CLAUDE.md'deki komutlar Makefile hedefleri ya da compose komutlarıdır; (b) bir kontrol (ör. `make docs-check` ya da CI adımı) dokümanlarda geçen `make <hedef>` adlarının Makefile'da var olduğunu doğrular; (c) teslimden önce temiz klonda README adımları baştan sona uygulanır, sonuç kaydedilir; (d) `.env.example`, kodun okuduğu env değişkenleriyle birebir eşleşir (test) | B §Proje yapısı | ◆ | MVP | kısmi |
+| R49 | NF | Dokümandaki komutlar gerçekten çalışır | (a) README ve CLAUDE.md'deki komutlar Makefile hedefleri ya da compose komutlarıdır; (b) bir kontrol (ör. `make docs-check` ya da CI adımı) dokümanlarda geçen `make <hedef>` adlarının Makefile'da var olduğunu doğrular; (c) teslimden önce temiz klonda README adımları baştan sona uygulanır, sonuç kaydedilir; (d) `.env.example`, kodun okuduğu env değişkenleriyle birebir eşleşir (test) | B §Proje yapısı | ◆ | MVP | tamam |
 | R50 | NF | ai-sessions/ | (a) Tüm Claude oturumlarının export'ları (Claude Code export'u, claude.ai paylaşım linkleri) `ai-sessions/` altında; (b) `ai-sessions/README.md`: oturum listesi (faz, tarih, araç); (c) ◆ kullanılan diğer AI araçları ve kayıtları belirtilir; (d) ◆ temizlik taraması (ör. `make scrub-check`): API key desenleri, şifre, e-posta, telefon, yerel kullanıcı yolları için 0 eşleşme | C §AI araçları, §Teslim; (c, d) B §AI oturum kayıtları | ◐ | MVP | kısmi |
 | R51 | NF | Repo teslimi ve süre | (a) GitHub/GitLab'da değerlendiricinin erişebildiği repo; (b) git geçmişinde gizli bilgi yok (tarama 0 bulgu), `.env` hiç commit edilmemiş; (c) teslim **7 gün** içinde | C §Teslim, başlık | | MVP | kısmi |
 
@@ -613,6 +613,25 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 - **Dallar:** `dev/faz-5`'in master'a alınışı kullanıcı kararı. `faz-4` adında hem dal hem tag var (komutlarda tam ref).
 
 **Dışa aktarılacak oturumlar** (`ai-session-export`, kullanıcı başlatır): Faz 5'in bu oturumu (M0–M5, bonuslar, denetim ve kapanış), önceki fazların oturumları.
+
+### Faz 6 — Teslim (sürüyor; kapanış kullanıcıda)
+
+**Yapılanlar (2026-12-01):**
+- README tamamlandı: mimari özeti, sağlık ve metrics uçları, env tablosu, bilinen sınırlamalar ve geliştirme fırsatları, bağımlılık yönü.
+- DECISIONS, architecture, api.md ve requirements.md koda karşı denetlendi; bayat ve çelişen ifadeler düzeltildi, hiçbir kararın özü değişmedi.
+- Tekrar eden bulgu türlerine kalıcı önlemler eklendi (D32).
+- CLAUDE.md sadeleştirildi.
+- `dev/faz-5` master'a fast-forward ile alındı (`2973c4c`).
+
+**Kanıtlar:**
+
+| Kanıt | Sonuç |
+|---|---|
+| `make lint`, `make test`, `make docs-check`, `make scrub-check` (`2973c4c`) | exit 0; 30 Go paketi ve 215 web testi; D32'nin policy testleri ilk koşuda kanıtsız iki §8 satırı buldu (R19, R43), düzeltildi |
+| GitHub Actions 46693025424 (master, `2973c4c`) | Yedi iş success: lint, make test, compose smoke, browser test, chaos, image scan, secret scan |
+| Temiz klon (R49c), elle | GitHub'daki master boş klasöre klonlandı (`2973c4c`, `.env` yok). Proje adı yerel veri volume'una dokunmamak için `-p scc-fresh`, başka ayar yok. `docker compose up`: altı servis healthy, web `/healthz` 200, `/api/meta` yanıt veriyor. Klonda `make test`: exit 0, 150 sn, 30 Go paketi ve 215 web testi |
+
+**Açık kalanlar:** R48b ve R50 (oturum kayıtlarının dışa aktarımı; `/ai-session-export` kullanıcı başlatır), R51 (repo erişimi ve süre), R36a, R39a–b, R40c, R52 (Faz 5 kaydındaki gibi).
 
 ## Ek A — İzlenebilirlik
 
