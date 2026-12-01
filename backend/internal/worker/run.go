@@ -50,6 +50,17 @@ func Run(ctx context.Context, d Deps) error {
 	go func() {
 		defer wg.Done()
 		every(ctx, finalizeEvery, func() {
+			// D28: a scheduled campaign whose moment has come starts here,
+			// also one whose moment passed while nothing ran.
+			// One plan that fails does not hold back the others; the error
+			// names each campaign that did not start.
+			n, err := campaign.StartDue(ctx, d.DB)
+			if err != nil && ctx.Err() == nil {
+				d.Log.Error("starting scheduled campaigns failed", "error", err.Error())
+			}
+			if n > 0 {
+				d.Log.Info("scheduled campaigns started", "count", n)
+			}
 			done, err := campaign.Finalize(ctx, d.DB)
 			if err != nil && ctx.Err() == nil {
 				d.Log.Error("finalize failed", "error", err.Error())

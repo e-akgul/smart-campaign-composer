@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { watchCampaign, type LiveState } from '../api/live'
 import type { Snapshot } from '../api/types'
-import { channelLabels, excludedLabels, failureLabels, statusLabels } from '../i18n/tr'
+import { channelLabels, excludedLabels, failureLabels, istanbulClockTime, statusLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { dashboardRows } from '../stores/dashboard'
 import { useMetaStore } from '../stores/meta'
@@ -37,6 +37,16 @@ onMounted(() => {
 onBeforeUnmount(() => stop())
 
 const rows = computed(() => (snap.value ? dashboardRows(snap.value) : []))
+
+// D28: a scheduled send shows when it was planned and when it started; a
+// start later than planned (the system was down) says by how much.
+const planned = computed(() => {
+  const plan = store.detail?.schedule
+  const started = store.detail?.send_started_at
+  if (!plan || !started) return null
+  const late = Math.round((new Date(started).getTime() - new Date(plan.send_at).getTime()) / 60_000)
+  return { at: istanbulClockTime(plan.send_at), started: istanbulClockTime(started), late }
+})
 const limit = computed(() => meta.meta?.send_rate_per_second ?? 90)
 const finished = computed(() => snap.value?.status === 'completed' || snap.value?.status === 'completed_with_failures')
 const throttled = computed(() => Object.values(snap.value?.channels ?? {}).reduce((n, c) => n + (c?.throttled ?? 0), 0))
@@ -57,6 +67,16 @@ function rate(n: number): string {
     data-test="dashboard"
   >
     <h2>Gönderim</h2>
+    <p
+      v-if="planned"
+      class="muted"
+      data-test="schedule-delay"
+    >
+      Planlanan: {{ planned.at }} (İstanbul saati) · başladı: {{ planned.started }}
+      <template v-if="planned.late >= 1">
+        · {{ planned.late }} dk gecikme (sistem o sırada çalışmıyordu)
+      </template>
+    </p>
     <p
       class="muted"
       data-test="connection"

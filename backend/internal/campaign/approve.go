@@ -276,7 +276,10 @@ func (s *Service) Send(ctx context.Context, tx pgx.Tx, id string, version int) (
 		channels []string
 		asOf     time.Time
 	)
-	err := tx.QueryRow(ctx, `UPDATE campaigns SET status = $3, send_started_at = clock.app_now(), updated_at = clock.app_now()
+	// A plan that did not start earlier leaves nothing behind (D28): no
+	// planned moment, so no delay on the dashboard.
+	err := tx.QueryRow(ctx, `UPDATE campaigns SET status = $3, send_started_at = clock.app_now(), updated_at = clock.app_now(),
+		send_at = NULL, schedule_estimate = NULL, schedule_failure = NULL
 		WHERE id = $1 AND version = $2 AND status = ANY($4::text[])
 		  AND (gen_lease_until IS NULL OR gen_lease_until <= clock.app_now())
 		RETURNING approved_segment_version_id::text, approved_channels, send_started_at`,
@@ -290,25 +293,34 @@ func (s *Service) Send(ctx context.Context, tx pgx.Tx, id string, version int) (
 	if err != nil {
 		return SendResult{}, fmt.Errorf("start sending: %w", err)
 	}
-	seg, err := getSegmentVersion(ctx, tx, segID)
+	queued, total, err := freezeAudiences(ctx, tx, id, segID, channels, asOf)
 	if err != nil {
 		return SendResult{}, err
 	}
-	res := SendResult{ID: id, Status: Target(Send), Version: version, SendStartedAt: asOf, Queued: map[string]int{}}
-	total := 0
+	if total == 0 {
+		return SendResult{}, apperr.New(apperr.AudienceEmpty, blockerMessages[apperr.AudienceEmpty])
+	}
+	return SendResult{ID: id, Status: Target(Send), Version: version, SendStartedAt: asOf, Queued: queued}, nil
+}
+
+// freezeAudiences freezes, per approved channel, the reachable audience of
+// asOf (Y5, D24): Send and a scheduled start (D28) do the same.
+func freezeAudiences(ctx context.Context, tx pgx.Tx, id, segID string, channels []string, asOf time.Time) (map[string]int, int, error) {
+	seg, err := getSegmentVersion(ctx, tx, segID)
+	if err != nil {
+		return nil, 0, err
+	}
+	queued, total := map[string]int{}, 0
 	for _, ch := range segment.Channels {
 		if !slices.Contains(channels, ch.Name) {
 			continue
 		}
 		n, err := dispatch.Freeze(ctx, tx, id, ch, seg.Rule, asOf)
 		if err != nil {
-			return SendResult{}, err
+			return nil, 0, err
 		}
-		res.Queued[ch.Name] = n
+		queued[ch.Name] = n
 		total += n
 	}
-	if total == 0 {
-		return SendResult{}, apperr.New(apperr.AudienceEmpty, blockerMessages[apperr.AudienceEmpty])
-	}
-	return res, nil
+	return queued, total, nil
 }

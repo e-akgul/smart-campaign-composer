@@ -5,7 +5,7 @@ import { request, toApiError, type ApiError } from '../api/client'
 import type { CampaignSummary } from '../api/types'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { channelLabels } from '../i18n/tr'
+import { channelLabels, istanbulTime } from '../i18n/tr'
 
 interface Page {
   items: CampaignSummary[]
@@ -83,7 +83,11 @@ onMounted(() => load())
         <div class="meta">
           <StatusBadge :status="c.status" />
           <span>{{ c.channels.map((ch) => channelLabels[ch]).join(' + ') }}</span>
-          <span>{{ format.format(new Date(c.updated_at)) }}</span>
+          <span
+            v-if="c.status === 'scheduled' && c.send_at"
+            data-test="list-send-at"
+          >gönderim {{ istanbulTime(c.send_at) }}</span>
+          <span v-else>{{ format.format(new Date(c.updated_at)) }}</span>
         </div>
       </li>
     </ul>

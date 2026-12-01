@@ -27,6 +27,10 @@ defineProps<{ status: CampaignStatus }>()
   background: #e3f8ff;
   color: #035388;
 }
+.scheduled {
+  background: #eae2f8;
+  color: #44056e;
+}
 .sending {
   background: #fffbea;
   color: #8d2b0b;

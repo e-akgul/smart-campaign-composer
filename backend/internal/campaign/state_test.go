@@ -9,9 +9,16 @@ import (
 // R34c: every (status, action) pair is decided by the table.
 func TestTransitionTable(t *testing.T) {
 	want := map[campaign.Action]map[campaign.Status]campaign.Status{
-		campaign.Edit:           {campaign.Draft: campaign.Draft, campaign.Approved: campaign.Draft},
-		campaign.Approve:        {campaign.Draft: campaign.Approved},
-		campaign.Send:           {campaign.Approved: campaign.Sending},
+		campaign.Edit:    {campaign.Draft: campaign.Draft, campaign.Approved: campaign.Draft},
+		campaign.Approve: {campaign.Draft: campaign.Approved},
+		campaign.Send:    {campaign.Approved: campaign.Sending},
+		// D28: only an approved campaign is planned; a planned one is not
+		// edited or sent at once, only cancelled or started (or returned to
+		// approved when nobody is left).
+		campaign.Schedule:       {campaign.Approved: campaign.Scheduled},
+		campaign.Unschedule:     {campaign.Scheduled: campaign.Approved},
+		campaign.StartScheduled: {campaign.Scheduled: campaign.Sending},
+		campaign.ScheduleFailed: {campaign.Scheduled: campaign.Approved},
 		campaign.FinalizeOK:     {campaign.Sending: campaign.Completed},
 		campaign.FinalizeFailed: {campaign.Sending: campaign.CompletedWithFailures},
 	}

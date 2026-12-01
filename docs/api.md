@@ -75,7 +75,7 @@ Kampanyalar, yeniden eskiye. `next_cursor` boş değilse sonraki sayfa için `cu
 
 ```json
 { "items": [{ "id": "…", "brief_excerpt": "…", "status": "draft", "channels": ["sms", "email"], "version": 1,
-              "created_at": "…", "updated_at": "…" }], "next_cursor": "" }
+              "created_at": "…", "updated_at": "…", "send_at": null }], "next_cursor": "" }
 ```
 
 ### `GET /api/campaigns/{id}`
@@ -104,6 +104,8 @@ Kampanya ayrıntısı; `ETag` güncel sürümdür.
 ```
 
 Her kanalda `matched = reachable + no_consent + invalid_contact + duplicate_address` (R4a).
+
+Kampanyanın `status` değeri: `draft`, `approved`, `scheduled` (D28), `sending`, `completed`, `completed_with_failures`. `schedule` alanı planlanmış gönderimin planıdır (aşağıda `POST /schedule`); hiç planlanmadıysa ya da iptal edildiyse `null`.
 
 ### `PATCH /api/campaigns/{id}`
 
@@ -300,6 +302,24 @@ Onaylı kampanyanın gönderimini başlatır (R14a; `If-Match` gerekli, gövde `
 - Onaysız kampanya 409 `INVALID_TRANSITION`; eski sürüm 409 `VERSION_CONFLICT`; üretim sürerken 409 `GENERATION_IN_PROGRESS`.
 - Mesajları worker gönderir: kanal başına saniyede en fazla `send_rate_per_second` istek, tekrar denemeler dahil (D2, D4). İzni gönderim sırasında kalkan alıcı atlanır (R6c).
 
+### `POST /api/campaigns/{id}/schedule` ve `DELETE /api/campaigns/{id}/schedule`
+
+Zamanlanmış gönderim (D28). `POST`, onaylı kampanyayı hemen göndermek yerine ileri bir ana planlar (`If-Match` gerekli; gövde `{"send_at": "2026-12-02T14:00:00+03:00"}`, RFC 3339 ve saat farkıyla). Kampanya `scheduled` olur, onay korunur; yanıt kampanyanın tamamıdır (`200`).
+
+```json
+"schedule": { "send_at": "2026-12-02T11:00:00Z", "estimate": { "sms": 192, "email": 215 }, "failure": null }
+```
+
+- `estimate`, planlandığı andaki ulaşılabilir kitledir (kanal başına). Kitle gönderim başladığı anda yeniden belirlenir ve o anki hâliyle dondurulur: aradaki satın alma ya da izin değişikliği dikkate alınır (Y5).
+- `send_at` veritabanı saatine göre en az 1 dakika ileride olmalı (yoksa 422 `SEND_AT_IN_PAST`) ve en fazla 30 gün ileride (yoksa 422 `SEND_AT_TOO_FAR`). Biçim hatası 422 `VALIDATION_FAILED` (`/send_at`).
+- Onaysız kampanya 409 `INVALID_TRANSITION`, eski sürüm 409 `VERSION_CONFLICT`.
+- Planlanmış kampanya düzenlenemez ve hemen gönderilemez: düzenleme, üretim, onay ve gönder 409 `CAMPAIGN_SCHEDULED` alır.
+- `DELETE` planı iptal eder: `If-Match` ve gövdede görülen planın anı gerekir (`{"send_at": "2026-12-02T11:00:00Z"}`, `schedule.send_at`'in aynısı). Planlama sürümü artırmadığından an, başka bir sekmede sonradan yapılmış planı ayırır: an tutmazsa 409 `VERSION_CONFLICT` ve plan yerinde kalır. Başarılı iptalde kampanya yeniden `approved` olur ve `schedule` `null` döner. Gönderim başladıysa 409 `INVALID_TRANSITION`.
+- `send_at` saniyeye kırpılarak saklanır. Üretim sürerken planlama 409 `GENERATION_IN_PROGRESS` alır. Planlanmış kampanyaya yeni an istemek, an geçmişte olsa da 409 `CAMPAIGN_SCHEDULED` döner (durum, andan önce denetlenir).
+- Plan veritabanında durur. Zamanı gelince worker (her saniye bakar) kampanyayı `sending` yapar ve kitleyi dondurur; iki worker olsa da yalnızca biri başlatır. İptal ile başlangıç aynı ana denk gelirse yalnızca biri gerçekleşir. Sistem kapalıyken geçen zaman, worker açılınca başlar; gecikme `send_started_at − schedule.send_at`'tir.
+- Zamanı geldiğinde ulaşılabilir kimse kalmadıysa gönderim başlamaz: kampanya `approved`'a döner, `schedule.failure` `audience_empty` olur. Bu iz, sonraki bir düzenleme ya da hemen gönderimde silinir. Başlatılamayan bir plan (ör. veritabanı hatası) diğerlerini bekletmez; worker hatayı kampanya kimliğiyle loglar ve bir sonraki saniye yeniden dener.
+- `GET /api/campaigns` listesinde planlanmış kampanyanın `send_at` alanı dolu gelir.
+
 ### `GET /api/campaigns/{id}/stats`
 
 Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan gelir, toplamlar tutarlıdır (R20c). Taslakta sayılar sıfırdır.
@@ -403,6 +423,9 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `AUDIENCE_EMPTY` | 409 | Ulaşılabilir kitle yok: onay ve gönder reddedilir; gönderde hiçbir mesaj kuyruğa alınmaz, kampanya onaylı kalır (R4e) |
 | `WARNINGS_NOT_ACCEPTED` | 422 | Onayda kabul edilmemiş uyarılar var; `params.missing` eksik uyarı kimlikleri (R12c, R13g) |
 | `APPROVAL_NOTE_REQUIRED` | 422 | Uyarı varken onay gerekçesi (`note`) boş (R13g) |
+| `CAMPAIGN_SCHEDULED` | 409 | Kampanya planlanmış: önce plan iptal edilmeli (düzenleme, üretim, onay ve gönder için; D28) |
+| `SEND_AT_IN_PAST` | 422 | Planlanan an geçmişte ya da 1 dakikadan yakın; `params.min_seconds` (D28) |
+| `SEND_AT_TOO_FAR` | 422 | Planlanan an 30 günden ileride; `params.max_days` (D28) |
 
 ### Alan kodları (`errors[].code`)
 

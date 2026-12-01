@@ -40,6 +40,9 @@ export const errorMessages: Record<string, string> = {
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
   CONTENT_REQUIRED: 'Önizleme için önce içerik üretin ya da yazın.',
   AUDIENCE_EMPTY: 'Ulaşılabilecek kimse yok: kitlede izni ve geçerli adresi olan kişi kalmadı.',
+  CAMPAIGN_SCHEDULED: 'Kampanya planlanmış; değiştirmek için önce planı iptal edin.',
+  SEND_AT_IN_PAST: 'Geçmiş bir an seçilemez; en az {min_seconds} sn sonrasını seçin.',
+  SEND_AT_TOO_FAR: 'En fazla {max_days} gün sonrası planlanabilir.',
   WARNINGS_NOT_ACCEPTED: 'Onaylamadan önce bütün uyarıları tek tek kabul edin.',
   APPROVAL_NOTE_REQUIRED: 'Uyarıları kabul ederken kısa bir gerekçe yazın.',
 }

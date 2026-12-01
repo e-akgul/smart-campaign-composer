@@ -42,7 +42,11 @@ watch(
 )
 
 // From the send on the campaign cannot be edited (R13b, S8).
-const locked = computed(() => ['sending', 'completed', 'completed_with_failures'].includes(store.detail?.status ?? ''))
+// A started send is final; a planned one waits for its moment and is not
+// edited until the plan is cancelled (D28).
+const started = computed(() => ['sending', 'completed', 'completed_with_failures'].includes(store.detail?.status ?? ''))
+const scheduled = computed(() => store.detail?.status === 'scheduled')
+const locked = computed(() => started.value || scheduled.value)
 
 const briefValid = computed(() => {
   const n = countRunes(trimSpace(draftBrief.value))
@@ -103,6 +107,13 @@ async function reload() {
         <StatusBadge :status="store.detail.status" />
         <span class="version">sürüm {{ store.detail.version }}</span>
       </div>
+      <p
+        v-if="scheduled"
+        class="locked-note"
+        data-test="scheduled-lock"
+      >
+        Kampanya planlandı; düzenlemek için önce planı iptal edin.
+      </p>
 
       <ErrorBanner
         :error="saveError"
@@ -123,6 +134,7 @@ async function reload() {
             <button
               type="button"
               :disabled="saving || locked"
+              data-test="edit-brief"
               @click="startBrief"
             >
               Brief'i düzenle
@@ -171,11 +183,11 @@ async function reload() {
       <ContentPanel :busy="saving || locked" />
       <LLMCallsPanel :key="`llm-${store.detail.id}`" />
       <ApprovalPanel
-        v-if="store.detail.status === 'draft' || store.detail.status === 'approved'"
+        v-if="!started"
         :busy="saving"
       />
       <SendDashboard
-        v-if="locked"
+        v-if="started"
         :key="store.detail.id"
       />
     </template>
@@ -188,6 +200,10 @@ async function reload() {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.8rem;
+}
+.locked-note {
+  margin: 0.4rem 0 0;
+  color: #44056e;
 }
 .version {
   color: #7b8794;

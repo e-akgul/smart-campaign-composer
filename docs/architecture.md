@@ -99,9 +99,10 @@ Uçların kesin sözleşmesi (başlıklar, gövdeler, hata kodları, SSE olaylar
    - partinin bütün mesajları için kanalın hız sınırı satırından tek ifadeyle slot alır (boştaki kanalda ilk slot şimdiden 25 ms sonra). Slotlar veritabanı saatindedir; ifade saati okuduğu anı da döndürür ve worker slotları kendi saatine, en kısa tur süreli son ayırtmalardan ölçtüğü farkla çevirir: geç gelen yanıt partiyi kaydırmaz, bütün worker'lar slotu aynı anda kullanır (D2). Slotu kiranın bitişine sığmayan mesaj temiz bırakılır (S37);
    - her mesaj slotunu zamanlayıcıyla bekler; kanal başına en fazla 64 eşzamanlı istek açılır; istek hakkı alındıktan sonra 5 ms'den geç kalan ya da worker'ın kendi temposuna (yerel GCRA) göre erken kalan yeni slot alır. Slot ile HTTP çağrısı arasında DB işi yapılmaz. `Idempotency-Key` mesaj kimliği, gövde saklanan baytlardır;
    - sonucu D4'e göre sınıflar ve kira token'ıyla korunan tek ifadeyle yazar (`sent` / `retry` / `failed`); aynı ifade `send_attempts`'e deneme satırını ekler. SIGTERM'de gönderilmemiş kiralar sayaç artmadan bırakılır.
-9. **Tamamlama:** Worker'daki finalizer her saniye, genişletilmiş ve bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
-10. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
-11. **Gözlem:** api ve worker'da `/healthz`, `/readyz` ve iç ağdan `/metrics` (R22, D25). Seri listesi `docs/api.md`'de; `make metrics` ikisini basar.
+9. **Planlanan gönderim:** Worker her saniye, zamanı gelmiş `scheduled` kampanyaları gönder gibi başlatır: `scheduled → sending` CAS'ı ve o anın kitlesinin dondurulması tek transaction'dadır (D28). Sistem kapalıyken geçen zaman açılınca başlar; ekran planlanan ile başlama arasındaki gecikmeyi gösterir.
+10. **Tamamlama:** Worker'daki finalizer her saniye, genişletilmiş ve bitmemiş mesajı kalmayan `sending` kampanyalarını CAS ile `completed` ya da `completed_with_failures` yapar. Temizlikçi her 60 sn'de 24 saatten eski idempotency kayıtlarını siler.
+11. **Canlı durum:** `GET /api/campaigns/{id}/events` (EventSource + yeniden bağlanma sarmalayıcısı) → kampanya başına tek bir toplu sorgu her 500 ms'de çalışır; sıra numaralı tam anlık görüntü yalnızca değiştiyse gönderilir. Kanal başına istek/sn (`send_attempts`'ten, tekrarlar dahil; hız sınırının saydığı) ve gönderildi/sn taşır (D24).
+12. **Gözlem:** api ve worker'da `/healthz`, `/readyz` ve iç ağdan `/metrics` (R22, D25). Seri listesi `docs/api.md`'de; `make metrics` ikisini basar.
 
 **Hazırlık: brief'ten onaya**
 
@@ -420,6 +421,9 @@ stateDiagram-v2
   draft --> approved: onayla
   approved --> draft: düzenle
   approved --> sending: gönder
+  approved --> scheduled: planla
+  scheduled --> approved: planı iptal et ya da başlarken kitle boş
+  scheduled --> sending: zamanı gelince worker başlatır
   sending --> completed: tüm mesajlar sent ya da skipped
   sending --> completed_with_failures: en az bir failed
   completed --> [*]
@@ -433,6 +437,9 @@ stateDiagram-v2
 | `draft → approved` | `POST /approve` (`If-Match`; `{acks, note}`) | Sürüm güncel; süren üretim yok; segment ve içerik geçerli; kitle > 0; en uzun değerlerle render limiti aşmıyor (Y4); uyarılar kabul edilmiş, uyarı varsa gerekçe yazılmış | Onay alanları yazılır; sürümler ve kanal seti kilitlenir |
 | `approved → draft` | Herhangi bir değişiklik | `If-Match` güncel sürümle eşleşir | Onay alanları silinir; `version` artar |
 | `approved → sending` | `POST /send` (`If-Match`) | Sürüm güncel; dondurulan kitle en az bir kişi (R4e) | Kanal başına kitle listesi (`send_audiences`) aynı transaction'da yazılır; mesajları worker'ın genişletmesi oluşturur (D24) |
+| `approved → scheduled` | `POST /schedule` (`If-Match`; `{send_at}`) | Sürüm güncel; `send_at` en az 1 dk, en fazla 30 gün ileride (DB saati) | `send_at` ve o anki tahmini kitle yazılır; onay korunur; sürüm değişmez (D28) |
+| `scheduled → approved` | `DELETE /schedule` (`If-Match`) ya da worker | İptalde sürüm güncel; worker'da başlama anında ulaşılabilir kimse yok | İptalde plan silinir; worker'da `schedule_failure = audience_empty` |
+| `scheduled → sending` | Worker (saniyede bir) | Hâlâ `scheduled` ve `send_at` geçti (sistem kapalıyken geçtiyse açılınca) | Gönder ile aynı: o anın kitlesi dondurulur; tek bir CAS, iki worker'dan ve iptalden yalnızca biri geçer |
 | `sending → completed` | Finalizer | Genişletilmiş (`expanded_at` dolu), bitmemiş mesaj yok, `failed` yok | — |
 | `sending → completed_with_failures` | Finalizer | Genişletilmiş, bitmemiş mesaj yok, en az bir `failed` | — |
 

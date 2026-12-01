@@ -269,6 +269,39 @@ export const useCampaignStore = defineStore('campaign', () => {
     return r.data
   }
 
+  // D28: plan an approved campaign for a later moment (send_at with its
+  // offset), or cancel the plan; both at the version the person saw.
+  async function schedule(sendAt: string): Promise<void> {
+    const current = detail.value
+    if (!current) return
+    const action = `schedule:${current.id}:${current.version}:${sendAt}`
+    const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/schedule`, {
+      method: 'POST',
+      body: { send_at: sendAt },
+      ifMatch: current.version,
+      idempotencyKey: actionKey(action),
+    })
+    actionKeys.delete(action)
+    settle(current.id, r.data)
+  }
+
+  // The cancel names the plan seen: one made since in another tab is not
+  // cancelled (VERSION_CONFLICT). A retry after a lost answer keeps its key.
+  async function unschedule(): Promise<void> {
+    const current = detail.value
+    if (!current?.schedule) return
+    const sendAt = current.schedule.send_at
+    const action = `unschedule:${current.id}:${current.version}:${sendAt}`
+    const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/schedule`, {
+      method: 'DELETE',
+      body: { send_at: sendAt },
+      ifMatch: current.version,
+      idempotencyKey: actionKey(action),
+    })
+    actionKeys.delete(action)
+    settle(current.id, r.data)
+  }
+
   // Texts written or edited by a person go through the same checks (R11).
   async function putContent(texts: ContentTexts): Promise<void> {
     const current = detail.value
@@ -299,6 +332,6 @@ export const useCampaignStore = defineStore('campaign', () => {
     detail, loading, error, load, refresh, patch, contentDirty,
     generating, generateSegment, putSegment,
     content, generateContent, refreshForContentRetry, dismissContentError, putContent, loadPreview, loadLLMCalls,
-    approve, send,
+    approve, send, schedule, unschedule,
   }
 })

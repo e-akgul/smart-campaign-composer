@@ -388,3 +388,38 @@ func TestTheApprovedFooterGoesOut(t *testing.T) {
 		t.Fatalf("%d of %d SMS end with the footer within 160", n, total)
 	}
 }
+
+// D28, R15b, Y10: a planned campaign is started by the workers when its
+// moment comes, once even with two workers, and goes out like any send:
+// every message once, the provider's limit kept.
+func TestWorkersStartAScheduledCampaignOnce(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := testkit.StartFullStack(t, d, testkit.FullOptions{Workers: 2})
+	id := testkit.ApprovedCampaign(t, s.Stack, []string{"sms", "email"}, testkit.SampleRule)
+	var now time.Time
+	if err := d.Admin.QueryRow(context.Background(), `SELECT clock.app_now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(2 * time.Minute).Format(time.RFC3339)
+	if st := testkit.Call(t, s.URL, "POST", "/api/campaigns/"+id+"/schedule", map[string]any{"send_at": at}, 3, nil); st != 200 {
+		t.Fatalf("schedule: %d", st)
+	}
+	// Not before its time: TestScheduleAnApprovedCampaign (api) checks it on
+	// the clock without waiting for the workers' tick.
+	d.Advance(t, 3*time.Minute)
+	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
+		t.Fatalf("status %s", st)
+	}
+	var lists int
+	if err := d.Admin.QueryRow(context.Background(), `SELECT count(*) FROM send_audiences WHERE campaign_id = $1`, id).Scan(&lists); err != nil {
+		t.Fatal(err)
+	}
+	if lists != 2 {
+		t.Fatalf("%d frozen lists, want 2", lists)
+	}
+	for _, c := range check(t, d, id) {
+		if c.Sent != c.Total || c.Total == 0 {
+			t.Fatalf("send-check %+v", c)
+		}
+	}
+}

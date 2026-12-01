@@ -2,7 +2,7 @@
 
 import type { FieldError } from './client'
 
-export type CampaignStatus = 'draft' | 'approved' | 'sending' | 'completed' | 'completed_with_failures'
+export type CampaignStatus = 'draft' | 'approved' | 'scheduled' | 'sending' | 'completed' | 'completed_with_failures'
 export type ChannelName = 'sms' | 'email'
 
 export interface Condition {
@@ -151,6 +151,17 @@ export interface CampaignDetail {
   content_env: ContentEnv | null
   readiness: Readiness | null
   approval: Approval | null
+  /** The plan of a scheduled send (D28): set while scheduled, kept after the start and when it could not start. */
+  schedule?: SendPlan | null
+}
+
+/** A planned send (D28). */
+export interface SendPlan {
+  send_at: string
+  /** Reachable people per approved channel when the plan was made. */
+  estimate: Partial<Record<ChannelName, number>>
+  /** Why a due plan did not start. */
+  failure: 'audience_empty' | null
 }
 
 /** The answer of POST /send. */
@@ -220,6 +231,8 @@ export interface CampaignSummary {
   version: number
   created_at: string
   updated_at: string
+  /** The planned moment of a scheduled campaign (D28). */
+  send_at?: string | null
 }
 
 export interface City {

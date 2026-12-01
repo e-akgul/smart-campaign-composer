@@ -4,10 +4,11 @@ import { computed, ref } from 'vue'
 import { toApiError, type ApiError } from '../api/client'
 import type { ReadyWarning, Warning } from '../api/types'
 import { errorMessage, fieldMessage } from '../i18n/errors'
-import { contentWarningText, warningText } from '../i18n/tr'
+import { contentWarningText, istanbulTime, warningText } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { countRunes, trimSpace } from '../text/count'
 import ErrorBanner from './ErrorBanner.vue'
+import SchedulePanel from './SchedulePanel.vue'
 import SendDialog from './SendDialog.vue'
 
 // Approval (R13): what blocks it, the warnings to accept one by one with a
@@ -141,11 +142,11 @@ async function approve() {
       </p>
     </template>
     <div
-      v-else-if="d.status === 'approved' && d.approval"
+      v-else-if="(d.status === 'approved' || d.status === 'scheduled') && d.approval"
       data-test="approved"
     >
       <p>
-        Onaylandı: {{ new Date(d.approval.approved_at).toLocaleString('tr-TR') }} · {{ d.approval.approved_by }}
+        Onaylandı: {{ istanbulTime(d.approval.approved_at) }} (İstanbul saati) · {{ d.approval.approved_by }}
       </p>
       <ul v-if="d.approval.accepted_warnings.length">
         <li
@@ -170,7 +171,11 @@ async function approve() {
       >
         İçerikte kaydedilmemiş değişiklik var. Gönderilecek olan onaylanan metindir: değişikliği kaydedin (onay kalkar) ya da geri alın.
       </p>
-      <SendDialog :busy="props.busy || store.contentDirty" />
+      <SendDialog
+        v-if="d.status === 'approved'"
+        :busy="props.busy || store.contentDirty"
+      />
+      <SchedulePanel :busy="props.busy" />
     </div>
   </section>
 </template>

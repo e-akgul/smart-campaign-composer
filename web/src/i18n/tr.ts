@@ -5,9 +5,46 @@ import type { CampaignStatus, ChannelName, City, Condition, Rule, Warning } from
 export const statusLabels: Record<CampaignStatus, string> = {
   draft: 'Taslak',
   approved: 'Onaylandı',
+  scheduled: 'Planlandı',
   sending: 'Gönderiliyor',
   completed: 'Tamamlandı',
   completed_with_failures: 'Hatalarla tamamlandı',
+}
+
+// Times of a scheduled send are shown in Istanbul time whatever the
+// browser's zone (D28): "2 Aralık 2026 14:00".
+const istanbulDate = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', year: 'numeric' })
+const istanbulClock = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+/** A moment as Istanbul date and time: "2 Aralık 2026 14:00". */
+export function istanbulTime(iso: string): string {
+  const d = new Date(iso)
+  return `${istanbulDate.format(d)} ${istanbulClock.format(d)}`
+}
+
+/** Only the Istanbul clock time: "14:00". */
+export function istanbulClockTime(iso: string): string {
+  return istanbulClock.format(new Date(iso))
+}
+
+/** The value of a datetime-local input for a moment, in Istanbul time. */
+export function istanbulInputValue(d: Date): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  )
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+}
+
+/** A datetime-local value read as Istanbul time (UTC+3, no daylight saving
+ * since 2016), as RFC 3339 with its offset. */
+export function fromIstanbulInput(value: string): string {
+  return `${value}:00+03:00`
+}
+
+export const scheduleFailureText: Record<string, string> = {
+  audience_empty: 'Planlanan gönderim başlamadı: o anda ulaşılabilecek kimse kalmamıştı. Kampanya yeniden onaylı; kitleyi kontrol edip yeniden planlayabilir ya da gönderebilirsiniz.',
 }
 
 export const channelLabels: Record<string, string> = { sms: 'SMS', email: 'E-posta' }

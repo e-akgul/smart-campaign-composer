@@ -40,6 +40,20 @@ type Campaign struct {
 	CompletedAt      *time.Time     `json:"completed_at"`
 	CreatedAt        time.Time      `json:"created_at"`
 	UpdatedAt        time.Time      `json:"updated_at"`
+	// Schedule is the plan of a scheduled send (D28): set while scheduled,
+	// kept after the start (the delay is SendStartedAt - SendAt) and when a
+	// plan could not start (Failure); nil when never planned or cancelled.
+	Schedule *SendPlan `json:"schedule"`
+}
+
+// SendPlan is a planned send (D28).
+type SendPlan struct {
+	SendAt time.Time `json:"send_at"`
+	// Estimate is the reachable audience per approved channel when the
+	// plan was made; the send freezes the audience of its start.
+	Estimate map[string]int `json:"estimate"`
+	// Failure is why a due plan did not start: audience_empty.
+	Failure *string `json:"failure"`
 }
 
 // Query is satisfied by pgxpool.Pool and pgx.Tx.
@@ -51,21 +65,31 @@ type Query interface {
 const campaignColumns = `id::text, brief, channels, cta_url, status, version, segment_version_id::text,
 	content_version_id::text, approved_version, approved_at, approved_channels, approved_sms_footer, approved_by,
 	approval_note, accepted_warnings, gen_lease_until, send_started_at, completed_at,
-	created_at, updated_at, coalesce(gen_lease_until > clock.app_now(), false)`
+	created_at, updated_at, coalesce(gen_lease_until > clock.app_now(), false),
+	send_at, schedule_estimate, schedule_failure`
 
 func scanCampaign(row pgx.Row) (Campaign, error) {
 	var (
 		c        Campaign
 		status   string
 		accepted []byte
+		sendAt   *time.Time
+		estimate []byte
+		failure  *string
 	)
 	err := row.Scan(&c.ID, &c.Brief, &c.Channels, &c.CTAURL, &status, &c.Version, &c.SegmentVersionID,
 		&c.ContentVersionID, &c.ApprovedVersion, &c.ApprovedAt, &c.ApprovedChannels, &c.ApprovedFooter, &c.ApprovedBy,
 		&c.ApprovalNote, &accepted, &c.GenLeaseUntil, &c.SendStartedAt, &c.CompletedAt,
-		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress)
+		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress, &sendAt, &estimate, &failure)
 	c.Status = Status(status)
 	if err == nil && accepted != nil {
 		err = json.Unmarshal(accepted, &c.AcceptedWarnings)
+	}
+	if err == nil && sendAt != nil {
+		c.Schedule = &SendPlan{SendAt: *sendAt, Estimate: map[string]int{}, Failure: failure}
+		if estimate != nil {
+			err = json.Unmarshal(estimate, &c.Schedule.Estimate)
+		}
 	}
 	return c, err
 }
@@ -137,7 +161,8 @@ func update(ctx context.Context, tx pgx.Tx, id string, version int, token string
 	sql := "UPDATE campaigns SET " + set + `version = version + 1, status = $4,
 		approved_version = NULL, approved_segment_version_id = NULL, approved_content_version_id = NULL,
 		approved_channels = NULL, approved_sms_footer = NULL, approved_digest = NULL, accepted_warnings = NULL,
-		approved_by = NULL, approved_at = NULL, approval_note = NULL, updated_at = clock.app_now()
+		approved_by = NULL, approved_at = NULL, approval_note = NULL,
+		send_at = NULL, schedule_estimate = NULL, schedule_failure = NULL, updated_at = clock.app_now()
 		WHERE id = $1 AND version = $2 AND status = ANY($3::text[])` + where + `
 		RETURNING ` + campaignColumns
 	c, err := scanCampaign(tx.QueryRow(ctx, sql, args...))
@@ -218,6 +243,10 @@ func diagnose(ctx context.Context, q Query, id string, version int, a Action) er
 	if current != version {
 		return apperr.New(apperr.VersionConflict, "the campaign changed since it was read").
 			With("current_version", current).With("status", status)
+	}
+	if Status(status) == Scheduled && !Allowed(Scheduled, a) {
+		// D28: a planned campaign is not edited or sent at once.
+		return apperr.New(apperr.CampaignScheduled, "the campaign is scheduled; cancel the plan first")
 	}
 	if !Allowed(Status(status), a) {
 		return apperr.New(apperr.InvalidTransition, "the action is not allowed in this status").
@@ -386,6 +415,8 @@ type Summary struct {
 	Version   int       `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// SendAt is the planned moment of a scheduled campaign (D28).
+	SendAt *time.Time `json:"send_at"`
 }
 
 func list(ctx context.Context, q Query, limit int, after *cursor) ([]Summary, error) {
@@ -395,7 +426,8 @@ func list(ctx context.Context, q Query, limit int, after *cursor) ([]Summary, er
 		args = append(args, after.CreatedAt, after.ID)
 		where = "WHERE (created_at, id) < ($2, $3)"
 	}
-	rows, err := q.Query(ctx, `SELECT id::text, brief, status, channels, version, created_at, updated_at
+	rows, err := q.Query(ctx, `SELECT id::text, brief, status, channels, version, created_at, updated_at,
+		       CASE WHEN status = 'scheduled' THEN send_at END
 		FROM campaigns `+where+` ORDER BY created_at DESC, id DESC LIMIT $1`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list campaigns: %w", err)
@@ -405,7 +437,7 @@ func list(ctx context.Context, q Query, limit int, after *cursor) ([]Summary, er
 			s      Summary
 			status string
 		)
-		err := row.Scan(&s.ID, &s.Brief, &status, &s.Channels, &s.Version, &s.CreatedAt, &s.UpdatedAt)
+		err := row.Scan(&s.ID, &s.Brief, &status, &s.Channels, &s.Version, &s.CreatedAt, &s.UpdatedAt, &s.SendAt)
 		s.Status = Status(status)
 		return s, err
 	})

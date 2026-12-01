@@ -94,6 +94,17 @@ func SendingCampaign(t testing.TB, s Stack, channels []string, rule string) stri
 // its messages are not created yet (R14a, D24).
 func AcceptedSend(t testing.TB, s Stack, channels []string, rule string) string {
 	t.Helper()
+	id := ApprovedCampaign(t, s, channels, rule)
+	if st := Call(t, s.URL, "POST", "/api/campaigns/"+id+"/send", map[string]any{}, 3, nil); st != 202 {
+		t.Fatalf("send: %d", st)
+	}
+	return id
+}
+
+// ApprovedCampaign creates a campaign with the rule and the sample content
+// and approves it (version 3), without sending it.
+func ApprovedCampaign(t testing.TB, s Stack, channels []string, rule string) string {
+	t.Helper()
 	base := s.URL
 	var c struct {
 		ID      string `json:"id"`
@@ -126,9 +137,6 @@ func AcceptedSend(t testing.TB, s Stack, channels []string, rule string) string 
 	}
 	if s := Call(t, base, "POST", "/api/campaigns/"+c.ID+"/approve", body, 3, nil); s != 200 {
 		t.Fatalf("approve: %d", s)
-	}
-	if s := Call(t, base, "POST", "/api/campaigns/"+c.ID+"/send", map[string]any{}, 3, nil); s != 202 {
-		t.Fatalf("send: %d", s)
 	}
 	return c.ID
 }

@@ -117,6 +117,13 @@ const (
 	ApprovalNoteRequired = "APPROVAL_NOTE_REQUIRED"
 )
 
+// Scheduled send codes (D28).
+const (
+	CampaignScheduled = "CAMPAIGN_SCHEDULED"
+	SendAtInPast      = "SEND_AT_IN_PAST"
+	SendAtTooFar      = "SEND_AT_TOO_FAR"
+)
+
 var statuses = map[string]int{
 	HostNotAllowed:         http.StatusForbidden,
 	OriginNotAllowed:       http.StatusForbidden,
@@ -135,6 +142,9 @@ var statuses = map[string]int{
 	AudienceEmpty:          http.StatusConflict,
 	WarningsNotAccepted:    http.StatusUnprocessableEntity,
 	ApprovalNoteRequired:   http.StatusUnprocessableEntity,
+	CampaignScheduled:      http.StatusConflict,
+	SendAtInPast:           http.StatusUnprocessableEntity,
+	SendAtTooFar:           http.StatusUnprocessableEntity,
 	Unavailable:            http.StatusServiceUnavailable,
 
 	BriefEmpty:        http.StatusUnprocessableEntity,

@@ -123,6 +123,8 @@ func (a *API) routes() []route {
 		{http.MethodGet, "/api/campaigns/{id}/llm-calls", a.llmCalls},
 		{http.MethodPost, "/api/campaigns/{id}/approve", a.approveCampaign},
 		{http.MethodPost, "/api/campaigns/{id}/send", a.sendCampaign},
+		{http.MethodPost, "/api/campaigns/{id}/schedule", a.scheduleCampaign},
+		{http.MethodDelete, "/api/campaigns/{id}/schedule", a.unscheduleCampaign},
 		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},
 		{http.MethodGet, "/api/campaigns/{id}/events", a.events},
 	}

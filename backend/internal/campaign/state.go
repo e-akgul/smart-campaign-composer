@@ -13,6 +13,7 @@ type Status string
 const (
 	Draft                 Status = "draft"
 	Approved              Status = "approved"
+	Scheduled             Status = "scheduled"
 	Sending               Status = "sending"
 	Completed             Status = "completed"
 	CompletedWithFailures Status = "completed_with_failures"
@@ -27,6 +28,10 @@ const (
 	Edit           Action = "edit"
 	Approve        Action = "approve"
 	Send           Action = "send"
+	Schedule       Action = "schedule"        // plan an approved campaign (D28)
+	Unschedule     Action = "unschedule"      // cancel the plan
+	StartScheduled Action = "start_scheduled" // the worker starts a due plan
+	ScheduleFailed Action = "schedule_failed" // a due plan with nobody reachable
 	FinalizeOK     Action = "finalize_ok"
 	FinalizeFailed Action = "finalize_failed"
 )
@@ -42,15 +47,19 @@ var transitions = map[Action]transition{
 	Edit:           {from: []Status{Draft, Approved}, to: Draft},
 	Approve:        {from: []Status{Draft}, to: Approved},
 	Send:           {from: []Status{Approved}, to: Sending},
+	Schedule:       {from: []Status{Approved}, to: Scheduled},
+	Unschedule:     {from: []Status{Scheduled}, to: Approved},
+	StartScheduled: {from: []Status{Scheduled}, to: Sending},
+	ScheduleFailed: {from: []Status{Scheduled}, to: Approved},
 	FinalizeOK:     {from: []Status{Sending}, to: Completed},
 	FinalizeFailed: {from: []Status{Sending}, to: CompletedWithFailures},
 }
 
 // Statuses lists every status.
-var Statuses = []Status{Draft, Approved, Sending, Completed, CompletedWithFailures}
+var Statuses = []Status{Draft, Approved, Scheduled, Sending, Completed, CompletedWithFailures}
 
 // Actions lists every action.
-var Actions = []Action{Edit, Approve, Send, FinalizeOK, FinalizeFailed}
+var Actions = []Action{Edit, Approve, Send, Schedule, Unschedule, StartScheduled, ScheduleFailed, FinalizeOK, FinalizeFailed}
 
 // Allowed reports whether action a is allowed in status s.
 func Allowed(s Status, a Action) bool {
