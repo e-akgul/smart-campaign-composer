@@ -1191,6 +1191,7 @@ Seçilmeyen düşükler (faz kaydına açık): api istek kapısı panik değerin
     - LLM'in Retry-After tarihini yanıtın `Date`'i yerine yerel saatle okuması.
   - Orta önemdeki iki bulgu önceden vardı ve açık kaldı: api'nin kesinti testindeki 50 denemeli toparlanma döngüsü ve kapının panik yolunun davranış testi.
   - `expect.hasAssertions` "en az bir doğrulama" ister: boş bir `findAll`, testte başka bir doğrulama varsa yine geçer.
+  - **Temiz klon kontrolünde bulunan:** Oturum dökümü (34 MB) eklendikten sonra `TestAISessionsAreClean` `-race` altında 250 sn sürdü. Temiz klonda policy paketini 5 dakikalık sınırda düşürdü; aynı koşuda CPU'yu paylaşan iki zamanlama testi de süresini kaçırdı. scrub'a kural başına ucuz bir ön koşul eklendi (örüntünün her eşleşmesinin içerdiği bir alt dize; bulgular değişmez): tarama 22 sn. `TestEveryRuleHasAHint` yeni kuralın ön koşulsuz kalmasını engeller.
 - **Durum:** Kabul (2026-12-01).
 - **İlgili:** R33, R36e, R40, R43, R45, R47, R49, D9, D13, D17, D31.
 

@@ -62,6 +62,56 @@ var rules = []rule{
 	{name: "local-path-slug", re: regexp.MustCompile(`(?:^|[/\s"'])-(?:Users|home)-([A-Za-z0-9_]+)-`), group: 1, allow: genericUser},
 }
 
+// hints holds a cheap test per rule that every match of the rule passes (a
+// substring its pattern always contains); the pattern runs only on lines that
+// pass it, so the findings are the same. Without them the 34 MB session
+// export took minutes under -race (Faz 6 close).
+var hints = map[string]func(line string) bool{
+	"anthropic-api-key": has("sk-ant-"),
+	"aws-access-key":    has("AKIA"),
+	"private-key":       has("PRIVATE KEY"),
+	"bearer-token":      func(l string) bool { return strings.Contains(textx.LowerASCII(l), "bearer") },
+	"password-literal":  passwordWord,
+	"password-unquoted": passwordWord,
+	"password-env":      has("PASSWORD"),
+	"url-password":      func(l string) bool { return strings.Contains(l, "://") && strings.Contains(l, "@") },
+	"email":             has("@"),
+	"phone-tr":          manyDigits,
+	"local-path":        has("/Users/", "/home/", `\Users\`),
+	"local-path-slug":   has("-Users-", "-home-"),
+}
+
+func has(subs ...string) func(string) bool {
+	return func(line string) bool {
+		for _, s := range subs {
+			if strings.Contains(line, s) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// passwordWord: the password rules' keywords in any case; the Turkish ones
+// by an ASCII part that no case change touches.
+func passwordWord(line string) bool {
+	l := textx.LowerASCII(line)
+	return strings.Contains(l, "pass") || strings.Contains(l, "pwd") || strings.Contains(l, "ifre") || strings.Contains(l, "arola")
+}
+
+// manyDigits: a Turkish mobile number has at least ten digits.
+func manyDigits(line string) bool {
+	n := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] >= '0' && line[i] <= '9' {
+			if n++; n >= 10 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var localPath = regexp.MustCompile(`(?:/Users/|/home/)([A-Za-z0-9._-]+)|[A-Za-z]:\\Users\\([^\\\s]+)`)
 
 // placeholder accepts values that are clearly not real secrets: project
@@ -142,6 +192,9 @@ func ScanReader(path string, r io.Reader) ([]Finding, error) {
 		line++
 		text := sc.Text()
 		for _, ru := range rules {
+			if h := hints[ru.name]; h != nil && !h(text) {
+				continue
+			}
 			for _, m := range ru.re.FindAllStringSubmatch(text, -1) {
 				value := m[ru.group]
 				if value == "" {

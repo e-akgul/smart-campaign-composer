@@ -672,7 +672,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | `make docs-check`, `make scrub-check`, `make secrets-scan` | exit 0; 0 bulgu; gitleaks git geçmişinde ve dosyalarda sızıntı bulmadı |
 | GitHub Actions | 46693025424 (`2973c4c`) ve 46721880657 (`d54789e`), master: yedi iş success |
 | Temiz klon (R49c), elle | GitHub'daki master (`2973c4c`) boş klasöre klonlandı, `.env` yok. Proje adı yerel volume'a dokunmamak için `-p scc-fresh`. `docker compose up`: altı servis healthy, `/healthz` 200. Klonda `make test` exit 0, 150 sn |
-| `scripts/clean-clone-check.sh` | kayıt commit'inden sonra koşar; sonuç tag'lenen commit'te |
+| `scripts/clean-clone-check.sh` | İlk koşu (`d296487`) exit 2: policy paketi 5 dk'yı aştı (`TestAISessionsAreClean` 34 MB'lık oturum dökümünde 250 sn), iki zamanlama testi CPU yükünde süresini kaçırdı. scrub'a kural başına ön koşul eklendi (22 sn; D32). Yeniden koşu: sonuç tag'lenen commit'te |
 | Repo erişimi (R51a) | `gh repo view`: PUBLIC; giriş yapmadan repo sayfası ve README 200 |
 | Git geçmişinde env dosyası (R51b) | yalnızca `.env.example`; gitleaks geçmişte sızıntı yok |
 | Commit mesajları | Faz 6'nın commit'lerinde ASCII dışı karakter 0 (R41) |
