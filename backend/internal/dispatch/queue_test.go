@@ -169,7 +169,7 @@ func TestSlotsAreSpaced(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 10; i++ {
-				s, err := dispatch.Reserve(ctx, d.App, "sms", 5, interval)
+				s, err := dispatch.Reserve(ctx, d.App, "sms", 5, interval, 0)
 				if err != nil || s.N != 5 || s.Interval != interval {
 					t.Errorf("reserve: %+v %v", s, err)
 					return

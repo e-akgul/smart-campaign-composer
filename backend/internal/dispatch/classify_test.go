@@ -148,10 +148,6 @@ func TestIntervalRoundsUp(t *testing.T) {
 	if got := dispatch.Interval(100); got != 10*time.Millisecond {
 		t.Errorf("Interval(100) = %v", got)
 	}
-	s := dispatch.Slots{First: 30 * time.Millisecond, ExecDelay: 5 * time.Millisecond, Interval: 10 * time.Millisecond, N: 3}
-	if s.Offset(0) != 25*time.Millisecond || s.Offset(2) != 45*time.Millisecond {
-		t.Errorf("offsets %v %v", s.Offset(0), s.Offset(2))
-	}
 }
 
 // D2, S37, R15d: a batch is never larger than the slots one lease can use:

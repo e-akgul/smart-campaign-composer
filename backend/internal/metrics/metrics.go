@@ -57,7 +57,7 @@ func NewSend(r prometheus.Registerer) *Send {
 			Name: "scc_messages_finished_total", Help: "Messages that reached a final status, with the reason of failed and skipped ones.",
 		}, []string{"channel", "status", "reason"}),
 		slotMisses: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "scc_send_slot_misses_total", Help: "Sends that woke too late for their slot and took a new one (D2).",
+			Name: "scc_send_slot_misses_total", Help: "Sends that took a new slot: later than their slot (a late reservation reply included) or sooner than the worker's own pace allows (D2).",
 		}, []string{"channel"}),
 		reclaims: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "scc_lease_reclaims_total", Help: "In-flight messages taken again after their lease expired (S12-S14, S38).",

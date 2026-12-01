@@ -23,7 +23,7 @@ type Config struct {
 	Senders         int           // HTTP requests at once, per channel (D2: 64)
 	Lead            time.Duration // lease again when the last slot is this close
 	Poll            time.Duration // wait when nothing is due
-	LateTolerance   time.Duration // a send later than this takes a new slot
+	LateTolerance   time.Duration // a send later than its slot, or this much sooner than the worker's pace allows, takes a new slot
 	Lease           time.Duration
 	ProviderTimeout time.Duration
 	BackoffBase     time.Duration
@@ -32,6 +32,9 @@ type Config struct {
 	MaxWait         time.Duration // since the first attempt (K1)
 	Drain           time.Duration // SIGTERM budget (R35a)
 	Render          RenderConfig
+	// Reserve replaces Reserve in tests (a reservation reply that comes back
+	// late); nil means Reserve.
+	Reserve ReserveFunc
 }
 
 // DefaultConfig is the configuration of compose (D1, D2, D4).
@@ -58,7 +61,8 @@ type Deps struct {
 
 // Dispatcher sends the queued messages of every channel.
 type Dispatcher struct {
-	d Deps
+	d     Deps
+	clock dbClock // the slots' database clock on this process's clock
 }
 
 // New returns a dispatcher.
@@ -168,7 +172,7 @@ func (c *channelRun) round(ctx context.Context) bool {
 	if len(ready) == 0 {
 		return true
 	}
-	slots, err := reserve(ctx, x.d.Control, c.ch, len(ready), c.interval)
+	slots, err := c.reserve(ctx, len(ready))
 	if err != nil {
 		x.d.Log.Error("reserve failed", "channel", c.ch, "error", err.Error())
 		ids := make([]string, len(ready))
@@ -178,9 +182,12 @@ func (c *channelRun) round(ctx context.Context) bool {
 		c.release(token, ids)
 		return true
 	}
-	base := time.Now()
+	// Each slot goes out at its moment on the database clock, mapped to ours:
+	// a reply that came back late does not move the batch (the first slots
+	// are then past and take new ones), so one worker's batch cannot land on
+	// another's, nor on its own previous one (D2).
 	for k, m := range ready {
-		deadline := base.Add(slots.Offset(k))
+		deadline := x.clock.local(slots.Start.Add(time.Duration(k) * slots.Interval))
 		if !fits(deadline, cfg.ProviderTimeout, leasedAt.Add(m.LeaseLeft)) {
 			c.release(token, []string{m.ID})
 			continue
@@ -188,19 +195,31 @@ func (c *channelRun) round(ctx context.Context) bool {
 		c.start()
 		go c.send(ctx, token, m, deadline, leasedAt)
 	}
-	c.lastSlot.Store(base.Add(slots.Offset(len(ready) - 1)).UnixNano())
+	c.lastSlot.Store(x.clock.local(slots.Start.Add(time.Duration(len(ready)-1) * slots.Interval)).UnixNano())
 	return true
 }
 
+// reserve takes n slots of the channel and feeds the clock mapping with the
+// reservation's timing.
+func (c *channelRun) reserve(ctx context.Context, n int) (Slots, error) {
+	f := c.x.d.Config.Reserve
+	if f == nil {
+		f = Reserve
+	}
+	s, err := f(ctx, c.x.d.Control, c.ch, n, c.interval, slotLead)
+	if err == nil {
+		c.x.clock.observe(s.Sent, s.Received, s.At)
+	}
+	return s, err
+}
+
 // paced reports whether this worker may send on the channel now and, if
-// so, books the moment: its sends stay one interval apart, within the late
-// tolerance, whatever the shared row's slots say (a local GCRA). A
-// reservation's deadlines are counted from the moment its reply arrives, so a
-// slow reply (a commit or the network on a busy machine) moves a batch later
-// than its slots, and the next batch, answered at once, would land on top of
-// it: on CI 106 requests left in one second. A send that comes too soon
-// takes a new slot, like a late one (D2). This covers one worker's own
-// batches only: another worker's batch can still meet a late one (D2).
+// so, books the moment (a local GCRA): its theoretical next send moves on by
+// one interval with every send, and a send may leave from the late
+// tolerance before it, so the tolerance never adds up. It is a second guard
+// next to the clock mapping: should the mapping be wrong for a moment (its
+// first sample came over a slow reply), this worker's own sends still stay
+// apart. A send that comes too soon takes a new slot, like a late one (D2).
 func (c *channelRun) paced(now time.Time, tolerance time.Duration) bool {
 	c.pace.Lock()
 	defer c.pace.Unlock()
@@ -229,9 +248,10 @@ func (c *channelRun) finish() {
 }
 
 // send waits for the message's slot, sends it and records the result. A
-// send that would leave later than the tolerance takes a new slot, so no
-// burst ever reaches the provider (D2). On shutdown a message still waiting
-// is released as it was; one already sent finishes.
+// send that would leave later than its slot by more than the tolerance, or
+// sooner than this worker's pace allows, takes a new slot instead of
+// joining the next ones (D2). On shutdown a message still waiting is
+// released as it was; one already sent finishes.
 func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, leasedAt time.Time) {
 	defer c.finish()
 	x, cfg := c.x, c.x.d.Config
@@ -259,13 +279,13 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 			c.release(token, []string{m.ID})
 			return
 		}
-		s, err := reserve(ctx, x.d.Control, c.ch, 1, c.interval)
+		s, err := c.reserve(ctx, 1)
 		if err != nil {
 			c.release(token, []string{m.ID})
 			return
 		}
 		x.d.Metrics.SlotMiss(c.ch)
-		deadline = time.Now().Add(s.Offset(0))
+		deadline = x.clock.local(s.Start)
 	}
 	// From here the attempt is real: it finishes and is recorded even if
 	// the worker is shutting down.

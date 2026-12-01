@@ -10,21 +10,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Slots are n consecutive sending slots of a channel (D2): slot k starts
-// First + k·Interval after the reservation statement started; ExecDelay is
-// how long the statement itself took (a row lock wait included), so a stall
-// in the database never shifts a batch late.
+// Slots are n consecutive sending slots of a channel (D2): slot k starts at
+// Start + k·Interval on the database clock (clock.app_now). At is the
+// database clock as the statement read it, Sent and Received the moments
+// (on this process's clock) the request left and its reply arrived: the
+// dispatcher maps the slots to its own clock with them (dbClock).
 type Slots struct {
-	Start     time.Time // slot 0 in database time (clock.app_now)
-	First     time.Duration
-	ExecDelay time.Duration
-	Interval  time.Duration
-	N         int
-}
-
-// Offset is when slot k starts, relative to the end of the reservation.
-func (s Slots) Offset(k int) time.Duration {
-	return s.First + time.Duration(k)*s.Interval - s.ExecDelay
+	Start    time.Time // slot 0, database clock
+	At       time.Time // the database clock when the statement ran
+	Sent     time.Time // the request left (local, monotonic)
+	Received time.Time // its reply arrived (local, monotonic)
+	Interval time.Duration
+	N        int
 }
 
 // Interval is the slot spacing of a rate, rounded up to the microsecond so
@@ -37,32 +34,36 @@ func Interval(rate float64) time.Duration {
 }
 
 // Reserve takes n slots of a channel's GCRA row in one statement (D2): the
-// theoretical arrival time moves on by n intervals from now or from where it
-// was, whichever is later. All workers share the row, so the limit holds for
-// every campaign and worker together (Y10).
-func Reserve(ctx context.Context, db DB, channel string, n int, interval time.Duration) (Slots, error) {
-	var (
-		start       time.Time
-		first, exec float64
-	)
+// theoretical arrival time moves on by n intervals from where it was, or
+// from lead after now if that is later, so that the first slot of an idle
+// channel is not already past when the reply arrives. All workers share the
+// row, so the limit holds for every campaign and worker together (Y10).
+func Reserve(ctx context.Context, db DB, channel string, n int, interval, lead time.Duration) (Slots, error) {
+	var start, at time.Time
+	sent := time.Now()
 	err := db.QueryRow(ctx, `UPDATE rate_limits
-		SET tat = greatest(tat, clock.app_now()) + ($2::bigint * $3::bigint) * interval '1 microsecond'
+		SET tat = greatest(tat, clock.app_now() + $4::bigint * interval '1 microsecond')
+		          + ($2::bigint * $3::bigint) * interval '1 microsecond'
 		WHERE channel = $1
 		RETURNING tat - ($2::bigint * $3::bigint) * interval '1 microsecond',
-		          extract(epoch FROM tat - ($2::bigint * $3::bigint) * interval '1 microsecond' - clock.app_now()),
-		          extract(epoch FROM clock_timestamp() - now())`,
-		channel, n, interval.Microseconds()).Scan(&start, &first, &exec)
+		          clock.app_now() + (clock_timestamp() - now())`,
+		channel, n, interval.Microseconds(), lead.Microseconds()).Scan(&start, &at)
+	received := time.Now()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Slots{}, errors.New("dispatch: no rate limit row for channel " + channel)
 	}
 	if err != nil {
 		return Slots{}, fmt.Errorf("reserve slots: %w", err)
 	}
-	return Slots{Start: start, First: seconds(first), ExecDelay: seconds(exec), Interval: interval, N: n}, nil
+	return Slots{Start: start, At: at, Sent: sent, Received: received, Interval: interval, N: n}, nil
 }
 
-func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+// ReserveFunc is the signature of Reserve; Config.Reserve can replace it in
+// a test (a reply that comes back late).
+type ReserveFunc func(ctx context.Context, db DB, channel string, n int, interval, lead time.Duration) (Slots, error)
 
-// reserve is Reserve; a test replaces it to slow a reply down
-// (SetReserve, export_test.go).
-var reserve = Reserve
+// slotLead is how far ahead of now the first slot of an idle channel lies:
+// longer than a usual reservation round trip.
+const slotLead = 25 * time.Millisecond
+
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }

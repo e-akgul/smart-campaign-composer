@@ -344,7 +344,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `scc_provider_responses_total` | worker | `channel`, `code` | Denemelerin HTTP durumu; yanıt gelmediyse `none` |
 | `scc_send_retries_total` | worker | `channel` | Yeni bir deneme planlayan denemeler |
 | `scc_messages_finished_total` | worker | `channel`, `status`, `reason` | Son duruma ulaşan mesajlar (`sent`, `failed`, `skipped`) ve nedenleri |
-| `scc_send_slot_misses_total` | worker | `channel` | Yeni slot alan gönderimler: slotuna geç uyananlar ve worker'ın bir önceki gönderimine bir aralıktan yakın düşenler (D2) |
+| `scc_send_slot_misses_total` | worker | `channel` | Yeni slot alan gönderimler: slotunu 5 ms'den fazla kaçıranlar (ayırtma yanıtı geç gelip slotu geçmiş olanlar dahil) ve worker'ın kendi temposuna (yerel GCRA, 5 ms pay) göre erken kalanlar (D2) |
 | `scc_lease_reclaims_total` | worker | `channel` | Kirası dolduktan sonra yeniden kiralanan mesajlar (S12–S14) |
 | `scc_send_attempt_duration_seconds` | worker | `channel` | Deneme süresi (histogram) |
 | `scc_messages` | worker | `channel`, `status` | Bütün kampanyalarda kanal × durum mesaj sayısı |
