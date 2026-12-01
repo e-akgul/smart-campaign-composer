@@ -118,3 +118,30 @@ func TestSlotMissesAreCounted(t *testing.T) {
 		return testkit.Scrape(t, s.Worker(0).Metrics).Sum("scc_send_slot_misses_total", "channel", "sms") > 0
 	})
 }
+
+// R15a, D24 (phase 5 decision): an attempt's start is the moment its request
+// left, also when the result then waits for a database connection: it
+// matches the provider's arrival within a few milliseconds. The old stamp
+// (the write's start minus a duration measured before that wait) drifted by
+// the wait and made busy seconds look busier than they were.
+func TestAttemptStartIsTheMomentTheRequestLeft(t *testing.T) {
+	t.Parallel()
+	d := testdb.Seeded(t)
+	s := testkit.StartFullStack(t, d, testkit.FullOptions{Provider: scripted(nil), Dispatch: fast, ResultsConns: 1})
+	id := testkit.SendingCampaign(t, s.Stack, []string{"sms", "email"}, testkit.SampleRule)
+	if st := waitDone(t, d, id, 60*time.Second); st != "completed" {
+		t.Fatalf("status %s", st)
+	}
+	var n, off int
+	var worst float64
+	if err := d.Admin.QueryRow(context.Background(), `SELECT count(*),
+			count(*) FILTER (WHERE abs(extract(epoch FROM a.started_at - r.received_at)) > 0.05),
+			coalesce(max(abs(extract(epoch FROM a.started_at - r.received_at))), 0)
+		FROM send_attempts a JOIN mock_provider.request_log r ON r.key = a.message_id::text AND r.attempt = a.attempt
+		WHERE a.campaign_id = $1`, id).Scan(&n, &off, &worst); err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 || off != 0 {
+		t.Fatalf("%d of %d attempt starts are more than 50 ms off the provider's arrival (worst %.3f s)", off, n, worst)
+	}
+}

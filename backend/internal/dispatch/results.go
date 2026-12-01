@@ -15,7 +15,7 @@ type Finish struct {
 	Ambiguous    bool
 	ProviderID   string
 	Delay        time.Duration // retry delay
-	Since        time.Duration // from the request start to now: started_at
+	Started      time.Time     // when the request left: started_at (R15a)
 	Latency      time.Duration
 	HTTPStatus   int
 	Outcome      string // send_attempts outcome
@@ -23,6 +23,12 @@ type Finish struct {
 	LastError    string
 	CampaignID   string // for logs only (R38b)
 }
+
+// skewSQL turns a Go time into the application clock: the same instant plus
+// the test clock's skew (D9). An attempt's start is the Go time its request
+// left, not "now minus a duration": a write that waits for a database
+// connection would move it (R15a, D24).
+const skewSQL = `(SELECT coalesce(max(skew), interval '0') FROM clock.app_clock)`
 
 func nullable(s string) *string {
 	if s == "" {
@@ -57,7 +63,7 @@ func Apply(ctx context.Context, db DB, f Finish) (bool, error) {
 			sent_at = CASE WHEN $3 = 'sent' THEN clock.app_now() END,
 			next_attempt_at = CASE WHEN $3 = 'retry' THEN clock.app_now() + $8::bigint * interval '1 microsecond'
 			                       ELSE next_attempt_at END,
-			first_attempt_at = CASE WHEN $5 THEN coalesce(first_attempt_at, clock.app_now() - $9::bigint * interval '1 microsecond')
+			first_attempt_at = CASE WHEN $5 THEN coalesce(first_attempt_at, $9::timestamptz + `+skewSQL+`)
 			                        ELSE first_attempt_at END,
 			last_error = $10, updated_at = clock.app_now()
 		WHERE id = $1::uuid AND lease_token = $2::uuid AND status = ANY($15::text[])
@@ -65,12 +71,12 @@ func Apply(ctx context.Context, db DB, f Finish) (bool, error) {
 	ins AS (
 		INSERT INTO send_attempts (message_id, attempt, campaign_id, channel, started_at, latency_ms, http_status,
 			outcome, provider_code)
-		SELECT id, attempts, campaign_id, channel, clock.app_now() - $9::bigint * interval '1 microsecond', $11, $12, $13, $14
+		SELECT id, attempts, campaign_id, channel, $9::timestamptz + `+skewSQL+`, $11, $12, $13, $14
 		FROM upd WHERE $5
 		RETURNING 1)
 	SELECT (SELECT count(*) FROM upd)::int`,
 		f.ID, f.Token, string(Target(a)), reason, f.Attempted, f.Ambiguous, nullable(f.ProviderID),
-		f.Delay.Microseconds(), f.Since.Microseconds(), nullable(f.LastError),
+		f.Delay.Microseconds(), f.Started, nullable(f.LastError),
 		f.Latency.Milliseconds(), httpStatus, nullable(f.Outcome), nullable(f.ProviderCode), sources(a)).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("write result: %w", err)

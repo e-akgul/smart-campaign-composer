@@ -394,3 +394,43 @@ func TestRestartedProviderKeepsItsKeys(t *testing.T) {
 		t.Fatalf("log %v", o)
 	}
 }
+
+// R15a, D24 (phase 5 decision): the arrival time in the request log is the
+// moment the request arrived, also when the provider then waits for a
+// database connection to write its log line. The old stamp (the statement's
+// start minus a duration measured before that wait) moved the arrival by the
+// wait and made busy seconds look busier than they were.
+func TestArrivalTimeIgnoresTheWaitForTheDatabase(t *testing.T) {
+	d := testdb.Seeded(t)
+	pool := d.Connect(t, d.MockInfo, 1) // one connection: the test can hold it
+	srv := httptest.NewServer(mockprovider.NewHandler(mockprovider.Deps{Log: testkit.Discard(), DB: pool, Config: mockprovider.Config{
+		LatencyMin: 300 * time.Millisecond, LatencyMax: 301 * time.Millisecond, StaleAfter: 30 * time.Second, HoldMax: 2 * time.Second,
+	}}))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	var before time.Time
+	if err := d.Admin.QueryRow(ctx, `SELECT clock.app_now()`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan answer, 1)
+	go func() { done <- post(t, srv.URL, "sms", "k-wait", sms(phone, "Merhaba"), 5*time.Second) }()
+	// While the provider sleeps its latency, take its only connection for
+	// 700 ms: its final statement has to wait for it.
+	time.Sleep(100 * time.Millisecond)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	conn.Release()
+	if a := <-done; a.status != 200 {
+		t.Fatalf("send: %+v", a)
+	}
+	var at time.Time
+	if err := d.Admin.QueryRow(ctx, `SELECT received_at FROM mock_provider.request_log WHERE key = 'k-wait'`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if lag := at.Sub(before); lag < 0 || lag > 100*time.Millisecond {
+		t.Fatalf("logged %v after the request was sent, want its arrival (< 100 ms)", lag)
+	}
+}

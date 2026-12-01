@@ -66,7 +66,7 @@ smoke: ## Check the running stack from the host (needs curl)
 api-smoke: ## Run the sample brief through the running stack via nginx (needs curl)
 	@sh scripts/api-smoke.sh
 
-send-check: ## Compare a finished send with the mock provider's records (CAMPAIGN=<id>, CRASH=1 after a crash)
+send-check: ## Compare a finished send with the mock provider's records (CAMPAIGN=<id>; CRASH=1 after a crash, OUTAGE=1 after an outage)
 	@sh scripts/send-check.sh "$$CAMPAIGN"
 
 metrics: ## Print the scc_* metrics of the running api and worker (inside the network)

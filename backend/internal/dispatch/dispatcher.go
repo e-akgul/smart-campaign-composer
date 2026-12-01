@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"sync"
@@ -254,7 +255,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 	step := Decide(st, o, cfg)
 	f := Finish{
 		ID: m.ID, CampaignID: m.CampaignID, Token: token, Attempted: true, Ambiguous: o.Class == ClassRetryAmbiguous,
-		Since: time.Since(start), Latency: res.Latency, HTTPStatus: o.HTTPStatus, ProviderCode: o.Code, LastError: o.Detail,
+		Started: cmp.Or(res.Sent, start), Latency: res.Latency, HTTPStatus: o.HTTPStatus, ProviderCode: o.Code, LastError: o.Detail,
 	}
 	switch o.Class {
 	case ClassSent:
@@ -288,7 +289,6 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 	case StepResolve:
 		f.Status, f.Reason, f.ProviderID = Resolve(sctx, x.d.Provider, m.ID, "")
 	}
-	f.Since = time.Since(start)
 	c.write(sctx, f, leasedAt.Add(m.LeaseLeft))
 }
 

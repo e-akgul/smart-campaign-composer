@@ -37,6 +37,7 @@ type Result struct {
 	Code       string        // error code of the response body
 	Replayed   bool          // a 2xx that repeats an earlier acceptance
 	Latency    time.Duration
+	Sent       time.Time // when the request's headers were written; zero when it never went out
 }
 
 // StatusResult is the provider's record of an idempotency key.
@@ -84,12 +85,20 @@ func New(baseURL string, timeout time.Duration) *Client {
 func (c *Client) Send(ctx context.Context, channel, key string, body []byte) Result {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	var written atomic.Bool
-	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
-		if info.Err == nil {
-			written.Store(true)
-		}
-	}}
+	var (
+		written atomic.Bool
+		sent    atomic.Int64
+	)
+	trace := &httptrace.ClientTrace{
+		// The moment the request left: what the provider's limit counts
+		// (R15a). Taking it before Do would add any wait for a connection.
+		WroteHeaders: func() { sent.CompareAndSwap(0, time.Now().UnixNano()) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				written.Store(true)
+			}
+		},
+	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost,
 		c.base+"/v1/"+url.PathEscape(channel)+"/messages", bytes.NewReader(body))
 	if err != nil {
@@ -101,6 +110,9 @@ func (c *Client) Send(ctx context.Context, channel, key string, body []byte) Res
 	start := time.Now()
 	res, err := c.http.Do(req)
 	r := Result{Latency: time.Since(start)}
+	if ns := sent.Load(); ns != 0 {
+		r.Sent = time.Unix(0, ns)
+	}
 	if err != nil {
 		r.Err, r.Written = err, written.Load()
 		return r

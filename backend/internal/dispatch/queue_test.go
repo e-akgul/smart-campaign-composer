@@ -132,7 +132,7 @@ func TestStaleTokenCannotWrite(t *testing.T) {
 		t.Fatalf("lease: %v", err)
 	}
 	f := dispatch.Finish{ID: got[0].ID, Token: tokenB, Status: dispatch.Sent, Attempted: true, ProviderID: "pm_1",
-		Since: 300 * time.Millisecond, Latency: 280 * time.Millisecond, HTTPStatus: 200, Outcome: "accepted"}
+		Started: time.Now().Add(-300 * time.Millisecond), Latency: 280 * time.Millisecond, HTTPStatus: 200, Outcome: "accepted"}
 	if ok, err := dispatch.Apply(ctx, d.App, f); ok || err != nil {
 		t.Fatalf("stale token wrote: %v %v", ok, err)
 	}

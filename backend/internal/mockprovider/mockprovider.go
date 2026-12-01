@@ -213,7 +213,7 @@ func (s *server) send(channel string) http.HandlerFunc {
 			return
 		}
 		log := func(outcome string) {
-			s.log(ctx, key, channel, attempt, outcome, time.Since(arrived))
+			s.log(ctx, key, channel, attempt, outcome, arrived)
 		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		var m message
@@ -284,10 +284,10 @@ func (s *server) send(channel string) http.HandlerFunc {
 			UPDATE reservations SET status = 'accepted', provider_message_id = $3, accepted_at = clock.app_now()
 			WHERE key = $1 AND reservation_token = $2::uuid AND status = 'processing' RETURNING key)
 			INSERT INTO request_log (key, channel, attempt, received_at, outcome)
-			SELECT $1, $4, $5, clock.app_now() - $6::bigint * interval '1 microsecond',
+			SELECT $1, $4, $5, $6::timestamptz + `+skewSQL+`,
 			       CASE WHEN EXISTS (SELECT 1 FROM acc) THEN $7 ELSE 'late_accept_rejected' END
 			RETURNING outcome`,
-			key, token, id, channel, attempt, time.Since(arrived).Microseconds(), outcome).Scan(&logged)
+			key, token, id, channel, attempt, arrived, outcome).Scan(&logged)
 		if err != nil {
 			fail(w, http.StatusInternalServerError, "internal")
 			return
@@ -360,11 +360,17 @@ func (s *server) attempt(ctx context.Context, key string) (int, error) {
 	return n, err
 }
 
+// skewSQL turns a Go time into the application clock: the same instant plus
+// the test clock's skew (D9). An arrival is written as the Go time taken when
+// the request came in, not as "now minus a duration": a statement that waits
+// for a database connection would move it (R15a, D24).
+const skewSQL = `(SELECT coalesce(max(skew), interval '0') FROM clock.app_clock)`
+
 // log records a request with its arrival time (R15a), not its end.
-func (s *server) log(ctx context.Context, key, channel string, attempt int, outcome string, since time.Duration) {
+func (s *server) log(ctx context.Context, key, channel string, attempt int, outcome string, arrived time.Time) {
 	if _, err := s.d.DB.Exec(ctx, `INSERT INTO request_log (key, channel, attempt, received_at, outcome)
-		VALUES ($1, $2, $3, clock.app_now() - $4::bigint * interval '1 microsecond', $5)`,
-		key, channel, attempt, since.Microseconds(), outcome); err != nil {
+		VALUES ($1, $2, $3, $4::timestamptz + `+skewSQL+`, $5)`,
+		key, channel, attempt, arrived, outcome); err != nil {
 		s.d.Log.Error("request log failed", "error", err.Error())
 	}
 }

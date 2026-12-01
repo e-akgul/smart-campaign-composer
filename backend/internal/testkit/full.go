@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net"
@@ -38,6 +39,8 @@ type FullOptions struct {
 	Workers  int
 	// WorkerLog is the workers' logger (default: discard).
 	WorkerLog *slog.Logger
+	// ResultsConns is the size of each worker's result pool (default 8).
+	ResultsConns int32
 	// Proxied puts a cuttable TCP proxy in front of the api's database and
 	// in front of each worker's database and provider connections, so tests
 	// can simulate outages and kill -9 (D26).
@@ -225,7 +228,7 @@ func StartFullStack(t testing.TB, d *testdb.DB, o FullOptions) FullStack {
 			purl = "http://" + w.Provider.Addr()
 		}
 		control := d.Connect(t, info, 2)
-		results := d.Connect(t, info, 8)
+		results := d.Connect(t, info, cmp.Or(o.ResultsConns, 8))
 		reg, send := worker.NewMetrics(results)
 		deps := worker.Deps{
 			Log: wlog, DB: control, Results: results,

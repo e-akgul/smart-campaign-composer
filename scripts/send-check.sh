@@ -9,8 +9,11 @@
 #     window held more than 100 requests per channel.
 # The provider numbers come from backend/internal/testkit/send_check.sql, the
 # file the Go tests run, through psql in the postgres container; the host
-# parses no JSON. Usage: make send-check CAMPAIGN=<id> [CRASH=1] (honours
-# WEB_PORT); CRASH=1 after a crashed worker, see below.
+# parses no JSON. Usage: make send-check CAMPAIGN=<id> [CRASH=1 | OUTAGE=1]
+# (honours WEB_PORT). After a crashed worker (CRASH=1) or an outage of the
+# provider or the database (OUTAGE=1) the provider's request count cannot
+# equal the recorded attempts; the difference is printed with its reason,
+# while sent = accepted and the duplicate checks stay strict (D26).
 # Exits 1 when a check fails, 2 on a bad argument.
 set -u
 
@@ -79,7 +82,17 @@ while read -r ch st total sent accepted dup dbl requests attempts own injected p
 	[ "$dup" = 0 ] || problems="$problems; $dup addresses accepted twice"
 	[ "$dbl" = 0 ] || problems="$problems; $dbl keys accepted twice"
 	[ "$own" = 0 ] || problems="$problems; $own own 429s (too fast)"
-	if [ -n "${CRASH:-}" ]; then
+	if [ -n "${OUTAGE:-}" ]; then
+		# The provider's own log is incomplete around an outage: a request
+		# can reach it as it stops (no log line), or it cannot write its log
+		# while the database it shares with us is down (test setup only; a
+		# real provider is independent). The worker may also lose results.
+		if [ "$requests" -gt "$attempts" ]; then
+			echo "info $ch: $((requests - attempts)) requests reached the provider without a recorded result (outage)"
+		elif [ "$attempts" -gt "$requests" ]; then
+			echo "info $ch: $((attempts - requests)) recorded attempts are missing from the provider's own log (it stopped or could not write during the outage)"
+		fi
+	elif [ -n "${CRASH:-}" ]; then
 		# After a crash a request may have reached the provider with its
 		# result never written; the retry under the same key was answered
 		# from the first acceptance (D26).
