@@ -32,6 +32,7 @@ const checks = computed<Check[]>(() => {
   ]
   if (c.segment && blockers.value.includes('AUDIENCE_EMPTY')) list.push({ text: 'Kitlede ulaşılabilecek kimse yok', state: 'warn' })
   list.push({ text: c.content ? 'İçerik hazır' : 'İçerik henüz yok', state: c.content ? 'ok' : 'todo' })
+  if (c.content && blockers.value.includes('CONTENT_SETS_INCOMPLETE')) list.push({ text: 'İngilizce metin eksik', state: 'warn' })
   if (c.content && blockers.value.includes('CONTENT_INVALID')) list.push({ text: 'Bir metin sınırı aşıyor', state: 'warn' })
   if (props.dirty) list.push({ text: 'Kaydedilmemiş değişiklik var', state: 'warn' })
   if (warnings.value) list.push({ text: `${warnings.value} uyarı onayda tek tek kabul edilmeli`, state: 'warn' })
@@ -48,6 +49,7 @@ const next = computed<{ text: string; target: string; ready: boolean }>(() => {
   if (blockers.value.includes('AUDIENCE_EMPTY')) return { text: 'Kitleyi genişletin: kimseye gitmiyor', target: '#step-audience', ready: true }
   if (!c.content) return { text: 'İçeriği üret ya da yaz', target: '#step-content', ready: true }
   if (props.dirty) return { text: 'İçerikteki değişiklikleri kaydedin', target: '#step-content', ready: true }
+  if (blockers.value.includes('CONTENT_SETS_INCOMPLETE')) return { text: 'İngilizce metni yazın ya da içeriği yeniden üretin', target: '#step-content', ready: true }
   if (blockers.value.length) return { text: 'Metni sınırların içine getirin', target: '#step-content', ready: true }
   if (warnings.value) return { text: `Onayla: önce ${warnings.value} uyarıyı kabul edin`, target: '#step-approval', ready: true }
   return { text: 'Onayla', target: '#step-approval', ready: true }

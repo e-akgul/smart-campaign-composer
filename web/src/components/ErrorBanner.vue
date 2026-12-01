@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import type { ApiError } from '../api/client'
-import { errorMessage, fieldMessage } from '../i18n/errors'
+import { errorMessage, fieldMessageAt } from '../i18n/errors'
 
 const props = withDefaults(defineProps<{ error: ApiError | null; retry?: boolean }>(), { retry: false })
 // expired: the wait of a RATE_LIMITED error is over; the parent drops the
@@ -72,7 +72,7 @@ const spoken = computed(() => textWith(first.value))
         v-for="(f, i) in error.errors"
         :key="i"
       >
-        {{ fieldMessage(f.code, f.params) }}
+        {{ fieldMessageAt(f.path, f.code, f.params) }}
       </li>
     </ul>
     <button

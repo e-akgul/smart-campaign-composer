@@ -21,7 +21,7 @@ func TestLLMCallRowsNeverFailOnNUL(t *testing.T) {
 	ctx := context.Background()
 	id := ids.New()
 	if err := pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
-		_, err := insert(ctx, tx, id, "İstanbul'daki kullanıcılar", []string{"sms"}, nil)
+		_, err := insert(ctx, tx, id, "İstanbul'daki kullanıcılar", []string{"sms"}, nil, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestLLMCallRawOutputFitsAfterNULReplacement(t *testing.T) {
 	ctx := context.Background()
 	id := ids.New()
 	if err := pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
-		_, err := insert(ctx, tx, id, "İstanbul'daki kullanıcılar", []string{"sms"}, nil)
+		_, err := insert(ctx, tx, id, "İstanbul'daki kullanıcılar", []string{"sms"}, nil, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

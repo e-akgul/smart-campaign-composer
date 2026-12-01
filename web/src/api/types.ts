@@ -89,11 +89,17 @@ export interface ContentWarning {
   params?: Record<string, unknown>
 }
 
+/** A text set key (D30): "tr", "en"; later "tr_b", "en_b" (A/B). */
+export type SetKey = string
+
 export interface ContentVersion {
   id: string
   seq: number
   source: 'llm' | 'human'
   content: ContentTexts
+  /** The other text sets (D30): "en" for English speakers. */
+  variants?: Record<SetKey, ContentTexts>
+  variant_lengths?: Record<SetKey, { sms: number; subject: number; body: number }>
   warnings: ContentWarning[]
   /** Worst-case lengths (Y4). */
   lengths: { sms: number; subject: number; body: number }
@@ -106,6 +112,8 @@ export interface ContentVersion {
 export interface ContentEnv {
   sms_footer: string
   variables: { name: string; fallback: string }[]
+  /** The variables with each language's fallbacks (D30). */
+  variables_by_language?: Record<string, { name: string; fallback: string }[]>
   bounds: { sms: Record<string, number>; email: Record<string, number> }
 }
 
@@ -146,6 +154,8 @@ export interface CampaignDetail {
   send_started_at: string | null
   completed_at: string | null
   generation: { in_progress: boolean }
+  /** The languages the campaign writes for (D30): ["tr"] or ["tr", "en"]. */
+  content_languages?: string[]
   segment: SegmentVersion | null
   content: ContentVersion | null
   content_env: ContentEnv | null
@@ -215,10 +225,14 @@ export interface Rendered {
   email_body: string
   subject_length: number
   body_length: number
+  /** The text set this recipient gets (D30). */
+  variant?: string
 }
 
 export interface Preview {
   worst_case: Rendered
+  /** The other sets' worst cases (D30). */
+  worst_cases?: Record<string, Rendered>
   recipient: Rendered | null
   recipients: { id: number; first_name: string; last_name: string }[]
 }

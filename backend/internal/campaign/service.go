@@ -72,6 +72,8 @@ type CreateInput struct {
 	Brief    string   `json:"brief"`
 	Channels []string `json:"channels"`
 	CTAURL   *string  `json:"cta_url"`
+	// ContentLanguages: Turkish always; "en" adds an English set (D30).
+	ContentLanguages []string `json:"content_languages"`
 }
 
 // Create validates the input and inserts a draft campaign inside tx (the API
@@ -92,7 +94,11 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, in CreateInput) (Detail
 	if err != nil {
 		return Detail{}, err
 	}
-	c, err := insert(ctx, tx, ids.New(), brief, channels, cta)
+	languages, err := checkLanguages(in.ContentLanguages)
+	if err != nil {
+		return Detail{}, err
+	}
+	c, err := insert(ctx, tx, ids.New(), brief, channels, cta, languages)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -131,9 +137,21 @@ func (s *Service) detail(ctx context.Context, q Query, id string) (Detail, error
 		if err != nil {
 			return Detail{}, err
 		}
-		// Warnings follow the current brief and link (R12, R13g).
-		cv.Warnings = content.Warnings(c.Brief, c.CTAURL, c.Channels, cv.Content)
+		// Warnings follow the current brief and link (R12, R13g), for every
+		// set the campaign writes for (D30).
+		used, _ := usedSet(c, &cv)
+		cv.Warnings = content.WarningsSet(c.Brief, c.CTAURL, c.Channels, used)
 		cv.Lengths.SMS, cv.Lengths.Subject, cv.Lengths.Body = content.Lengths(cv.Content, env)
+		for k, t := range cv.Variants {
+			e := env
+			e.Lang = content.LangOf(k)
+			var l ContentLengths
+			l.SMS, l.Subject, l.Body = content.Lengths(t, e)
+			if cv.VariantLengths == nil {
+				cv.VariantLengths = map[string]ContentLengths{}
+			}
+			cv.VariantLengths[k] = l
+		}
 		d.Content = &cv
 	}
 	if c.Status == Draft {
@@ -161,9 +179,10 @@ func (s *Service) detail(ctx context.Context, q Query, id string) (Detail, error
 // PatchInput is the body of PATCH /api/campaigns/{id}; absent fields keep
 // their value, an empty cta_url clears it.
 type PatchInput struct {
-	Brief    *string   `json:"brief"`
-	Channels *[]string `json:"channels"`
-	CTAURL   *string   `json:"cta_url"`
+	Brief            *string   `json:"brief"`
+	Channels         *[]string `json:"channels"`
+	CTAURL           *string   `json:"cta_url"`
+	ContentLanguages *[]string `json:"content_languages"`
 }
 
 // Patch edits brief, channel set or CTA link at the version the client saw.
@@ -185,6 +204,13 @@ func (s *Service) Patch(ctx context.Context, id string, version int, in PatchInp
 			return Detail{}, err
 		}
 		changes = append(changes, setChannels(channels))
+	}
+	if in.ContentLanguages != nil {
+		languages, err := checkLanguages(*in.ContentLanguages)
+		if err != nil {
+			return Detail{}, err
+		}
+		changes = append(changes, setLanguages(languages))
 	}
 	if in.CTAURL != nil {
 		cta, err := checkCTA(in.CTAURL)
@@ -401,6 +427,24 @@ func checkChannels(in []string) ([]string, error) {
 	}
 	if len(out) == 0 {
 		return nil, apperr.New(apperr.ChannelsInvalid, "at least one channel is required")
+	}
+	return out, nil
+}
+
+// checkLanguages returns the content languages in canonical order with
+// Turkish always first (D30); the schema already refused unknown ones.
+func checkLanguages(in []string) ([]string, error) {
+	out := []string{"tr"}
+	for _, l := range content.Languages[1:] {
+		if slices.Contains(in, l) {
+			out = append(out, l)
+		}
+	}
+	for _, l := range in {
+		if !slices.Contains(content.Languages, l) {
+			return nil, apperr.New(apperr.ValidationFailed, "unknown content language").WithFields([]apperr.Field{
+				{Path: "/content_languages", Code: jsonx.CodeSchemaViolation, Params: map[string]any{"enum": content.Languages}}})
+		}
 	}
 	return out, nil
 }

@@ -15,6 +15,7 @@ import (
 var publishedPrompts = map[string]string{
 	"segment.v1": "2a626d94517d6e904e61e1de5ad96710137cf9b8dd4a12ee8e250b029d18d1a3",
 	"content.v1": "0efba60f6c573eb8729126a4118e07747cc7919604ead3b376ef5f6253bcca99",
+	"content.v2": "8f667317eaf0dd328933add585f176465a13ed0d4e01a10e0c48b6ac1c5d03ea",
 }
 
 func TestPublishedPromptsDoNotChange(t *testing.T) {

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ReadyWarning, Warning } from '../api/types'
-import { errorMessage, fieldMessage } from '../i18n/errors'
+import { errorMessage, fieldMessageAt } from '../i18n/errors'
 import { contentWarningText, istanbulTime, warningText } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { countRunes, trimSpace } from '../text/count'
@@ -92,7 +92,7 @@ async function approve() {
               v-for="(e, i) in b.errors"
               :key="i"
             >
-              {{ fieldMessage(e.code, e.params) }}
+              {{ fieldMessageAt(e.path, e.code, e.params) }}
             </li>
           </ul>
         </li>

@@ -6,6 +6,7 @@ import { newIdempotencyKey, request, toApiError, type ApiError } from '../api/cl
 import type { CampaignDetail, ChannelName } from '../api/types'
 import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
+import LanguageToggle from '../components/LanguageToggle.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import { errorMessage, fieldMessage } from '../i18n/errors'
 import { countRunes, trimSpace } from '../text/count'
@@ -28,6 +29,7 @@ const examples = [
 const brief = ref('')
 const channels = ref<ChannelName[]>(['sms', 'email'])
 const ctaURL = ref('')
+const languages = ref<string[]>(['tr'])
 const sending = ref(false)
 const error = ref<ApiError | null>(null)
 
@@ -41,7 +43,7 @@ const retryable = new Set(['NETWORK', 'UNAVAILABLE', 'INTERNAL'])
 // campaign is created at most once (R39b, S1). Editing the form starts a new
 // action.
 let key = ''
-watch([brief, channels, ctaURL], () => {
+watch([brief, channels, ctaURL, languages], () => {
   key = ''
   briefError.value = ''
 })
@@ -57,6 +59,7 @@ async function submit() {
   sending.value = true
   try {
     const body: Record<string, unknown> = { brief: brief.value, channels: channels.value }
+    if (languages.value.includes('en')) body.content_languages = languages.value
     if (trimSpace(ctaURL.value)) body.cta_url = trimSpace(ctaURL.value)
     const r = await request<CampaignDetail>('/api/campaigns', { method: 'POST', body, idempotencyKey: key })
     await router.push(`/kampanyalar/${r.data.id}`)
@@ -116,6 +119,10 @@ async function submit() {
       </div>
       <ChannelToggles
         v-model="channels"
+        :disabled="sending"
+      />
+      <LanguageToggle
+        v-model="languages"
         :disabled="sending"
       />
       <label class="cta">

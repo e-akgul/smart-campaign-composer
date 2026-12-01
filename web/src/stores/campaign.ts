@@ -20,6 +20,10 @@ export interface ContentRun {
   /** The call whose text is shown; a new one clears the draft. */
   attempt: number
   draft: ContentTexts
+  /** The other sets' drafts (D30), by set key. */
+  drafts: Record<string, ContentTexts>
+  /** The set whose text arrived last: the tab follows it. */
+  active: string
   /** Discarded drafts: the call, why, and the field errors (no raw text). */
   discarded: { n: number; reason: string; errors: FieldError[] }[]
   error: ApiError | null
@@ -31,7 +35,11 @@ export interface CampaignChanges {
   brief?: string
   channels?: ChannelName[]
   cta_url?: string
+  content_languages?: string[]
 }
+
+/** The body of PUT /content: the Turkish texts and the other sets (D30). */
+export type ContentInput = ContentTexts & { variants?: Record<string, ContentTexts> }
 
 // The open campaign. Every edit sends the version the user saw; a stale
 // version comes back as VERSION_CONFLICT instead of overwriting (S7).
@@ -135,7 +143,7 @@ export const useCampaignStore = defineStore('campaign', () => {
     settle(current.id, r.data)
   }
 
-  const idleRun = (): ContentRun => ({ status: 'idle', attempt: 0, draft: emptyTexts(), discarded: [], error: null })
+  const idleRun = (): ContentRun => ({ status: 'idle', attempt: 0, draft: emptyTexts(), drafts: {}, active: 'tr', discarded: [], error: null })
   const content = ref<ContentRun>(idleRun())
 
   // Streams the content generation (R7): the draft fills as the model writes;
@@ -145,7 +153,7 @@ export const useCampaignStore = defineStore('campaign', () => {
     const current = detail.value
     const run = content.value
     if (!current || run.status === 'waiting' || run.status === 'streaming') return
-    content.value = { status: 'waiting', attempt: 1, draft: emptyTexts(), discarded: [], error: null }
+    content.value = { status: 'waiting', attempt: 1, draft: emptyTexts(), drafts: {}, active: 'tr', discarded: [], error: null }
     // This run; when the person opens another campaign the page gets a new
     // one, and what still arrives here is dropped.
     const mine = content.value
@@ -162,19 +170,29 @@ export const useCampaignStore = defineStore('campaign', () => {
             if (n > r.attempt) {
               r.attempt = n
               r.draft = emptyTexts()
+              r.drafts = {}
               r.status = 'waiting'
             }
             break
           case 'field_delta':
             if (n === r.attempt || n === 0) {
-              const field = data.field as ContentField
-              if (field in r.draft) r.draft[field] += String(data.text ?? '')
+              // "en__sms_text" is the English set's SMS (D30).
+              const [key, name] = String(data.field).includes('__') ? String(data.field).split('__') : ['tr', String(data.field)]
+              const field = name as ContentField
+              const target = key === 'tr' ? r.draft : (r.drafts[key ?? ''] ??= emptyTexts())
+              if (field in target) {
+                target[field] += String(data.text ?? '')
+                r.active = key ?? 'tr'
+              }
               r.status = 'streaming'
             }
             break
           case 'draft_discarded':
             r.discarded.push({ n, reason: String(data.reason ?? ''), errors: (data.errors as FieldError[] | null) ?? [] })
-            if (n === r.attempt) r.draft = emptyTexts()
+            if (n === r.attempt) {
+              r.draft = emptyTexts()
+              r.drafts = {}
+            }
             break
           case 'result':
             settle(current.id, data as unknown as CampaignDetail)
@@ -303,7 +321,7 @@ export const useCampaignStore = defineStore('campaign', () => {
   }
 
   // Texts written or edited by a person go through the same checks (R11).
-  async function putContent(texts: ContentTexts): Promise<void> {
+  async function putContent(texts: ContentInput): Promise<void> {
     const current = detail.value
     if (!current) return
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/content`, {

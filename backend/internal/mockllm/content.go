@@ -22,6 +22,22 @@ type contentText struct {
 	EmailBody    string `json:"email_body"`
 }
 
+// contentSets is the answer of a request that asks for more sets (D30):
+// the Turkish texts first, then each other set's prefixed fields, in the
+// schema's order; a set not asked for is left out.
+type contentSets struct {
+	contentText
+	TRBSMS     string `json:"tr_b__sms_text,omitempty"`
+	TRBSubject string `json:"tr_b__email_subject,omitempty"`
+	TRBBody    string `json:"tr_b__email_body,omitempty"`
+	ENSMS      string `json:"en__sms_text,omitempty"`
+	ENSubject  string `json:"en__email_subject,omitempty"`
+	ENBody     string `json:"en__email_body,omitempty"`
+	ENBSMS     string `json:"en_b__sms_text,omitempty"`
+	ENBSubject string `json:"en_b__email_subject,omitempty"`
+	ENBBody    string `json:"en_b__email_body,omitempty"`
+}
+
 // InventedLink is the made-up link of the invented_link scenario (RFC 2606
 // domain).
 const InventedLink = "https://kampanya.example.com/sepet"
@@ -76,6 +92,55 @@ var (
 	}
 )
 
+// The English templates (R54): the same tone and wording choice, the
+// discount as "{D}%", which the warning check reads as the brief's "%{D}".
+var (
+	enInformalCart = variant{
+		sms: []string{
+			"{{first_name}}, the items in your cart are waiting! Get {D}% off and complete your order now.",
+			"The items in your cart are waiting! Get {D}% off and complete your order now.",
+			"Your cart is waiting: {D}% off.",
+		},
+		subject: []string{"{{first_name}}, {D}% off your cart", "{D}% off your cart"},
+		body:    []string{"Hi {{first_name}},\n\nThe items you added to your cart are still waiting for you. Complete your order with {D}% off.\n\nHappy shopping!"},
+	}
+	enInformalPlain = variant{
+		sms:     []string{"{{first_name}}, {D}% off just for you!", "{D}% off just for you!"},
+		subject: []string{"{{first_name}}, {D}% off just for you", "{D}% off just for you"},
+		body:    []string{"Hi {{first_name}},\n\nA {D}% discount is waiting just for you. Use it on your next order.\n\nHappy shopping!"},
+	}
+	enFormalCart = variant{
+		sms: []string{
+			"{{first_name}}, the items in your cart are waiting for you. You can complete your order with {D}% off.",
+			"The items in your cart are waiting for you. You can complete your order with {D}% off.",
+			"Your cart is waiting: {D}% off.",
+		},
+		subject: []string{"{{first_name}}, {D}% off your cart", "{D}% off your cart"},
+		body:    []string{"Dear {{first_name}} {{last_name}},\n\nThe items you added to your cart are waiting for you. You can complete your order with {D}% off by visiting your cart.\n\nKind regards"},
+	}
+	enFormalPlain = variant{
+		sms:     []string{"{{first_name}}, a {D}% discount is waiting for you.", "A {D}% discount is waiting for you."},
+		subject: []string{"{{first_name}}, a {D}% discount for you", "A {D}% discount for you"},
+		body:    []string{"Dear {{first_name}} {{last_name}},\n\nA {D}% discount is waiting for you. You can use it on your next order.\n\nKind regards"},
+	}
+)
+
+// enNoDiscount rewrites an English template for a brief without a discount.
+var enNoDiscount = strings.NewReplacer(
+	" Get {D}% off and complete your order now.", " Complete your order now.",
+	" You can complete your order with {D}% off.", " You can complete your order now.",
+	": {D}% off.", ".",
+	"{D}% off your cart", "your cart is waiting",
+	"{D}% off just for you", "offers just for you",
+	"A {D}% discount is waiting just for you. Use it on your next order.", "Offers are waiting just for you.",
+	"a {D}% discount is waiting for you", "offers are waiting for you",
+	"A {D}% discount is waiting for you", "Offers are waiting for you",
+	"a {D}% discount for you", "offers for you",
+	"A {D}% discount for you", "Offers for you",
+	" with {D}% off", "",
+	" You can use it on your next order.", "",
+)
+
 // noDiscount rewrites a template for a brief without a discount.
 var noDiscount = strings.NewReplacer(
 	" %{D} indirimle alışverişini şimdi tamamla.", " Alışverişini şimdi tamamla.",
@@ -121,14 +186,49 @@ func pick(options []string, fill func(string) string, bounds map[string]int, lim
 	return fill(options[len(options)-1])
 }
 
-func contentAnswer(env envelope, scenario string) contentText {
+// contentDoc is the answer for every set the request asks for (D30): the
+// Turkish texts, and the English ones for an "en" set. A variant B set
+// (A/B) uses the next shorter wording of its language.
+func contentDoc(env envelope, scenario string) any {
+	tr := contentAnswer(env, scenario, "tr")
+	if len(env.Sets) <= 1 {
+		return tr
+	}
+	out := contentSets{contentText: tr}
+	for _, set := range env.Sets {
+		switch set {
+		case "tr_b":
+			b := contentAnswerB(env, scenario, "tr")
+			out.TRBSMS, out.TRBSubject, out.TRBBody = b.SMSText, b.EmailSubject, b.EmailBody
+		case "en":
+			e := contentAnswer(env, scenario, "en")
+			out.ENSMS, out.ENSubject, out.ENBody = e.SMSText, e.EmailSubject, e.EmailBody
+		case "en_b":
+			e := contentAnswerB(env, scenario, "en")
+			out.ENBSMS, out.ENBSubject, out.ENBBody = e.SMSText, e.EmailSubject, e.EmailBody
+		}
+	}
+	return out
+}
+
+// contentAnswerB is variant B: the same offer from the plain wording when
+// A uses the cart one, and the other way round.
+func contentAnswerB(env envelope, scenario, lang string) contentText {
+	return contentWith(env, scenario, lang, true)
+}
+
+func contentAnswer(env envelope, scenario, lang string) contentText {
+	return contentWith(env, scenario, lang, false)
+}
+
+func contentWith(env envelope, scenario, lang string, b bool) contentText {
 	folded := textx.FoldKey(stripDirective(env.Brief))
 	d := discountOf(folded)
 	if scenario == "wrong_discount" {
 		d = "50"
 	}
 	formal := strings.Contains(folded, "resmi") || !strings.Contains(folded, "samimi")
-	cart := strings.Contains(folded, "sepet")
+	cart := strings.Contains(folded, "sepet") != b
 	v := informalPlain
 	switch {
 	case formal && cart:
@@ -138,9 +238,22 @@ func contentAnswer(env envelope, scenario string) contentText {
 	case cart:
 		v = informalCart
 	}
+	nd := noDiscount
+	if lang == "en" {
+		nd = enNoDiscount
+		v = enInformalPlain
+		switch {
+		case formal && cart:
+			v = enFormalCart
+		case formal:
+			v = enFormalPlain
+		case cart:
+			v = enInformalCart
+		}
+	}
 	fill := func(s string) string {
 		if d == "" {
-			s = noDiscount.Replace(s)
+			s = nd.Replace(s)
 		}
 		return strings.ReplaceAll(s, "{D}", d)
 	}
@@ -156,6 +269,9 @@ func contentAnswer(env envelope, scenario string) contentText {
 		SMSText:      pick(v.sms, fill, bounds, smsLimit),
 		EmailSubject: pick(v.subject, fill, bounds, 80),
 		EmailBody:    fill(v.body[0]),
+	}
+	if lang == "en" {
+		return out // the scenarios below speak to the Turkish set
 	}
 	switch scenario {
 	case "invented_link":

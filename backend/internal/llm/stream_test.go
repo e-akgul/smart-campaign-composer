@@ -86,7 +86,7 @@ func runContent(ctx context.Context, t *testing.T, o testkit.Options, brief stri
 	h := &harness{}
 	o.OnRequest = h.onRequest
 	r := testkit.NewRunner(testkit.StartMockLLM(t, o), o)
-	step := campaign.ContentStep(contentEnv, brief, "city in [istanbul]", []string{"sms", "email"}, tp)
+	step := campaign.ContentStep(contentEnv, brief, "city in [istanbul]", []string{"sms", "email"}, nil, tp)
 	res, err := r.Run(ctx, step, h.record)
 	return res, h, err
 }
@@ -252,8 +252,9 @@ func TestStreamFallback(t *testing.T) {
 	}
 }
 
-// R28e, R7f, R30d: the content request on the wire is the golden one: the
-// versioned prompt, the stripped schema, effort, a stream, and an envelope
+// R28e, R7f, R30d, D30: the content request on the wire is the golden one:
+// the versioned prompt (content.v2), the stripped schema of the sets asked
+// (here the Turkish one), effort, a stream, and an envelope
 // with the brief as written (its tone included), the audience summary, the
 // limits and, per variable, only the longest length, never a value.
 func TestGoldenContentRequest(t *testing.T) {
@@ -262,9 +263,9 @@ func TestGoldenContentRequest(t *testing.T) {
 		t.Fatalf("run: %+v %v", res, err)
 	}
 	var schema map[string]any
-	b, _ := json.Marshal(content.APISchema())
+	b, _ := json.Marshal(content.SetAPISchema([]string{content.SetTR}))
 	_ = json.Unmarshal(b, &schema)
-	envelope := `{"brief":"` + sampleBrief + `","audience":"city in [istanbul]","channels":["sms","email"],` +
+	envelope := `{"brief":"` + sampleBrief + `","audience":"city in [istanbul]","channels":["sms","email"],"sets":["tr"],` +
 		`"limits":{"email_body":5000,"email_subject":80,"sms_text":160},` +
 		`"variables":[{"name":"first_name","max_length":40},{"name":"last_name","max_length":9},{"name":"city","max_length":10}],` +
 		`"sms_footer":""}`
@@ -272,7 +273,7 @@ func TestGoldenContentRequest(t *testing.T) {
 		"model":      "claude-opus-5-5",
 		"max_tokens": float64(campaign.ContentMaxTokens),
 		"stream":     true,
-		"system":     []any{map[string]any{"type": "text", "text": llm.Prompt(llm.PromptContentV1)}},
+		"system":     []any{map[string]any{"type": "text", "text": llm.Prompt(llm.PromptContentV2)}},
 		"messages": []any{map[string]any{"role": "user", "content": []any{
 			map[string]any{"type": "text", "text": envelope},
 		}}},
@@ -314,5 +315,32 @@ func TestStreamRetryAfterBeyondTheStepEndsIt(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("the step waited %v instead of ending", took)
+	}
+}
+
+// D30, review V1 #6 and #10: a request with two sets names them in the
+// envelope, requires every field of both in a fixed list, and tells the
+// model the longest fallback of any language (English "your city" is
+// longer than Turkish "şehriniz").
+func TestContentRequestWithTwoSets(t *testing.T) {
+	env := content.Env{SMS: content.Bounds{"first_name": 5, "city": 3}, Email: content.Bounds{"first_name": 5, "city": 3}}
+	step := campaign.ContentStep(env, "Sepet hatırlatması gönder.", "city in [istanbul]", []string{"sms", "email"}, []string{"tr", "en"}, nil)
+	required, _ := step.Schema["required"].([]any)
+	want := []any{"sms_text", "email_subject", "email_body", "en__sms_text", "en__email_subject", "en__email_body"}
+	if len(required) != len(want) {
+		t.Fatalf("required %v", required)
+	}
+	for i := range want {
+		if required[i] != want[i] {
+			t.Fatalf("required %v, want %v", required, want)
+		}
+	}
+	envelope, err := step.Envelope(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(envelope, `"sets":["tr","en"]`) || !strings.Contains(envelope, `{"name":"city","max_length":9}`) ||
+		!strings.Contains(envelope, `{"name":"first_name","max_length":18}`) {
+		t.Fatalf("envelope %s", envelope)
 	}
 }

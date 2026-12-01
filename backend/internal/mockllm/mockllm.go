@@ -138,6 +138,7 @@ func authorized(r *http.Request) bool {
 // content, the limits it has to respect.
 type envelope struct {
 	Brief     string          `json:"brief"`
+	Sets      []string        `json:"sets"`
 	Repair    json.RawMessage `json:"repair"`
 	SMSFooter string          `json:"sms_footer"`
 	Variables []struct {
@@ -419,7 +420,7 @@ func (m *mock) output(req *request, env envelope, scenario, task string, inject 
 		}
 		v = r
 	case taskContent:
-		v = contentAnswer(env, scenario)
+		v = contentDoc(env, scenario)
 	default:
 		return "{}"
 	}

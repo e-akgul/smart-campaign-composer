@@ -59,7 +59,7 @@ Arayüzün sunucudan öğrendikleri: etkin LLM sağlayıcısı ve istenen model 
 
 ### `POST /api/campaigns`
 
-Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir; şema büyük harfle yazılmışsa küçük harfle saklanır, süslü parantez içeremez (D15).
+Taslak kampanya oluşturur (R1). `channels` verilmezse iki kanal da açıktır (Y6); `cta_url` isteğe bağlı ve yalnızca `https`'tir; şema büyük harfle yazılmışsa küçük harfle saklanır, süslü parantez içeremez (D15). `content_languages` (D30, R54) kampanyanın hangi dillerde yazılacağıdır: `["tr"]` (varsayılan) ya da `["tr", "en"]`; Türkçe her zaman listededir, bilinmeyen dil 422 `VALIDATION_FAILED` (`/content_languages`). İngilizce açıksa dili İngilizce olan alıcıya İngilizce metin gider.
 
 ```sh
 curl -sS -X POST "$BASE/api/campaigns" -H 'Content-Type: application/json' \
@@ -109,7 +109,7 @@ Kampanyanın `status` değeri: `draft`, `approved`, `scheduled` (D28), `sending`
 
 ### `PATCH /api/campaigns/{id}`
 
-Brief, kanal seti ya da CTA bağlantısı (`If-Match` gerekli). Verilmeyen alan değişmez; `cta_url` için boş metin (`""`) bağlantıyı siler, `null` değişiklik sayılmaz. Sürüm artar; onaylı kampanya taslağa döner (D8).
+Brief, kanal seti, CTA bağlantısı ya da `content_languages` (`If-Match` gerekli). Verilmeyen alan değişmez; `cta_url` için boş metin (`""`) bağlantıyı siler, `null` değişiklik sayılmaz. Sürüm artar; onaylı kampanya taslağa döner (D8).
 
 ```sh
 curl -sS -X PATCH "$BASE/api/campaigns/$ID" -H 'Content-Type: application/json' \
@@ -130,7 +130,7 @@ Taslakta ayrıntı `readiness` taşır: kampanya şu an onaylanabilir mi (R13a, 
 }
 ```
 
-- `blockers[].code`: `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `AUDIENCE_EMPTY` (açık kanallarda ulaşılabilir kimse yok), `CONTENT_INVALID` (metin güncel kitleyle sınırı aşıyor; `errors[]` yalnızca açık kanalların alanları). Onay aynı kontrolleri yapar ve ilk engelin hatasını döner.
+- `blockers[].code`: `GENERATION_IN_PROGRESS`, `SEGMENT_REQUIRED`, `CONTENT_REQUIRED`, `CONTENT_SETS_INCOMPLETE` (kampanyanın yazıldığı bir dilin seti yok; `params.missing`), `AUDIENCE_EMPTY` (açık kanallarda ulaşılabilir kimse yok), `CONTENT_INVALID` (metin güncel kitleyle sınırı aşıyor; `errors[]` yalnızca açık kanalların alanları). Onay aynı kontrolleri yapar ve ilk engelin hatasını döner.
 - `warnings[]`: kitle (`source: "segment"`: `UNMAPPED_CRITERIA`, `BROAD_AUDIENCE`) ve içerik (`source: "content"`, R12) uyarıları; onayda kimlikleriyle kabul edilir.
 
 Onaylanmış kampanyada (gönderim başladıktan ve bittikten sonra da) `approval` onay kaydıdır (R13e): `approved_at`, `approved_by` (`demo-operator`), onaylanan `channels`, dondurulmuş `sms_footer`, `accepted_warnings` (kabul anındaki hâlleriyle) ve `note`. Kampanya düzenlenip taslağa dönünce `approval` boşalır.
@@ -191,7 +191,7 @@ Elle yazılan ya da düzeltilen kural (R5c, Y7; `If-Match` gerekli). LLM çıkt�
 
 ### `POST /api/campaigns/{id}/content`
 
-SMS metnini, e-posta konusunu ve gövdesini LLM üretir; yanıt akar (R7; `If-Match` gerekli, gövde `{}`). Tarayıcı yanıtı `fetch` ile okur; EventSource kullanılmaz, çünkü kendiliğinden yeniden bağlanması ücretli bir çağrıyı yeniden başlatırdı. Bu yüzden akışta `retry:` satırı yoktur (D7, D23).
+SMS metnini, e-posta konusunu ve gövdesini LLM üretir; yanıt akar (R7; `If-Match` gerekli, gövde `{}`). Kampanya İngilizce de yazılıyorsa model aynı çağrıda İngilizce seti de yazar (prompt `content.v2`, D30); her set ayrı doğrulanır, birinin hatası onarıma gider. Tarayıcı yanıtı `fetch` ile okur; EventSource kullanılmaz, çünkü kendiliğinden yeniden bağlanması ücretli bir çağrıyı yeniden başlatırdı. Bu yüzden akışta `retry:` satırı yoktur (D7, D23).
 
 - **Akıştan önce** reddedilen istekler normal JSON hata zarfıyla ve HTTP durumuyla döner: sürüm eski 409 `VERSION_CONFLICT`, başka bir üretim sürüyor 409 `GENERATION_IN_PROGRESS`, kitle yok 409 `SEGMENT_REQUIRED`. Bu durumlarda LLM çağrılmaz.
 - **Akış başlayınca** yanıt `200`, `Content-Type: text/event-stream`, `X-Accel-Buffering: no`. Olaylar:
@@ -200,7 +200,7 @@ SMS metnini, e-posta konusunu ve gövdesini LLM üretir; yanıt akar (R7; `If-Ma
 |---|---|---|
 | `started` | `{campaign_id}` | Kira alındı; hemen gelir |
 | `attempt` | `{n, kind, wait_ms}` | `n`. çağrı başlıyor (`initial`, `retry`, `repair`); `n > 1` önceki taslağın atıldığını söyler |
-| `field_delta` | `{n, field, text}` | `field` (`sms_text`, `email_subject`, `email_body`) alanına eklenen metin; `n`'i eski olan parça yok sayılır |
+| `field_delta` | `{n, field, text}` | `field` (`sms_text`, `email_subject`, `email_body`) alanına eklenen metin; Türkçe dışındaki setin alanları setin adıyla öneklidir (`en__sms_text`, D30); `n`'i eski olan parça yok sayılır |
 | `fallback` | `{n, served_model}` | Reddeden modelin yerine yedek model devam ediyor; taslak silinmez |
 | `draft_discarded` | `{n, reason, errors[]}` | Ekrandaki taslak kaydedilmeyecek: geçersiz, kesik, akış hatası ya da zaman aşımı. Ham çıktı yok: alan yolu, kod ve parametreler; ayrıştırıcının serbest metinli açıklaması (`detail`) gönderilmez, `llm_calls`'ta kalır |
 | `result` | kampanya ayrıntısı | Doğrulanmış içerik yeni sürüm olarak kaydedildi (`version` bir arttı) |
@@ -224,12 +224,16 @@ Elle yazılan ya da düzenlenen metinler (R11; `If-Match` gerekli). Üç alan da
 ```json
 { "sms_text": "{{first_name}}, sepetin %30 indirimle seni bekliyor.",
   "email_subject": "{{first_name}}, sepetinde %30 indirim var",
-  "email_body": "Merhaba {{first_name}},\n\nSepetin seni bekliyor." }
+  "email_body": "Merhaba {{first_name}},\n\nSepetin seni bekliyor.",
+  "variants": { "en": { "sms_text": "{{first_name}}, 30% off your cart!",
+                        "email_subject": "30% off your cart", "email_body": "Hi {{first_name}},\n\nYour cart is waiting." } } }
 ```
+
+`variants` (D30) Türkçe dışındaki setlerdir; yalnızca kampanyanın `content_languages`'ındaki diller kabul edilir (başkası 422 `VALIDATION_FAILED`, `/variants/<set>`). Her set kendi dilinin geri dönüş metinleriyle ölçülür; hata yolu seti adlandırır (`/en/email_body`). Kampanya ayrıntısında `content.variants` ve set başına `content.variant_lengths`, `content_env.variables_by_language` ise her dilin geri dönüş metinleri döner. İngilizce açık ama İngilizce set yoksa onay engeli 409 `CONTENT_SETS_INCOMPLETE` (`params.missing`). İngilizce setin uyarı kimlikleri setin adını taşır (`PERCENT_NOT_IN_BRIEF:en/sms_text:…`, alan `en/sms_text`); tarih ve son gün kontrolleri yalnızca Türkçe metinde çalışır.
 
 ### `GET /api/campaigns/{id}/preview?user_id=`
 
-Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş hâldir; `recipients` seçilebilecek ilk 20 alıcıdır (yalnızca ad ve soyad, adres yok); `user_id` verilirse `recipient` o kişiye gidecek metindir. SMS altbilgiyle, e-posta gövdesi kampanya bağlantısı ve abonelikten çıkma satırıyla birlikte gösterilir; `body_length` bu iki sistem satırını saymaz (R9e). Render tek geçişlidir; boş ya da süslü parantez içeren değer değişkenin geri dönüş metnini alır, böylece bir değer yanındaki parantezle de `{{` oluşturamaz (R10c, d, g). İçerik yoksa 409 `CONTENT_REQUIRED`; alıcı kitlede değilse 404.
+Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş hâldir; `recipients` seçilebilecek ilk 20 alıcıdır (yalnızca ad ve soyad, adres yok); `user_id` verilirse `recipient` o kişiye gidecek metindir; `variant` alıcının aldığı settir (dili İngilizce olan alıcıya, set varsa `en`: İngilizce geri dönüş metinleri ve sistem satırlarıyla). Kampanya İngilizce de yazılıyorsa `worst_cases.en` İngilizce setin en kötü durumudur. SMS altbilgiyle, e-posta gövdesi kampanya bağlantısı ve abonelikten çıkma satırıyla birlikte gösterilir; `body_length` bu iki sistem satırını saymaz (R9e). Render tek geçişlidir; boş ya da süslü parantez içeren değer değişkenin geri dönüş metnini alır, böylece bir değer yanındaki parantezle de `{{` oluşturamaz (R10c, d, g). İçerik yoksa 409 `CONTENT_REQUIRED`; alıcı kitlede değilse 404.
 
 ```json
 { "worst_case": { "sms": "Ayşe Gülşen Şükriye Çağla Öykü Işıl Ecem, sepetindeki ürünler…", "sms_length": 119,
@@ -420,6 +424,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
 | `SEGMENT_REQUIRED` | 409 | Önce kitle gerekir: içerik üretimi, elle içerik, önizleme ve onay için |
 | `CONTENT_REQUIRED` | 409 | Önce içerik gerekir: önizleme ve onay için |
+| `CONTENT_SETS_INCOMPLETE` | 409 | Kampanyanın yazıldığı bir dilin metin seti yok (`params.missing`; D30) |
 | `AUDIENCE_EMPTY` | 409 | Ulaşılabilir kitle yok: onay ve gönder reddedilir; gönderde hiçbir mesaj kuyruğa alınmaz, kampanya onaylı kalır (R4e) |
 | `WARNINGS_NOT_ACCEPTED` | 422 | Onayda kabul edilmemiş uyarılar var; `params.missing` eksik uyarı kimlikleri (R12c, R13g) |
 | `APPROVAL_NOTE_REQUIRED` | 422 | Uyarı varken onay gerekçesi (`note`) boş (R13g) |

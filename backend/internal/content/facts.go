@@ -185,7 +185,10 @@ var (
 		{regexp.MustCompile(`\b(\d+) saat (?:icinde|boyunca)`), func(g []string) string { return g[1] + " saat içinde" }},
 	}
 
-	unsubscribeRe = regexp.MustCompile(`\babonel\w* (?:iptal|sonlandir\w*|cik\w*)|\bliste(?:den|mizden) cik\w*|\b(?:e-?posta|mail|ileti)\w* almak istemiyor\w*`)
+	// The English forms (D30): the English set's body ends with the
+	// system's own English line too.
+	unsubscribeRe = regexp.MustCompile(`\babonel\w* (?:iptal|sonlandir\w*|cik\w*)|\bliste(?:den|mizden) cik\w*|\b(?:e-?posta|mail|ileti)\w* almak istemiyor\w*` +
+		`|\bunsubscrib\w*|\bopt(?:-| )?out\b|\bno longer (?:want|wish) to receive`)
 )
 
 func fixed(s string) func([]string) string { return func([]string) string { return s } }

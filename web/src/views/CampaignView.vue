@@ -9,6 +9,7 @@ import CampaignSummary from '../components/CampaignSummary.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import LanguageToggle from '../components/LanguageToggle.vue'
 import LLMCallsPanel from '../components/LLMCallsPanel.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
 import SendDashboard from '../components/SendDashboard.vue'
@@ -37,10 +38,14 @@ const saveError = ref<ApiError | null>(null)
 const editingBrief = ref(false)
 const draftBrief = ref('')
 const channels = ref<ChannelName[]>([])
+const languages = ref<string[]>(['tr'])
 watch(
   () => store.detail,
   (d) => {
-    if (d) channels.value = [...d.channels]
+    if (d) {
+      channels.value = [...d.channels]
+      languages.value = [...(d.content_languages ?? ['tr'])]
+    }
   },
   { immediate: true },
 )
@@ -93,6 +98,11 @@ function editBriefFromError() {
 
 async function saveBrief() {
   if (await save({ brief: draftBrief.value })) editingBrief.value = false
+}
+
+async function saveLanguages(next: string[]) {
+  languages.value = [...next]
+  if (!(await save({ content_languages: next })) && store.detail) languages.value = [...(store.detail.content_languages ?? ['tr'])]
 }
 
 async function saveChannels(next: ChannelName[]) {
@@ -260,6 +270,14 @@ async function reload() {
                 v-model="channels"
                 :disabled="saving || locked"
                 @update:model-value="saveChannels"
+              />
+              <!-- The option waits for an unsaved edit (it would rebuild the
+                   editor) and for a running generation (the change would
+                   throw its paid result away). -->
+              <LanguageToggle
+                v-model="languages"
+                :disabled="saving || locked || store.contentDirty || working"
+                @update:model-value="saveLanguages"
               />
               <p
                 v-if="store.detail.cta_url"

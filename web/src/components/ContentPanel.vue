@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { fieldMessage } from '../i18n/errors'
-import { discardText } from '../i18n/tr'
+import { discardText, setKeys, setLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ContentEditor from './ContentEditor.vue'
 import ContentWarnings from './ContentWarnings.vue'
@@ -30,6 +30,23 @@ const rawFields = [
   { key: 'email_subject', label: 'E-posta konusu' },
   { key: 'email_body', label: 'E-posta gövdesi' },
 ] as const
+// The text sets of the campaign (D30) and the ones its content lacks.
+const keys = computed(() => setKeys(store.detail?.content_languages))
+const missing = computed(() => {
+  const b = store.detail?.readiness?.blockers.find((x) => x.code === 'CONTENT_SETS_INCOMPLETE')
+  return (b?.params?.missing as string[] | undefined) ?? []
+})
+// While streaming the tab follows the set the model is writing; a click
+// picks another.
+const streamTab = ref<string | null>(null)
+const shownSet = computed(() => streamTab.value ?? run.value.active ?? 'tr')
+const shownDraft = computed(() => (shownSet.value === 'tr' ? run.value.draft : run.value.drafts[shownSet.value]) ?? { sms_text: '', email_subject: '', email_body: '' })
+watch(
+  () => run.value.status,
+  (s) => {
+    if (s === 'waiting') streamTab.value = null
+  },
+)
 const known = computed(() => (store.detail?.content_env?.variables ?? []).map((v) => v.name))
 // R25c: without content the person can write it; the server checks it like
 // the model's (R11b).
@@ -131,6 +148,26 @@ async function generate() {
           </li>
         </ul>
       </div>
+      <div
+        v-if="keys.length > 1"
+        class="tabs"
+        role="tablist"
+        aria-label="Metin setleri"
+      >
+        <button
+          v-for="k in keys"
+          :key="k"
+          type="button"
+          role="tab"
+          class="tab"
+          :class="{ on: shownSet === k }"
+          :aria-selected="shownSet === k ? 'true' : 'false'"
+          :data-test="`set-tab-${k}`"
+          @click="streamTab = k"
+        >
+          {{ setLabels[k] }}
+        </button>
+      </div>
       <!-- The editor's two-column frame: the raw text on the left, the
            preview on the right, so nothing moves when the result arrives. -->
       <div class="compose">
@@ -142,12 +179,12 @@ async function generate() {
           >
             <span class="raw-name">{{ f.label }}</span>
             <p class="raw-text">
-              {{ run.draft[f.key] }}
+              {{ shownDraft[f.key] }}
             </p>
           </div>
         </div>
         <LiveDraft
-          :draft="run.draft"
+          :draft="shownDraft"
           :footer="store.detail?.content_env?.sms_footer ?? ''"
           :known="known"
           streaming
@@ -175,9 +212,11 @@ async function generate() {
 
     <ContentEditor
       v-if="writing && !saved && !running"
+      :key="`write-${keys.join()}`"
       :saved="null"
       :env="store.detail?.content_env ?? null"
       :disabled="disabled"
+      :keys="keys"
     />
 
     <template v-if="saved && !running">
@@ -194,10 +233,12 @@ async function generate() {
       </p>
       <ContentWarnings :warnings="saved.warnings" />
       <ContentEditor
-        :key="saved.id"
+        :key="`${saved.id}-${keys.join()}`"
         :saved="saved"
         :env="store.detail?.content_env ?? null"
         :disabled="disabled"
+        :keys="keys"
+        :missing="missing"
       />
       <RecipientPreview :key="`preview-${saved.id}`" />
     </template>
@@ -205,6 +246,23 @@ async function generate() {
 </template>
 
 <style scoped>
+.tabs {
+  display: flex;
+  gap: 0.3rem;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 0.45rem 0.8rem;
+  color: var(--muted);
+}
+.tab.on {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
 .compose {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);

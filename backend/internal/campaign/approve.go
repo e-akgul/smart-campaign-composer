@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -90,9 +91,30 @@ const Actor = "demo-operator"
 // MaxApprovalNote is the longest reason in code points after NFC (R13g).
 const MaxApprovalNote = 500
 
-// channelOfField is the channel a content field goes out on.
+// channelOfField is the channel a content field goes out on; a path of
+// another set ("/en/sms_text") goes by its last part.
 var channelOfField = map[string]string{
-	"/" + content.FieldSMS: "sms", "/" + content.FieldSubject: "email", "/" + content.FieldBody: "email",
+	content.FieldSMS: "sms", content.FieldSubject: "email", content.FieldBody: "email",
+}
+
+func channelOfPath(path string) string {
+	return channelOfField[path[strings.LastIndex(path, "/")+1:]]
+}
+
+// usedSet is the part of a version's sets the campaign writes for (D30), and
+// the sets it lacks.
+func usedSet(c Campaign, cv *ContentVersion) (content.Set, []string) {
+	all := cv.Set()
+	used := content.Set{}
+	var missing []string
+	for _, k := range content.SetKeys(c.ContentLanguages, false) {
+		if t, ok := all[k]; ok {
+			used[k] = t
+		} else {
+			missing = append(missing, k)
+		}
+	}
+	return used, missing
 }
 
 // readiness measures a draft against the audience of now (D8, D22): a
@@ -125,11 +147,15 @@ func (s *Service) readiness(ctx context.Context, q Query, c Campaign, seg *Segme
 	if cv == nil {
 		r.Blockers = append(r.Blockers, Blocker{Code: apperr.ContentRequired})
 	} else {
+		used, missing := usedSet(c, cv)
+		if len(missing) > 0 {
+			r.Blockers = append(r.Blockers, Blocker{Code: apperr.ContentSetsIncomplete, Params: map[string]any{"missing": missing}})
+		}
 		if seg != nil {
-			_, issues := content.Check(cv.Content, env)
+			_, issues := content.CheckSet(used, env)
 			var fields []BlockerField
 			for _, is := range issues {
-				if slices.Contains(c.Channels, channelOfField[is.Path]) {
+				if slices.Contains(c.Channels, channelOfPath(is.Path)) {
 					fields = append(fields, BlockerField{Path: is.Path, Code: is.Code, Params: is.Params})
 				}
 			}
@@ -146,11 +172,12 @@ func (s *Service) readiness(ctx context.Context, q Query, c Campaign, seg *Segme
 }
 
 var blockerMessages = map[string]string{
-	apperr.GenerationInProgress: "a generation is running for this campaign",
-	apperr.SegmentRequired:      "the campaign has no audience yet",
-	apperr.ContentRequired:      "the campaign has no content yet",
-	apperr.AudienceEmpty:        "nobody in the audience can be reached",
-	apperr.ContentInvalid:       "the content does not fit the audience of now",
+	apperr.GenerationInProgress:  "a generation is running for this campaign",
+	apperr.SegmentRequired:       "the campaign has no audience yet",
+	apperr.ContentRequired:       "the campaign has no content yet",
+	apperr.AudienceEmpty:         "nobody in the audience can be reached",
+	apperr.ContentInvalid:        "the content does not fit the audience of now",
+	apperr.ContentSetsIncomplete: "the content lacks a text set the campaign writes for",
 }
 
 func (b Blocker) err() error {
@@ -253,12 +280,27 @@ func approvalDigest(d Detail, footer string) (string, error) {
 		SegmentVersionID string   `json:"segment_version_id"`
 		ContentVersionID string   `json:"content_version_id"`
 		ContentDigest    string   `json:"content_digest"`
-	}{d.Brief, d.Channels, d.CTAURL, textx.NFC(footer), d.Segment.ID, d.Content.ID, content.Digest(d.Content.Content)})
+		// Languages beyond Turkish (D30); absent for a Turkish-only
+		// campaign, so its digest is the one it always had.
+		Languages []string `json:"content_languages,omitempty"`
+	}{d.Brief, d.Channels, d.CTAURL, textx.NFC(footer), d.Segment.ID, d.Content.ID, contentDigest(d), extraLanguages(d.ContentLanguages)})
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func contentDigest(d Detail) string {
+	used, _ := usedSet(d.Campaign, d.Content)
+	return content.DigestSet(used)
+}
+
+func extraLanguages(langs []string) []string {
+	if len(langs) <= 1 {
+		return nil
+	}
+	return langs
 }
 
 // Send starts an approved campaign in one transaction (D13, D24): approved

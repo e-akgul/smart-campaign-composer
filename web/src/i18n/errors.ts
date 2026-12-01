@@ -39,6 +39,7 @@ export const errorMessages: Record<string, string> = {
   CONTENT_INVALID: 'İçerik geçersiz.',
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
   CONTENT_REQUIRED: 'Önce içeriği üretin ya da kendiniz yazın.',
+  CONTENT_SETS_INCOMPLETE: 'İngilizce metin eksik: içeriği yeniden üretin ya da İngilizce sekmesini doldurun.',
   AUDIENCE_EMPTY: 'Ulaşılabilecek kimse yok: kitlede izni ve geçerli adresi olan kişi kalmadı.',
   CAMPAIGN_SCHEDULED: 'Kampanya planlanmış; değiştirmek için önce planı iptal edin.',
   SEND_AT_IN_PAST: 'Geçmiş bir an seçilemez; en az {min_seconds} sn sonrasını seçin.',
@@ -95,4 +96,14 @@ export function errorMessage(code: string, params?: Record<string, unknown>): st
 
 export function fieldMessage(code: string, params?: Record<string, unknown>): string {
   return fill(fieldMessages[code] ?? fieldMessages.SCHEMA_VIOLATION ?? '', params)
+}
+
+const setNames: Record<string, string> = { en: 'İngilizce', tr_b: 'Türkçe B', en_b: 'İngilizce B' }
+
+/** A field error with its text set named (D30): "/en/email_body" is the
+ * English set's body. */
+export function fieldMessageAt(path: string | undefined, code: string, params?: Record<string, unknown>): string {
+  const set = /^\/(en|tr_b|en_b)\//.exec(path ?? '')?.[1]
+  const msg = fieldMessage(code, params)
+  return set ? `${setNames[set]}: ${msg}` : msg
 }

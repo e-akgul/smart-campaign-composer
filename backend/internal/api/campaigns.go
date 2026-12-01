@@ -33,6 +33,8 @@ func campaignProperties() map[string]any {
 		"brief":    map[string]any{"type": "string"},
 		"channels": map[string]any{"type": "array", "minItems": 1, "maxItems": 2, "items": map[string]any{"type": "string", "enum": []any{"sms", "email"}}},
 		"cta_url":  map[string]any{"type": []any{"string", "null"}},
+		// D30: the languages the campaign writes for; Turkish is always one.
+		"content_languages": map[string]any{"type": "array", "maxItems": 2, "items": map[string]any{"type": "string", "enum": []any{"tr", "en"}}},
 	}
 }
 

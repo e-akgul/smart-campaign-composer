@@ -2,6 +2,8 @@ package campaign
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"scc/internal/apperr"
 	"scc/internal/content"
 	"scc/internal/ids"
+	"scc/internal/jsonx"
 	"scc/internal/llm"
 	"scc/internal/segment"
 	"scc/internal/textx"
@@ -33,16 +36,29 @@ const ContentMaxTokens = 64000
 // against the current brief and link whenever the campaign is read; the row
 // keeps the ones of its own time for audit.
 type ContentVersion struct {
-	ID        string            `json:"id"`
-	Seq       int               `json:"seq"`
-	Source    string            `json:"source"`
-	LLMCallID *string           `json:"-"`
-	Content   content.Content   `json:"content"`
-	Warnings  []content.Warning `json:"warnings"`
-	Lengths   ContentLengths    `json:"lengths"`
-	Digest    string            `json:"digest"`
-	LLM       *LLMInfo          `json:"llm,omitempty"`
-	CreatedAt time.Time         `json:"created_at"`
+	ID        string          `json:"id"`
+	Seq       int             `json:"seq"`
+	Source    string          `json:"source"`
+	LLMCallID *string         `json:"-"`
+	Content   content.Content `json:"content"`
+	// Variants are the other text sets (D30): "en" for English speakers.
+	Variants map[string]content.Content `json:"variants"`
+	Warnings []content.Warning          `json:"warnings"`
+	Lengths  ContentLengths             `json:"lengths"`
+	// VariantLengths are the worst-case lengths of the other sets.
+	VariantLengths map[string]ContentLengths `json:"variant_lengths,omitempty"`
+	Digest         string                    `json:"digest"`
+	LLM            *LLMInfo                  `json:"llm,omitempty"`
+	CreatedAt      time.Time                 `json:"created_at"`
+}
+
+// Set is every text set of the version, the Turkish one under "tr".
+func (v ContentVersion) Set() content.Set {
+	s := content.Set{content.SetTR: v.Content}
+	for k, c := range v.Variants {
+		s[k] = c
+	}
+	return s
 }
 
 // ContentLengths are the worst-case lengths of the three texts (Y4).
@@ -57,14 +73,20 @@ type ContentLengths struct {
 type ContentEnv struct {
 	SMSFooter string             `json:"sms_footer"`
 	Variables []content.Variable `json:"variables"`
-	Bounds    struct {
+	// VariablesByLanguage are the variables with each language's fallbacks
+	// (D30): the editor measures the English set with the English ones.
+	VariablesByLanguage map[string][]content.Variable `json:"variables_by_language"`
+	Bounds              struct {
 		SMS   content.Bounds `json:"sms"`
 		Email content.Bounds `json:"email"`
 	} `json:"bounds"`
 }
 
 func newContentEnv(env content.Env) *ContentEnv {
-	e := &ContentEnv{SMSFooter: env.Footer, Variables: content.Variables}
+	e := &ContentEnv{SMSFooter: env.Footer, Variables: content.Variables, VariablesByLanguage: map[string][]content.Variable{}}
+	for _, l := range content.Languages {
+		e.VariablesByLanguage[l] = content.VariablesFor(l)
+	}
 	e.Bounds.SMS, e.Bounds.Email = env.SMS, env.Email
 	return e
 }
@@ -138,22 +160,27 @@ func (s *Service) StartContent(ctx context.Context, id string, version int) (*Co
 // Run streams the content step to obs and stores a valid result with a CAS
 // on the version and the lease (D13). A failure saves nothing (R7d).
 func (j *ContentJob) Run(ctx context.Context, obs llm.Observer) (Detail, error) {
-	step := ContentStep(j.env, j.lease.brief, j.audience, j.lease.channels, obs)
+	keys := content.SetKeys(j.lease.languages, false)
+	step := ContentStep(j.env, j.lease.brief, j.audience, j.lease.channels, keys, obs)
 	res, err := j.s.runner.Run(ctx, step, j.s.recorder(j.id))
 	if err != nil {
 		j.Close()
 		return Detail{}, j.s.ran("content", llmError(err))
 	}
 	_ = j.s.ran("content", nil)
-	c, _ := res.Value.(content.Content)
+	set, ok := res.Value.(content.Set)
+	if !ok {
+		j.Close()
+		return Detail{}, fmt.Errorf("content step returned %T", res.Value)
+	}
 	callID := res.CallID
-	cv := ContentVersion{ID: ids.New(), Source: "llm", LLMCallID: &callID, Content: c}
+	cv := ContentVersion{ID: ids.New(), Source: "llm", LLMCallID: &callID, Content: set[content.SetTR], Variants: variantsOf(set)}
 	var d Detail
 	err = pgx.BeginFunc(ctx, j.s.db, func(tx pgx.Tx) error {
 		if _, err := editLeased(ctx, tx, j.id, j.version, j.token, []assign{setContentVersion(cv.ID)}); err != nil {
 			return err
 		}
-		warnings := content.Warnings(j.lease.brief, j.lease.cta, j.lease.channels, c)
+		warnings := content.WarningsSet(j.lease.brief, j.lease.cta, j.lease.channels, cv.Set())
 		if err := insertContentVersion(ctx, tx, j.id, &cv, warnings); err != nil {
 			return err
 		}
@@ -171,6 +198,18 @@ func (j *ContentJob) Run(ctx context.Context, obs llm.Observer) (Detail, error) 
 	return d, nil
 }
 
+// Fields are the flat answer fields of the sets the job asks for, in the
+// order the draft shows them (D30).
+func (j *ContentJob) Fields() []string {
+	var out []string
+	for _, key := range content.SetKeys(j.lease.languages, false) {
+		for _, f := range []string{content.FieldSMS, content.FieldSubject, content.FieldBody} {
+			out = append(out, content.FieldName(key, f))
+		}
+	}
+	return out
+}
+
 // Close releases the lease if the job still holds it; it is safe to call
 // more than once.
 func (j *ContentJob) Close() {
@@ -185,7 +224,26 @@ func (j *ContentJob) Close() {
 
 // PutContent stores texts written or edited by a person (R11) after the same
 // checks as LLM output, in the worst case of the current audience.
-func (s *Service) PutContent(ctx context.Context, id string, version int, in content.Content) (Detail, error) {
+// ContentInput is the body of PUT /content: the Turkish texts and, for a
+// campaign with more languages, the other sets (D30).
+type ContentInput struct {
+	content.Content
+	Variants map[string]content.Content `json:"variants"`
+}
+
+// variantsOf is a set without its Turkish texts: what the variants column
+// holds.
+func variantsOf(s content.Set) map[string]content.Content {
+	out := map[string]content.Content{}
+	for k, c := range s {
+		if k != content.SetTR {
+			out[k] = c
+		}
+	}
+	return out
+}
+
+func (s *Service) PutContent(ctx context.Context, id string, version int, in ContentInput) (Detail, error) {
 	if !ids.Valid(id) {
 		return Detail{}, notFound()
 	}
@@ -204,17 +262,28 @@ func (s *Service) PutContent(ctx context.Context, id string, version int, in con
 	if err != nil {
 		return Detail{}, err
 	}
-	canon, issues := content.Check(in, env)
+	// Only the sets the campaign writes for are taken (D30).
+	allowed := content.SetKeys(c.ContentLanguages, false)
+	set := content.Set{content.SetTR: in.Content}
+	for k, v := range in.Variants {
+		if !slices.Contains(allowed, k) || k == content.SetTR {
+			return Detail{}, apperr.New(apperr.ValidationFailed, "the campaign does not use this text set").WithFields([]apperr.Field{
+				{Path: "/variants/" + textx.Truncate(k, 10), Code: jsonx.CodeSchemaViolation, Params: map[string]any{"enum": allowed}}})
+		}
+		set[k] = v
+	}
+	canonSet, issues := content.CheckSet(set, env)
 	if len(issues) > 0 {
 		return Detail{}, apperr.New(apperr.ContentInvalid, "the content is invalid").WithFields(Fields(issues))
 	}
-	cv := ContentVersion{ID: ids.New(), Source: "human", Content: canon}
+	canon := canonSet[content.SetTR]
+	cv := ContentVersion{ID: ids.New(), Source: "human", Content: canon, Variants: variantsOf(canonSet)}
 	var d Detail
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := edit(ctx, tx, id, version, []assign{setContentVersion(cv.ID)}); err != nil {
 			return err
 		}
-		if err := insertContentVersion(ctx, tx, id, &cv, content.Warnings(c.Brief, c.CTAURL, c.Channels, canon)); err != nil {
+		if err := insertContentVersion(ctx, tx, id, &cv, content.WarningsSet(c.Brief, c.CTAURL, c.Channels, cv.Set())); err != nil {
 			return err
 		}
 		var err error
@@ -227,16 +296,20 @@ func (s *Service) PutContent(ctx context.Context, id string, version int, in con
 // Preview is the content rendered for one recipient and in the worst case
 // (R10f).
 type Preview struct {
-	WorstCase  Rendered    `json:"worst_case"`
-	Recipient  *Rendered   `json:"recipient"`
-	Recipients []Recipient `json:"recipients"`
+	WorstCase Rendered `json:"worst_case"`
+	// WorstCases are the other sets' worst cases (D30), by set key.
+	WorstCases map[string]Rendered `json:"worst_cases,omitempty"`
+	Recipient  *Rendered           `json:"recipient"`
+	Recipients []Recipient         `json:"recipients"`
 }
 
 // Rendered is what a recipient would get. SMS includes the footer; the
 // e-mail body includes the campaign link and the unsubscribe line, which
 // BodyLen does not count (R9e).
 type Rendered struct {
-	UserID       int64  `json:"user_id,omitempty"`
+	UserID int64 `json:"user_id,omitempty"`
+	// Variant is the text set the recipient gets (D30): "tr" or "en".
+	Variant      string `json:"variant"`
 	SMS          string `json:"sms"`
 	SMSLength    int    `json:"sms_length"`
 	EmailSubject string `json:"email_subject"`
@@ -289,7 +362,17 @@ func (s *Service) Preview(ctx context.Context, id string, userID int64) (Preview
 	if err != nil {
 		return p, err
 	}
-	p.WorstCase = s.render(c, cv.Content, smsWorst, emailWorst, sample, true, true)
+	p.WorstCase = s.render(c, cv.Content, content.SetTR, smsWorst, emailWorst, sample, true, true)
+	used, _ := usedSet(c, &cv)
+	for _, k := range used.Keys() {
+		if k == content.SetTR {
+			continue
+		}
+		if p.WorstCases == nil {
+			p.WorstCases = map[string]Rendered{}
+		}
+		p.WorstCases[k] = s.render(c, used[k], k, smsWorst, emailWorst, sample, true, true)
+	}
 	if p.Recipients, err = recipients(ctx, s.db, sv.Rule, c.Channels); err != nil {
 		return p, err
 	}
@@ -302,23 +385,37 @@ func (s *Service) Preview(ctx context.Context, id string, userID int64) (Preview
 		if err != nil {
 			return p, err
 		}
-		out := s.render(c, cv.Content, r.values, r.values, url, r.sms, r.email)
+		key := variantFor(c, &cv, r.language)
+		out := s.render(c, cv.Set()[key], key, r.values, r.values, url, r.sms, r.email)
 		out.UserID = userID
 		p.Recipient = &out
 	}
 	return p, nil
 }
 
-func (s *Service) render(c Campaign, tpl content.Content, smsValues, emailValues map[string]string, unsubscribe string, sms, email bool) Rendered {
-	var out Rendered
+// variantFor is the set a recipient of a language gets (D30): the English
+// one for an English speaker when the campaign writes for English and has
+// it; Turkish otherwise. dispatch.Enqueue makes the same choice in SQL.
+func variantFor(c Campaign, cv *ContentVersion, language string) string {
+	if language == "en" && contains(c.ContentLanguages, "en") {
+		if _, ok := cv.Variants[content.SetEN]; ok {
+			return content.SetEN
+		}
+	}
+	return content.SetTR
+}
+
+func (s *Service) render(c Campaign, tpl content.Content, key string, smsValues, emailValues map[string]string, unsubscribe string, sms, email bool) Rendered {
+	out := Rendered{Variant: key}
+	lang := content.LangOf(key)
 	if sms && contains(c.Channels, "sms") {
-		out.SMS = content.SMS(content.Render(tpl.SMSText, smsValues), s.messages.SMSFooter)
+		out.SMS = content.SMS(content.RenderLang(tpl.SMSText, smsValues, lang), s.messages.SMSFooter)
 		out.SMSLength = textx.Len(out.SMS)
 	}
 	if email && contains(c.Channels, "email") {
-		out.EmailSubject = content.Render(tpl.EmailSubject, emailValues)
-		body := content.Render(tpl.EmailBody, emailValues)
-		out.EmailBody = content.EmailBody(body, c.CTAURL, unsubscribe)
+		out.EmailSubject = content.RenderLang(tpl.EmailSubject, emailValues, lang)
+		body := content.RenderLang(tpl.EmailBody, emailValues, lang)
+		out.EmailBody = content.EmailBodyLang(body, c.CTAURL, unsubscribe, lang)
 		out.SubjectLen, out.BodyLen = textx.Len(out.EmailSubject), textx.Len(body)
 	}
 	return out
@@ -343,25 +440,37 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// ContentStep is the content.v1 step for a campaign: the prompt, the schema,
+// ContentStep is the content.v2 step for a campaign (D30: every set asked): the prompt, the schema,
 // the JSON envelope (the brief as data, the limits, the variables with their
 // longest values, the footer) and the validator every answer must pass.
 // Nothing about a recipient reaches the model (R30d).
-func ContentStep(env content.Env, brief, audience string, channels []string, obs llm.Observer) llm.Step {
+func ContentStep(env content.Env, brief, audience string, channels, sets []string, obs llm.Observer) llm.Step {
+	if len(sets) == 0 {
+		sets = []string{content.SetTR}
+	}
+	// The longest value a variable can take in any set: the audience's
+	// longest, or the longest fallback of the languages asked (D30).
 	vars := make([]envVariable, len(content.Variables))
 	for i, v := range content.Variables {
-		n := max(env.SMS[v.Name], env.Email[v.Name], textx.Len(v.Fallback))
+		n := max(env.SMS[v.Name], env.Email[v.Name])
+		for _, key := range sets {
+			for _, lv := range content.VariablesFor(content.LangOf(key)) {
+				if lv.Name == v.Name {
+					n = max(n, textx.Len(lv.Fallback))
+				}
+			}
+		}
 		vars[i] = envVariable{Name: v.Name, MaxLength: n}
 	}
 	return llm.Step{
 		Name:          "content",
-		PromptVersion: llm.PromptContentV1,
-		System:        llm.Prompt(llm.PromptContentV1),
-		Schema:        content.APISchema(),
+		PromptVersion: llm.PromptContentV2,
+		System:        llm.Prompt(llm.PromptContentV2),
+		Schema:        content.SetAPISchema(sets),
 		MaxTokens:     ContentMaxTokens,
 		Envelope: func(r *llm.Repair) (string, error) {
 			e := contentEnvelope{
-				Brief: brief, Audience: audience, Channels: channels, Variables: vars, SMSFooter: env.Footer,
+				Brief: brief, Audience: audience, Channels: channels, Sets: sets, Variables: vars, SMSFooter: env.Footer,
 				Limits: map[string]int{"sms_text": content.SMSLimit, "email_subject": content.SubjectLimit, "email_body": content.BodyLimit},
 			}
 			if r != nil {
@@ -370,11 +479,11 @@ func ContentStep(env content.Env, brief, audience string, channels []string, obs
 			return marshalEnvelope(e)
 		},
 		Validate: func(out string) llm.Verdict {
-			c, issues := content.Validate([]byte(out), env)
+			set, issues := content.ValidateSet([]byte(out), sets, env)
 			if len(issues) > 0 {
 				return llm.Verdict{Issues: issues}
 			}
-			return llm.Verdict{Value: c}
+			return llm.Verdict{Value: set}
 		},
 		Observer: obs,
 	}
@@ -384,6 +493,7 @@ type contentEnvelope struct {
 	Brief     string         `json:"brief"`
 	Audience  string         `json:"audience"`
 	Channels  []string       `json:"channels"`
+	Sets      []string       `json:"sets"`
 	Limits    map[string]int `json:"limits"`
 	Variables []envVariable  `json:"variables"`
 	SMSFooter string         `json:"sms_footer"`

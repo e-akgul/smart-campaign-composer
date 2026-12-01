@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { Preview } from '../api/types'
+import { languageLabels, setLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import ErrorBanner from './ErrorBanner.vue'
 
@@ -15,7 +16,17 @@ const selected = ref(0)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
 
-const shown = computed(() => (selected.value ? preview.value?.recipient : preview.value?.worst_case) ?? null)
+// The worst case of each set (D30): Turkish, and English when the campaign
+// writes it.
+const worstSet = ref('tr')
+const sets = computed(() => ['tr', ...Object.keys(preview.value?.worst_cases ?? {})])
+const shown = computed(
+  () =>
+    (selected.value
+      ? preview.value?.recipient
+      : worstSet.value === 'tr' ? preview.value?.worst_case : preview.value?.worst_cases?.[worstSet.value]) ?? null,
+)
+const langLabel = (v: string) => languageLabels[v.replace(/_b$/, '')] ?? v
 
 async function load(userId?: number) {
   loading.value = true
@@ -50,6 +61,20 @@ function choose(event: Event) {
         Önizle
       </button>
       <select
+        v-if="preview && !selected && sets.length > 1"
+        v-model="worstSet"
+        data-test="preview-set"
+        aria-label="Metin seti"
+      >
+        <option
+          v-for="k in sets"
+          :key="k"
+          :value="k"
+        >
+          {{ setLabels[k] ?? k }}
+        </option>
+      </select>
+      <select
         v-if="preview"
         :value="selected"
         data-test="preview-recipient"
@@ -69,6 +94,18 @@ function choose(event: Event) {
     </div>
     <ErrorBanner :error="error" />
     <template v-if="shown">
+      <p
+        v-if="shown.variant && shown.variant !== 'tr'"
+        class="variant"
+        data-test="preview-variant"
+      >
+        <template v-if="selected">
+          Bu alıcı {{ setLabels[shown.variant] ?? shown.variant }} metni alır (dili {{ langLabel(shown.variant) }}).
+        </template>
+        <template v-else>
+          {{ setLabels[shown.variant] ?? shown.variant }} metnin en kötü durumu.
+        </template>
+      </p>
       <h4>SMS ({{ shown.sms_length }} / 160 karakter)</h4>
       <p
         class="text"
@@ -95,6 +132,12 @@ function choose(event: Event) {
 </template>
 
 <style scoped>
+.variant {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--accent);
+  font-weight: 600;
+}
 .preview {
   display: grid;
   gap: 0.5rem;

@@ -44,6 +44,10 @@ type Campaign struct {
 	// kept after the start (the delay is SendStartedAt - SendAt) and when a
 	// plan could not start (Failure); nil when never planned or cancelled.
 	Schedule *SendPlan `json:"schedule"`
+	// ContentLanguages are the languages the campaign writes for (D30,
+	// R54): Turkish always, English on request; a recipient gets the set
+	// of their language.
+	ContentLanguages []string `json:"content_languages"`
 }
 
 // SendPlan is a planned send (D28).
@@ -66,7 +70,7 @@ const campaignColumns = `id::text, brief, channels, cta_url, status, version, se
 	content_version_id::text, approved_version, approved_at, approved_channels, approved_sms_footer, approved_by,
 	approval_note, accepted_warnings, gen_lease_until, send_started_at, completed_at,
 	created_at, updated_at, coalesce(gen_lease_until > clock.app_now(), false),
-	send_at, schedule_estimate, schedule_failure`
+	send_at, schedule_estimate, schedule_failure, content_languages`
 
 func scanCampaign(row pgx.Row) (Campaign, error) {
 	var (
@@ -80,7 +84,7 @@ func scanCampaign(row pgx.Row) (Campaign, error) {
 	err := row.Scan(&c.ID, &c.Brief, &c.Channels, &c.CTAURL, &status, &c.Version, &c.SegmentVersionID,
 		&c.ContentVersionID, &c.ApprovedVersion, &c.ApprovedAt, &c.ApprovedChannels, &c.ApprovedFooter, &c.ApprovedBy,
 		&c.ApprovalNote, &accepted, &c.GenLeaseUntil, &c.SendStartedAt, &c.CompletedAt,
-		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress, &sendAt, &estimate, &failure)
+		&c.CreatedAt, &c.UpdatedAt, &c.GenInProgress, &sendAt, &estimate, &failure, &c.ContentLanguages)
 	c.Status = Status(status)
 	if err == nil && accepted != nil {
 		err = json.Unmarshal(accepted, &c.AcceptedWarnings)
@@ -97,10 +101,13 @@ func scanCampaign(row pgx.Row) (Campaign, error) {
 func notFound() error { return apperr.New(apperr.NotFound, "campaign not found") }
 
 // insert creates a draft campaign at version 1 ("[*] → draft").
-func insert(ctx context.Context, tx pgx.Tx, id, brief string, channels []string, cta *string) (Campaign, error) {
+func insert(ctx context.Context, tx pgx.Tx, id, brief string, channels []string, cta *string, languages []string) (Campaign, error) {
+	if languages == nil {
+		languages = []string{"tr"}
+	}
 	c, err := scanCampaign(tx.QueryRow(ctx,
-		`INSERT INTO campaigns (id, brief, channels, cta_url, status, version) VALUES ($1, $2, $3, $4, $5, 1)
-		 RETURNING `+campaignColumns, id, brief, channels, cta, string(Draft)))
+		`INSERT INTO campaigns (id, brief, channels, cta_url, status, version, content_languages) VALUES ($1, $2, $3, $4, $5, 1, $6)
+		 RETURNING `+campaignColumns, id, brief, channels, cta, string(Draft), languages))
 	if err != nil {
 		return Campaign{}, fmt.Errorf("insert campaign: %w", err)
 	}
@@ -128,6 +135,7 @@ type assign struct {
 func setBrief(v string) assign           { return assign{"brief", v} }
 func setChannels(v []string) assign      { return assign{"channels", v} }
 func setCTAURL(v *string) assign         { return assign{"cta_url", v} }
+func setLanguages(v []string) assign     { return assign{"content_languages", v} }
 func setSegmentVersion(id string) assign { return assign{"segment_version_id", id} }
 func setContentVersion(id string) assign { return assign{"content_version_id", id} }
 
@@ -190,6 +198,7 @@ type lease struct {
 	channels         []string
 	cta              *string
 	segmentVersionID *string
+	languages        []string
 }
 
 // acquireLease takes the generation lease (R33d) at the version the client
@@ -200,8 +209,8 @@ func acquireLease(ctx context.Context, q Query, id string, version int, token st
 		SET gen_lease_token = $3, gen_lease_until = clock.app_now() + make_interval(secs => $4)
 		WHERE id = $1 AND version = $2 AND status = ANY($5::text[])
 		  AND (gen_lease_until IS NULL OR gen_lease_until <= clock.app_now())
-		RETURNING brief, channels, cta_url, segment_version_id::text`, id, version, token, LeaseDuration, fromStates(Edit)).
-		Scan(&l.brief, &l.channels, &l.cta, &l.segmentVersionID)
+		RETURNING brief, channels, cta_url, segment_version_id::text, content_languages`, id, version, token, LeaseDuration, fromStates(Edit)).
+		Scan(&l.brief, &l.channels, &l.cta, &l.segmentVersionID, &l.languages)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := diagnose(ctx, q, id, version, Edit); err != nil {
 			return lease{}, err

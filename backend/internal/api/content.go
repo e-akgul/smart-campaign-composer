@@ -12,28 +12,38 @@ import (
 
 	"scc/internal/apperr"
 	"scc/internal/campaign"
-	"scc/internal/content"
 	"scc/internal/httpx"
 	"scc/internal/jsonx"
 	"scc/internal/llm"
 )
 
-var contentSchema = mustSchema(map[string]any{
-	"type": "object", "additionalProperties": false,
-	"required": []any{"sms_text", "email_subject", "email_body"},
-	"properties": map[string]any{
-		"sms_text":      map[string]any{"type": "string"},
-		"email_subject": map[string]any{"type": "string"},
-		"email_body":    map[string]any{"type": "string"},
-	},
-})
+// textsSchema is one text set: the three texts, all required.
+func textsSchema() map[string]any {
+	return map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []any{"sms_text", "email_subject", "email_body"},
+		"properties": map[string]any{
+			"sms_text":      map[string]any{"type": "string"},
+			"email_subject": map[string]any{"type": "string"},
+			"email_body":    map[string]any{"type": "string"},
+		},
+	}
+}
+
+// contentSchema: the Turkish texts and, for a campaign with more sets, the
+// others under "variants" (D30); the service refuses a set the campaign
+// does not use.
+var contentSchema = mustSchema(func() map[string]any {
+	s := textsSchema()
+	s["properties"].(map[string]any)["variants"] = map[string]any{
+		"type": "object", "maxProperties": 3, "additionalProperties": textsSchema(),
+	}
+	return s
+}())
 
 // writeTimeout bounds one write to the browser, below the stream's idle
 // limit: a stuck browser must not look like a stalled model.
 const writeTimeout = 10 * time.Second
-
-// contentFields are the fields the draft shows as they stream.
-var contentFields = []string{"sms_text", "email_subject", "email_body"}
 
 type sseEvent struct {
 	name string
@@ -45,10 +55,13 @@ type sseEvent struct {
 type streamObserver struct {
 	events  chan<- sseEvent
 	parsers map[int]*jsonx.FieldStream
+	// fields are the flat answer fields the draft shows as they stream:
+	// every text of every set the campaign asks for (D30).
+	fields []string
 }
 
 func (o *streamObserver) Call(n int, kind string, wait time.Duration) {
-	o.parsers[n] = jsonx.NewFieldStream(contentFields...)
+	o.parsers[n] = jsonx.NewFieldStream(o.fields...)
 	o.events <- sseEvent{"attempt", map[string]any{"n": n, "kind": kind, "wait_ms": wait.Milliseconds()}}
 }
 
@@ -153,7 +166,7 @@ func (a *API) generateContent(w http.ResponseWriter, r *http.Request) {
 				done <- outcome{err: apperr.New(apperr.Internal, "internal error")}
 			}
 		}()
-		d, err := job.Run(ctx, &streamObserver{events: events, parsers: map[int]*jsonx.FieldStream{}})
+		d, err := job.Run(ctx, &streamObserver{events: events, parsers: map[int]*jsonx.FieldStream{}, fields: job.Fields()})
 		done <- outcome{d, err}
 	}()
 
@@ -209,7 +222,7 @@ func (a *API) putContent(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	var in content.Content
+	var in campaign.ContentInput
 	if err := decodeBody(body, contentSchema, &in); err != nil {
 		a.fail(w, r, err)
 		return

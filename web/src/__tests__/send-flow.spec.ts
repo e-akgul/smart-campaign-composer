@@ -276,7 +276,7 @@ describe('sending', () => {
       expect(b.attributes('disabled'), b.text()).toBeDefined()
     }
     const boxes = w.findAll('input[type="checkbox"]')
-    expect(boxes.length).toBe(2)
+    expect(boxes.length).toBe(3) // two channels and the English option (D30)
     for (const c of boxes) {
       expect(c.attributes('disabled')).toBeDefined()
     }

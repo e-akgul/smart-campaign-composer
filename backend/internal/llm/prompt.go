@@ -12,6 +12,8 @@ import (
 const (
 	PromptSegmentV1 = "segment.v1"
 	PromptContentV1 = "content.v1"
+	// PromptContentV2 writes every text set a campaign asks for (D30).
+	PromptContentV2 = "content.v2"
 )
 
 //go:embed prompts/*.txt

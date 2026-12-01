@@ -26,18 +26,24 @@ type Rendered struct {
 // the SMS with its footer, the subject, and the body without the two system
 // lines.
 func Message(channel string, tpl Content, values map[string]string, footer string, cta *string, unsubscribeURL string) (Rendered, error) {
+	return MessageLang(channel, tpl, values, footer, cta, unsubscribeURL, "tr")
+}
+
+// MessageLang is Message for a recipient of a language (R54): its fallbacks
+// and system lines.
+func MessageLang(channel string, tpl Content, values map[string]string, footer string, cta *string, unsubscribeURL, lang string) (Rendered, error) {
 	fallbacks := map[string]string{}
 	for _, try := range []map[string]string{values, fallbacks} {
 		if channel == "sms" {
-			text := SMS(Render(tpl.SMSText, try), footer)
+			text := SMS(RenderLang(tpl.SMSText, try, lang), footer)
 			if textx.Len(text) <= SMSLimit {
 				return Rendered{Text: text}, nil
 			}
 			continue
 		}
-		subject, body := Render(tpl.EmailSubject, try), Render(tpl.EmailBody, try)
+		subject, body := RenderLang(tpl.EmailSubject, try, lang), RenderLang(tpl.EmailBody, try, lang)
 		if textx.Len(subject) <= SubjectLimit && textx.Len(body) <= BodyLimit {
-			return Rendered{Subject: subject, Body: EmailBody(body, cta, unsubscribeURL)}, nil
+			return Rendered{Subject: subject, Body: EmailBodyLang(body, cta, unsubscribeURL, lang)}, nil
 		}
 	}
 	return Rendered{}, ErrRenderLimit

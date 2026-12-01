@@ -109,6 +109,7 @@ func recipients(ctx context.Context, q Query, r segment.Rule, channels []string)
 type recipientRow struct {
 	values     map[string]string
 	sms, email bool
+	language   string
 }
 
 // recipient reads one person of the audience; anyone else is not found.
@@ -121,13 +122,13 @@ func recipient(ctx context.Context, q Query, r segment.Rule, c Campaign, userID 
 	where := segment.Where(b, r, asOf)
 	uid := b.Arg(userID)
 	var (
-		first, last, city string
-		sms, email        bool
+		first, last, city, lang string
+		sms, email              bool
 	)
 	err = q.QueryRow(ctx, `SELECT u.first_name, u.last_name, coalesce(ct.display, ''),
-		(`+smsChannel.Reachable()+`), (`+emailChannel.Reachable()+`)
+		(`+smsChannel.Reachable()+`), (`+emailChannel.Reachable()+`), u.language
 		FROM users u LEFT JOIN cities ct ON ct.code = u.city_code
-		WHERE u.id = `+uid+` AND `+where, b.Args()...).Scan(&first, &last, &city, &sms, &email)
+		WHERE u.id = `+uid+` AND `+where, b.Args()...).Scan(&first, &last, &city, &sms, &email, &lang)
 	notInAudience := apperr.New(apperr.NotFound, "the recipient is not in the campaign's audience")
 	if errors.Is(err, pgx.ErrNoRows) {
 		return recipientRow{}, notInAudience
@@ -136,9 +137,10 @@ func recipient(ctx context.Context, q Query, r segment.Rule, c Campaign, userID 
 		return recipientRow{}, fmt.Errorf("preview recipient: %w", err)
 	}
 	row := recipientRow{
-		values: map[string]string{"first_name": first, "last_name": last, "city": city},
-		sms:    sms && contains(c.Channels, "sms"),
-		email:  email && contains(c.Channels, "email"),
+		values:   map[string]string{"first_name": first, "last_name": last, "city": city},
+		language: lang,
+		sms:      sms && contains(c.Channels, "sms"),
+		email:    email && contains(c.Channels, "email"),
 	}
 	if !row.sms && !row.email {
 		return recipientRow{}, notInAudience
@@ -149,13 +151,17 @@ func recipient(ctx context.Context, q Query, r segment.Rule, c Campaign, userID 
 // insertContentVersion appends a version; the caller's edit holds the row
 // lock, so seq cannot collide. warnings are the ones of this moment (audit).
 func insertContentVersion(ctx context.Context, tx pgx.Tx, campaignID string, v *ContentVersion, warnings []content.Warning) error {
-	v.Digest = content.Digest(v.Content)
+	v.Digest = content.DigestSet(v.Set())
+	variants := v.Variants
+	if variants == nil {
+		variants = map[string]content.Content{}
+	}
 	err := tx.QueryRow(ctx,
-		`INSERT INTO content_versions (id, campaign_id, seq, sms_text, email_subject, email_body, source, llm_call_id, warnings, digest)
-		 SELECT $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5, $6, $7, $8, $9 FROM content_versions WHERE campaign_id = $2
+		`INSERT INTO content_versions (id, campaign_id, seq, sms_text, email_subject, email_body, source, llm_call_id, warnings, digest, variants)
+		 SELECT $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10 FROM content_versions WHERE campaign_id = $2
 		 RETURNING seq, created_at`,
 		v.ID, campaignID, v.Content.SMSText, v.Content.EmailSubject, v.Content.EmailBody, v.Source, v.LLMCallID,
-		warnings, v.Digest).Scan(&v.Seq, &v.CreatedAt)
+		warnings, v.Digest, variants).Scan(&v.Seq, &v.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert content version: %w", err)
 	}
@@ -171,11 +177,11 @@ func getContentVersion(ctx context.Context, q Query, id string) (ContentVersion,
 	)
 	err := q.QueryRow(ctx,
 		`SELECT cv.id::text, cv.seq, cv.source, cv.llm_call_id::text, cv.sms_text, cv.email_subject, cv.email_body,
-		        cv.digest, cv.created_at, lc.attempt, lc.provider, lc.model, lc.served_model, lc.fallback_used
+		        cv.digest, cv.created_at, lc.attempt, lc.provider, lc.model, lc.served_model, lc.fallback_used, cv.variants
 		 FROM content_versions cv LEFT JOIN llm_calls lc ON lc.id = cv.llm_call_id
 		 WHERE cv.id = $1`, id).
 		Scan(&v.ID, &v.Seq, &v.Source, &v.LLMCallID, &v.Content.SMSText, &v.Content.EmailSubject, &v.Content.EmailBody,
-			&v.Digest, &v.CreatedAt, &attempt, &provider, &model, &servedModel, &fallbackUsed)
+			&v.Digest, &v.CreatedAt, &attempt, &provider, &model, &servedModel, &fallbackUsed, &v.Variants)
 	if err != nil {
 		return ContentVersion{}, fmt.Errorf("read content version: %w", err)
 	}

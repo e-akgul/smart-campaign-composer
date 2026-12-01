@@ -135,10 +135,27 @@ export function hintChannels(hint: Rule['channel_hint']): ChannelName[] | null {
 
 export const fieldLabels: Record<string, string> = { sms_text: 'SMS', email_subject: 'Konu', email_body: 'Gövde' }
 
+/** Text sets by key (D30): the tab names. */
+export const setLabels: Record<string, string> = { tr: 'Türkçe', en: 'İngilizce', tr_b: 'Türkçe B', en_b: 'İngilizce B' }
+
+/** The sets a campaign writes, in tab order (content.SetKeys). */
+export function setKeys(languages: string[] | undefined): string[] {
+  const langs = languages ?? ['tr']
+  return ['tr', 'en'].filter((l) => l === 'tr' || langs.includes(l))
+}
+
+// "en/sms_text" names the English set's SMS; a Turkish field has no prefix.
+function whereOf(p: Record<string, unknown>): string {
+  const raw = String(p.field ?? p.channel ?? '')
+  const [set, name] = raw.includes('/') ? raw.split('/') : ['', raw]
+  const label = fieldLabels[name ?? ''] ?? channelLabels[name ?? ''] ?? ''
+  return set ? `${setLabels[set] ?? set} ${label}` : label
+}
+
 /** Turkish text of a content warning (R12, R9e); values stay as written. */
 export function contentWarningText(w: Warning): string {
   const p = w.params ?? {}
-  const where = fieldLabels[String(p.field)] ?? channelLabels[String(p.channel)] ?? ''
+  const where = whereOf(p)
   const value = String(p.value ?? '')
   switch (w.code) {
     case 'PERCENT_NOT_IN_BRIEF':

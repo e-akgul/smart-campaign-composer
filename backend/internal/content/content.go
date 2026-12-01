@@ -56,6 +56,16 @@ type Env struct {
 	Footer string
 	SMS    Bounds
 	Email  Bounds
+	// Lang picks the fallbacks the worst case measures (R54); empty is
+	// Turkish.
+	Lang string
+}
+
+func (e Env) lang() string {
+	if e.Lang == "" {
+		return "tr"
+	}
+	return e.Lang
 }
 
 // Validate checks an LLM answer: raw bytes, the schema, then Check. Nothing
@@ -151,11 +161,11 @@ func FieldLength(field, text string, env Env) int {
 	t, _ := canonical(normalize(field, text))
 	switch field {
 	case FieldSMS:
-		return SMSWorstCase(t, env.SMS, env.Footer)
+		return SMSWorstCaseLang(t, env.SMS, env.Footer, env.lang())
 	case FieldSubject:
-		return WorstCase(t, env.Email)
+		return WorstCaseLang(t, env.Email, env.lang())
 	}
-	return max(WorstCase(t, env.Email), textx.Len(t))
+	return max(WorstCaseLang(t, env.Email, env.lang()), textx.Len(t))
 }
 
 // Lengths are the worst-case lengths of the three texts (FieldLength).

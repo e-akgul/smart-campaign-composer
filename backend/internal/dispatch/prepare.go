@@ -72,7 +72,11 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 	rows, err := db.Query(ctx, `SELECT m.id::text,
 		CASE m.channel WHEN 'sms' THEN `+sms.Consent+` IS TRUE ELSE `+email.Consent+` IS TRUE END,
 		CASE m.channel WHEN 'sms' THEN `+sms.Address+` ELSE `+email.Address+` END,
-		m.vars, cv.sms_text, cv.email_subject, cv.email_body, c.approved_sms_footer, c.cta_url
+		m.vars,
+		CASE WHEN m.variant = 'tr' THEN cv.sms_text ELSE cv.variants -> m.variant ->> 'sms_text' END,
+		CASE WHEN m.variant = 'tr' THEN cv.email_subject ELSE cv.variants -> m.variant ->> 'email_subject' END,
+		CASE WHEN m.variant = 'tr' THEN cv.email_body ELSE cv.variants -> m.variant ->> 'email_body' END,
+		c.approved_sms_footer, c.cta_url, m.variant
 		FROM messages m JOIN users u ON u.id = m.user_id JOIN campaigns c ON c.id = m.campaign_id
 		JOIN content_versions cv ON cv.id = m.content_version_id
 		WHERE m.id = ANY($1::uuid[]) AND m.lease_token = $2::uuid AND m.status = 'in_flight'`, ids, token)
@@ -84,8 +88,14 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 		address *string
 		vars    map[string]string
 		tpl     content.Content
+		// missing: the message's set is not in the version (D30); the
+		// database refuses incomplete sets and Enqueue picks only sets that
+		// exist, so this does not happen; if it did, the message fails
+		// rather than going out in another language.
+		missing bool
 		footer  *string
 		cta     *string
+		variant string
 	}
 	infos := map[string]info{}
 	for rows.Next() {
@@ -93,10 +103,16 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 			id string
 			i  info
 		)
-		if err := rows.Scan(&id, &i.consent, &i.address, &i.vars, &i.tpl.SMSText, &i.tpl.EmailSubject, &i.tpl.EmailBody,
-			&i.footer, &i.cta); err != nil {
+		var sms, subject, body *string
+		if err := rows.Scan(&id, &i.consent, &i.address, &i.vars, &sms, &subject, &body,
+			&i.footer, &i.cta, &i.variant); err != nil {
 			rows.Close()
 			return nil, nil, nil, fmt.Errorf("prepare: %w", err)
+		}
+		if sms == nil || subject == nil || body == nil {
+			i.missing = true
+		} else {
+			i.tpl = content.Content{SMSText: *sms, EmailSubject: *subject, EmailBody: *body}
 		}
 		infos[id] = i
 	}
@@ -136,6 +152,10 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 			continue
 		}
 		rendered := m.Rendered
+		if rendered == nil && i.missing {
+			limitIDs = append(limitIDs, m.ID)
+			continue
+		}
 		if rendered == nil {
 			footer := ""
 			if i.footer != nil {
@@ -145,7 +165,8 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 			if m.Channel == "email" {
 				unsubscribe = content.UnsubscribeURL(rc.PublicBaseURL, rc.UnsubscribeKey, m.ID)
 			}
-			r, err := content.Message(m.Channel, i.tpl, i.vars, footer, i.cta, unsubscribe)
+			// The message's own set and language (D30).
+			r, err := content.MessageLang(m.Channel, i.tpl, i.vars, footer, i.cta, unsubscribe, content.LangOf(i.variant))
 			if errors.Is(err, content.ErrRenderLimit) {
 				limitIDs = append(limitIDs, m.ID)
 				continue

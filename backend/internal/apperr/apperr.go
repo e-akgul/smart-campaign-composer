@@ -108,6 +108,9 @@ const (
 	ContentInvalid  = "CONTENT_INVALID"
 	SegmentRequired = "SEGMENT_REQUIRED"
 	ContentRequired = "CONTENT_REQUIRED"
+	// ContentSetsIncomplete: the campaign writes for a language whose text
+	// set the content does not have yet (D30).
+	ContentSetsIncomplete = "CONTENT_SETS_INCOMPLETE"
 )
 
 // Approval and send codes (R4e, R13).
@@ -169,6 +172,8 @@ var statuses = map[string]int{
 	ContentInvalid:  http.StatusUnprocessableEntity,
 	SegmentRequired: http.StatusConflict,
 	ContentRequired: http.StatusConflict,
+
+	ContentSetsIncomplete: http.StatusConflict,
 }
 
 // FieldCodes are the codes that appear in Error.Fields (from jsonx and the

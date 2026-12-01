@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ContentEnv, ContentTexts, ContentVersion } from '../api/types'
+import { setLabels } from '../i18n/tr'
 import { useCampaignStore } from '../stores/campaign'
 import { fieldLength, normalizeText, smsInfo } from '../text/count'
 import ErrorBanner from './ErrorBanner.vue'
@@ -13,34 +14,74 @@ import LiveDraft from './LiveDraft.vue'
 // like the server: the text as it is stored, the audience's longest values
 // and the SMS footer included, the body at least as written (Y4, shared
 // vectors); the server checks again on save.
-const props = withDefaults(defineProps<{ saved: ContentVersion | null; env: ContentEnv | null; disabled?: boolean }>(), {
-  disabled: false,
-})
+const props = withDefaults(
+  defineProps<{ saved: ContentVersion | null; env: ContentEnv | null; disabled?: boolean; keys?: string[]; missing?: string[] }>(),
+  { disabled: false, keys: () => ['tr'], missing: () => [] },
+)
 const store = useCampaignStore()
 
-const empty: ContentTexts = { sms_text: '', email_subject: '', email_body: '' }
-const start = props.saved?.content ?? empty
-const draft = ref<ContentTexts>({ ...start })
+// One draft per text set (D30): the Turkish one and, for a campaign that
+// also writes in English, the English one, each in its own tab.
+const empty = (): ContentTexts => ({ sms_text: '', email_subject: '', email_body: '' })
+const startOf = (k: string): ContentTexts => ({ ...((k === 'tr' ? props.saved?.content : props.saved?.variants?.[k]) ?? empty()) })
+const starts: Record<string, ContentTexts> = Object.fromEntries(props.keys.map((k) => [k, startOf(k)]))
+const drafts = ref<Record<string, ContentTexts>>(Object.fromEntries(props.keys.map((k) => [k, startOf(k)])))
+const active = ref(props.keys[0] ?? 'tr')
+const draft = computed(() => drafts.value[active.value] ?? drafts.value.tr ?? empty())
 const saving = ref(false)
 const error = ref<ApiError | null>(null)
 
-const vars = computed(() => props.env?.variables ?? [])
+const langOf = (k: string) => k.replace(/_b$/, '')
+const varsOf = (k: string) => props.env?.variables_by_language?.[langOf(k)] ?? props.env?.variables ?? []
+const vars = computed(() => varsOf(active.value))
+// The fallback of the open set's language (D30).
+const firstNameFallback = computed(() => vars.value.find((v) => v.name === 'first_name')?.fallback ?? '')
 const footer = computed(() => props.env?.sms_footer ?? '')
-const smsLen = computed(() => fieldLength('sms_text', draft.value.sms_text, props.env?.bounds.sms ?? {}, footer.value, vars.value))
-const subjectLen = computed(() => fieldLength('email_subject', draft.value.email_subject, props.env?.bounds.email ?? {}, '', vars.value))
-const bodyLen = computed(() => fieldLength('email_body', draft.value.email_body, props.env?.bounds.email ?? {}, '', vars.value))
+function lengthsOf(k: string) {
+  const t = drafts.value[k] ?? empty()
+  const v = varsOf(k)
+  return {
+    sms: fieldLength('sms_text', t.sms_text, props.env?.bounds.sms ?? {}, footer.value, v),
+    subject: fieldLength('email_subject', t.email_subject, props.env?.bounds.email ?? {}, '', v),
+    body: fieldLength('email_body', t.email_body, props.env?.bounds.email ?? {}, '', v),
+  }
+}
+const overOf = (k: string) => {
+  const l = lengthsOf(k)
+  return l.sms > 160 || l.subject > 80 || l.body > 5000
+}
+const changedOf = (k: string) => {
+  const a = drafts.value[k] ?? empty()
+  const b = starts[k] ?? empty()
+  return a.sms_text !== b.sms_text || a.email_subject !== b.email_subject || a.email_body !== b.email_body
+}
+const smsLen = computed(() => lengthsOf(active.value).sms)
+const subjectLen = computed(() => lengthsOf(active.value).subject)
+const bodyLen = computed(() => lengthsOf(active.value).body)
 // R8e: the parts of the SMS as it goes out, the footer on its own line.
 const sms = computed(() => {
   const text = normalizeText('sms_text', draft.value.sms_text)
   return smsInfo(footer.value === '' ? text : `${text}\n${footer.value}`)
 })
-const over = computed(() => smsLen.value > 160 || subjectLen.value > 80 || bodyLen.value > 5000)
-const changed = computed(
-  () =>
-    draft.value.sms_text !== start.sms_text ||
-    draft.value.email_subject !== start.email_subject ||
-    draft.value.email_body !== start.email_body,
+const over = computed(() => props.keys.some(overOf))
+const changed = computed(() => props.keys.some(changedOf))
+// A set the campaign writes for may still be empty (written by hand later):
+// saving waits until every set has its three texts.
+const incomplete = computed(() =>
+  props.keys.length > 1 && props.keys.some((k) => {
+    const t = drafts.value[k] ?? empty()
+    return t.sms_text === '' && t.email_subject === '' && t.email_body === ''
+  }),
 )
+function tabLabel(k: string): string {
+  let s = setLabels[k] ?? k
+  if (changedOf(k)) s += ' •'
+  if (props.missing.includes(k) && !changedOf(k)) s += ' · eksik'
+  return s
+}
+function undo() {
+  drafts.value = Object.fromEntries(props.keys.map((k) => [k, { ...(starts[k] ?? empty()) }]))
+}
 
 // R8d: what is left of each limit, or by how much it is exceeded.
 function remaining(length: number, limit: number): string {
@@ -99,7 +140,13 @@ onBeforeUnmount(() => {
 async function save() {
   saving.value = true
   try {
-    await store.putContent(draft.value)
+    const tr = drafts.value.tr ?? empty()
+    const others = props.keys.filter((k) => k !== 'tr')
+    await store.putContent(
+      others.length
+        ? { ...tr, variants: Object.fromEntries(others.map((k) => [k, drafts.value[k] ?? empty()])) }
+        : tr,
+    )
     error.value = null
   } catch (e) {
     error.value = toApiError(e)
@@ -115,6 +162,26 @@ async function save() {
     data-test="content-editor"
     @submit.prevent="save"
   >
+    <div
+      v-if="keys.length > 1"
+      class="tabs"
+      role="tablist"
+      aria-label="Metin setleri"
+    >
+      <button
+        v-for="k in keys"
+        :key="k"
+        type="button"
+        role="tab"
+        class="tab"
+        :class="{ on: active === k, bad: overOf(k) }"
+        :aria-selected="active === k ? 'true' : 'false'"
+        :data-test="`set-tab-${k}`"
+        @click="active = k"
+      >
+        {{ tabLabel(k) }}
+      </button>
+    </div>
     <div class="fields">
       <label class="field">
         <span class="head">
@@ -209,14 +276,14 @@ async function save() {
         </button>
       </div>
       <p class="note">
-        Sayaçlar kitledeki en uzun adla hesaplar; metin herkes için sınırın içinde kalır. Adı olmayan alıcıya "Değerli Müşterimiz" gibi bir yedek yazılır.
+        Sayaçlar kitledeki en uzun adla hesaplar; metin herkes için sınırın içinde kalır. Adı olmayan alıcıya "{{ firstNameFallback }}" yazılır.
       </p>
       <ErrorBanner :error="error" />
       <div class="buttons">
         <button
           type="submit"
           class="primary"
-          :disabled="disabled || saving || !changed || over"
+          :disabled="disabled || saving || !changed || over || incomplete"
           data-test="save-content"
         >
           Değişiklikleri kaydet
@@ -226,7 +293,7 @@ async function save() {
           type="button"
           class="quiet"
           data-test="undo-content"
-          @click="draft = { ...start }"
+          @click="undo"
         >
           Geri al
         </button>
@@ -241,6 +308,27 @@ async function save() {
 </template>
 
 <style scoped>
+.tabs {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.3rem;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 0.45rem 0.8rem;
+  color: var(--muted);
+}
+.tab.on {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+.tab.bad {
+  color: var(--bad);
+}
 .editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
