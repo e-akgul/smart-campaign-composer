@@ -531,7 +531,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | D18 sandbox kapalı kalır; imaj taraması | D18 revizyonu |
 | Mac uykusundaki saat sıçraması düzeltilmeyecek, yalnızca gözlem | Bu kayıt |
 
-**Kanıtlar** (kapanış kodu: bu kaydı ekleyen commit; aksi yazılmadıkça)
+**Kanıtlar** (kapanış kodu `db1edd7`; aksi yazılmadıkça)
 
 | Kanıt | Sonuç |
 |---|---|
@@ -554,7 +554,7 @@ Bu kayıt Faz 3 kapanışında geriye dönük yazıldı; `faz-2` tag'i de o sır
 | Commit mesajları | Faz 5'in 14 commit'inde ASCII dışı karakter 0 (R41) |
 | Git geçmişinde env dosyası | yalnızca `.env.example` (R51b) |
 | Bağımsız denetim | requirements-auditor: fazın R kimlikleri alt madde düzeyinde (aşağıdaki tablo). code-reviewer: her kilometre taşında, denetim düzeltmelerinde (0 kritik, 0 yüksek, 7 orta, 10 düşük) ve kapanışta fazın 178 kod dosyasında (0 kritik, 0 yüksek, 3 orta, 3 düşük; ortalar düzeltildi) |
-| `scripts/clean-clone-check.sh` | kayıt commit'inden sonra koşar; sonuç tag'lenen commit'te |
+| `scripts/clean-clone-check.sh` (arm64, `db1edd7`) | exit 0, 144 sn: `.env`'siz up, smoke 13/13 (6/6 healthy, migrate-seed 0, postgres'in host portu yok, root süreç yok), ikinci up'ta seed yeniden yüklenmedi, klonda `make test`: 30 Go paketi ve 210 web testi (R42a, R42d, R49c) |
 
 **Durum güncellemesi**
 
