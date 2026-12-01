@@ -137,6 +137,14 @@ onBeforeUnmount(() => {
   store.contentDirty = false
 })
 
+// A conflict: the campaign changed meanwhile (the brief in another tab).
+// Reading it again keeps the text being written; the next save goes with the
+// new version (Faz 5 review #2).
+async function reloadCampaign() {
+  error.value = null
+  await store.refresh()
+}
+
 async function save() {
   saving.value = true
   try {
@@ -278,7 +286,11 @@ async function save() {
       <p class="note">
         Sayaçlar kitledeki en uzun adla hesaplar; metin herkes için sınırın içinde kalır. Adı olmayan alıcıya "{{ firstNameFallback }}" yazılır.
       </p>
-      <ErrorBanner :error="error" />
+      <ErrorBanner
+        :error="error"
+        :reload="error?.status === 409"
+        @reload="reloadCampaign"
+      />
       <div class="buttons">
         <button
           type="submit"

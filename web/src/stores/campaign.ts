@@ -324,7 +324,9 @@ export const useCampaignStore = defineStore('campaign', () => {
   async function schedule(sendAt: string): Promise<void> {
     const current = detail.value
     if (!current) return
-    const action = `schedule:${current.id}:${current.version}:${sendAt}`
+    // Plan and cancel keep the version; the last change of the campaign
+    // tells a retry of the same request from a new one (Faz 5 review #1).
+    const action = `schedule:${current.id}:${current.version}:${current.updated_at}:${sendAt}`
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/schedule`, {
       method: 'POST',
       body: { send_at: sendAt },
@@ -341,7 +343,7 @@ export const useCampaignStore = defineStore('campaign', () => {
     const current = detail.value
     if (!current?.schedule) return
     const sendAt = current.schedule.send_at
-    const action = `unschedule:${current.id}:${current.version}:${sendAt}`
+    const action = `unschedule:${current.id}:${current.version}:${current.updated_at}:${sendAt}`
     const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/schedule`, {
       method: 'DELETE',
       body: { send_at: sendAt },

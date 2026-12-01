@@ -193,7 +193,7 @@ async function approve() {
           v-if="d.status === 'approved'"
           :busy="props.busy || store.contentDirty"
         />
-        <SchedulePanel :busy="props.busy" />
+        <SchedulePanel :busy="props.busy || store.contentDirty" />
       </div>
     </div>
   </section>

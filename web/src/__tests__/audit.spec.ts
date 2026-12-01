@@ -237,3 +237,99 @@ describe('the brief being rewritten', () => {
     expect(w.text()).not.toContain('Tekrar dene')
   })
 })
+
+// Faz 5 closing review.
+describe('a plan request whose answer was lost', () => {
+  // #1: plan and cancel do not change the version. Once the campaign has
+  // changed, the same moment chosen again is a new request, not the repeat
+  // of the lost one (which the server would answer with its stored answer).
+  it('is not repeated after the campaign changed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-02T07:00:00Z'))
+    try {
+      const at = '2026-12-02T09:00:00Z'
+      const keys: string[] = []
+      let n = 0
+      const later = { ...approved, updated_at: '2026-12-02T07:05:00Z' }
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        if (url === '/api/meta') return new Response(JSON.stringify(meta))
+        if (method === 'POST' && url.endsWith('/schedule')) {
+          keys.push((init.headers as Record<string, string>)['Idempotency-Key'])
+          if (++n === 1) throw new TypeError('network')
+          return new Response(JSON.stringify({ ...approved, status: 'scheduled' }), { status: 200, headers: { ETag: '"3"' } })
+        }
+        return new Response(JSON.stringify(n === 0 ? approved : later), { status: 200, headers: { ETag: '"3"' } })
+      })
+      setActivePinia(createPinia())
+      const store = useCampaignStore()
+      await store.load(id)
+      await expect(store.schedule(at)).rejects.toBeTruthy()
+      // Meanwhile the campaign changed (the lost request did go through and
+      // was cancelled elsewhere); the page reads it again.
+      await store.refresh()
+      await store.schedule(at)
+      expect(keys).toHaveLength(2)
+      expect(keys[1]).not.toBe(keys[0])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('a content save that meets a newer campaign', () => {
+  // #2: the editor offers to load the campaign as it is now and keeps the
+  // text being written; the next save goes with the new version.
+  it('can load the campaign and save again without losing the text', async () => {
+    const ifMatch: string[] = []
+    let puts = 0
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET'
+      if (url === '/api/meta') return new Response(JSON.stringify(meta))
+      if (method === 'PUT' && url.endsWith('/content')) {
+        ifMatch.push((init.headers as Record<string, string>)['If-Match'])
+        if (++puts === 1) return conflict()
+        return new Response(JSON.stringify({ ...draft, version: 5 }), { status: 200, headers: { ETag: '"5"' } })
+      }
+      if (url === `/api/campaigns/${id}`) {
+        const v = puts === 0 ? draft : { ...draft, version: 4, brief: draft.brief + ' Kısa olsun.' }
+        return new Response(JSON.stringify(v), { status: 200, headers: { ETag: `"${v.version}"` } })
+      }
+      return new Response(JSON.stringify({ calls: [] }), { status: 200 })
+    })
+    const { w } = await page()
+    await w.find('[data-test="edit-sms_text"]').setValue('Kendi düzeltmem: %30 indirim')
+    await w.find('[data-test="content-editor"]').trigger('submit')
+    await flushPromises()
+    const editor = w.find('[data-test="content-editor"]')
+    await editor.find('[data-test="reload-campaign"]').trigger('click')
+    await flushPromises()
+    expect((w.find('[data-test="edit-sms_text"]').element as HTMLTextAreaElement).value).toBe('Kendi düzeltmem: %30 indirim')
+    await w.find('[data-test="content-editor"]').trigger('submit')
+    await flushPromises()
+    expect(ifMatch).toEqual(['"3"', '"4"'])
+  })
+})
+
+describe('an open send or plan', () => {
+  // #3: what goes out is the approved text; an edit made after opening
+  // the dialog or the form holds them too.
+  it('waits while the content has unsaved edits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-02T07:00:00Z'))
+    try {
+      stub({ [id]: [approved] })
+      const { w } = await page()
+      await w.find('[data-test="open-send"]').trigger('click')
+      expect(w.find('[data-test="confirm-send"]').attributes('disabled')).toBeUndefined()
+      await w.find('[data-test="open-schedule"]').trigger('click')
+      await w.find('[data-test="schedule-at"]').setValue('2026-12-02T14:00')
+      expect(w.find('[data-test="confirm-schedule"]').attributes('disabled')).toBeUndefined()
+      await w.find('[data-test="edit-sms_text"]').setValue('Kendi düzeltmem')
+      expect(w.find('[data-test="confirm-send"]').attributes('disabled')).toBeDefined()
+      expect(w.find('[data-test="confirm-schedule"]').attributes('disabled')).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

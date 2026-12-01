@@ -115,7 +115,7 @@ async function send() {
           ref="confirmButton"
           type="button"
           class="primary"
-          :disabled="sending || error?.status === 409"
+          :disabled="props.busy || sending || error?.status === 409"
           data-test="confirm-send"
           @click="send"
         >
