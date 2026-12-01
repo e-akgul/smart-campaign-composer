@@ -271,6 +271,7 @@ func (r *Runner) Run(ctx context.Context, step Step, rec Recorder) (Result, erro
 			a   Attempt
 			ans answer
 		)
+		countCall(ctx)
 		if step.Observer != nil {
 			step.Observer.Call(n, kind, waited)
 			a, ans = r.callStream(ctx, stepCtx, step, n, user)

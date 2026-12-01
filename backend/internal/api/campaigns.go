@@ -346,6 +346,21 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, s)
 }
 
+// llmCalls lists the campaign's recorded model calls (R32d).
+func (a *API) llmCalls(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !ids.Valid(id) {
+		a.fail(w, r, apperr.New(apperr.NotFound, "campaign not found"))
+		return
+	}
+	calls, err := a.campaigns.LLMCalls(r.Context(), id)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"calls": calls})
+}
+
 // heartbeat keeps idle proxies from closing the stream (D7).
 const heartbeat = 15 * time.Second
 

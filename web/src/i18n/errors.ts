@@ -35,6 +35,7 @@ export const errorMessages: Record<string, string> = {
   LLM_TIMEOUT: 'Dil modeli zamanında yanıt vermedi. Tekrar deneyin.',
   LLM_REQUEST_REJECTED: 'Dil modeli isteği kabul etmedi. Sorun sürerse yöneticinize bildirin.',
   LLM_AUTH_FAILED: 'Dil modeli hesabına erişilemedi. Yöneticinize bildirin.',
+  RATE_LIMITED: 'Kısa sürede çok fazla üretim başlatıldı. {retry_after} sn sonra tekrar deneyin.',
   CONTENT_INVALID: 'İçerik geçersiz.',
   SEGMENT_REQUIRED: 'İçerik üretmek için önce kitleyi çıkarın.',
   CONTENT_REQUIRED: 'Önizleme için önce içerik üretin ya da yazın.',

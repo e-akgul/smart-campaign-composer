@@ -85,3 +85,18 @@ func TestUnregisteredOrForeignReadsPanic(t *testing.T) {
 		})
 	}
 }
+
+// D20 (phase 5 revision): the server-side refusal fallback is a beta field
+// that was never tried against the real API; if the API refused it, every
+// LLM call would fail. It is off unless someone with a key turns it on.
+func TestRefusalFallbackIsOffByDefault(t *testing.T) {
+	for _, v := range Registry() {
+		if v.Name == "LLM_REFUSAL_FALLBACK" {
+			if v.Default != "off" {
+				t.Fatalf("LLM_REFUSAL_FALLBACK defaults to %q, want off", v.Default)
+			}
+			return
+		}
+	}
+	t.Fatal("LLM_REFUSAL_FALLBACK is not registered")
+}

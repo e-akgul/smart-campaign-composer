@@ -265,9 +265,11 @@ func edgeCases() []User {
 }
 
 // PhoneE164 returns the fictional number of a user. All seed numbers are in
-// +90 500 0xx xx xx: the subscriber part starts with 0, which is assumed not to
-// be allocated (no official fictional block exists for Turkey). No message is
-// ever sent to these numbers; the mock provider receives them.
+// +90 500 0xx xx xx. The mobile prefix 500 is allocated to no operator (BTK's
+// public numbering report of 2026-11-30 lists 501, 505-507, 530-549 and
+// others, never 500; D11, R19f); no official fictional block exists for
+// Turkey. No message is ever sent to these numbers; the mock provider
+// receives them.
 func PhoneE164(id int64) string { return fmt.Sprintf("+905000%06d", id%1_000_000) }
 
 func phoneRaw(e164 string, style int) string {

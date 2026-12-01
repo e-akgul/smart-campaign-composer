@@ -94,11 +94,16 @@ func runAPI(ctx context.Context, stdout, stderr io.Writer) int {
 		log.Error("SEND_RATE_PER_SECOND must be a number from 1 to 100")
 		return 1
 	}
+	llmRate, err := strconv.Atoi(env.String("LLM_RATE_PER_MINUTE"))
+	if err != nil || llmRate < 0 || llmRate > 1000 {
+		log.Error("LLM_RATE_PER_MINUTE must be a number from 0 (no limit) to 1000")
+		return 1
+	}
 	if err := httpx.ListenAndServe(ctx, ":8080", api.NewHandler(api.Deps{Log: log, DB: pool, LLM: res, Runner: runner, Messages: campaign.MessageConfig{
 		SMSFooter:      env.String("SMS_FOOTER"),
 		PublicBaseURL:  env.String("PUBLIC_BASE_URL"),
 		UnsubscribeKey: env.String("UNSUBSCRIBE_HMAC_KEY"),
-	}, SendRate: sendRate}), log); err != nil {
+	}, SendRate: sendRate, LLMRatePerMinute: llmRate, TrustProxy: api.ProxyTrust("web")}), log); err != nil {
 		log.Error("http server", "error", err.Error())
 		return 1
 	}

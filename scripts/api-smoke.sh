@@ -369,8 +369,8 @@ if [ "$provider" = mock ]; then
 		ok "send-check passes for the whole-seed campaign"
 	else
 		bad "send-check for the whole-seed campaign"
-		cat "$work/check"
 	fi
+	cat "$work/check"
 fi
 
 set -- $want $peaks

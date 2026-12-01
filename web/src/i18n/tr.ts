@@ -104,3 +104,18 @@ export function contentWarningText(w: Warning): string {
   }
   return w.code
 }
+
+// The AI log of a campaign (R32d).
+export const llmStepLabels: Record<string, string> = { segment: 'Kitle', content: 'İçerik' }
+export const llmKindLabels: Record<string, string> = { initial: 'ilk deneme', retry: 'tekrar', repair: 'onarım' }
+export const llmOutcomeLabels: Record<string, string> = {
+  valid: 'Geçerli',
+  invalid: 'Geçersiz: doğrulamadan geçmedi',
+  uninterpretable: 'Yorumlanamadı',
+  refusal: 'Model reddetti',
+  max_tokens: 'Yarım kaldı (uzunluk sınırı)',
+  retryable_error: 'Geçici hata',
+  timeout: 'Zaman aşımı',
+  rejected: 'İstek reddedildi',
+  canceled: 'İptal edildi',
+}

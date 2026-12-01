@@ -8,6 +8,7 @@ import BriefEditor from '../components/BriefEditor.vue'
 import ChannelToggles from '../components/ChannelToggles.vue'
 import ContentPanel from '../components/ContentPanel.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import LLMCallsPanel from '../components/LLMCallsPanel.vue'
 import SegmentPanel from '../components/SegmentPanel.vue'
 import SendDashboard from '../components/SendDashboard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -168,6 +169,7 @@ async function reload() {
         @apply-channels="saveChannels"
       />
       <ContentPanel :busy="saving || locked" />
+      <LLMCallsPanel :key="`llm-${store.detail.id}`" />
       <ApprovalPanel
         v-if="store.detail.status === 'draft' || store.detail.status === 'approved'"
         :busy="saving"

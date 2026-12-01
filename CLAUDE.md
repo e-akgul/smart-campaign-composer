@@ -75,7 +75,7 @@ web/                     Vue 3 + TS + Vite + Pinia; nginx yapılandırması web/
   src/router             rotalar: liste, yeni kampanya, kampanya sayfası, abonelikten çıkma demo sayfası
   src/stores, src/views, src/components  Pinia store'ları, ekranlar, bileşenler
   src/shared             Go ve Vitest'in ortak test vektörleri (text-vectors.json)
-scripts/                 smoke.sh, api-smoke.sh, send-check.sh, chaos.sh, scale-check.sh, verify.sh, clean-clone-check.sh, secrets-scan.sh
+scripts/                 smoke.sh, api-smoke.sh, send-check.sh, chaos.sh, scale-check.sh, smoke-live.sh, image-scan.sh (+ image-scan/ istisnaları), verify.sh, clean-clone-check.sh, secrets-scan.sh
 compose.yaml             yığın (proje scc); compose.test.yaml testler (proje scc-test)
 .claude/                 izin kuralları, hook, skill ve subagent tanımları
 .githooks/               git pre-commit: gitleaks taraması (make hooks ile kurulur)
@@ -103,6 +103,8 @@ Host'ta yalnızca Docker ve make gerekir; Go ve Node gerekmez.
 | `make chaos [STEP=...]` | Çalışan yığını bilerek bozar: hız ölçümü (iki worker, iki kampanya), worker'ı öldürme, sağlayıcı ve veritabanı kesintisi, %100 hata; her adım send-check'le biter (D26) |
 | `make provider-faults P5XX=40` | mock-provider'ı verilen hata yüzdeleriyle yeniden oluşturur (P5XX, P429, PTIMEOUT); verilmeyen varsayılana döner |
 | `make scale-check` | 100.000 kullanıcılık ayrı bir compose projesinde sayım ve kuyruğa alma sürelerini ölçer (R37b) |
+| `make image-scan` | Yığının imajlarını Trivy ile tarar (ağ gerekir): düzeltmesi olan CRITICAL bulguda kırmızı, HIGH'lar listelenir; kabul edilen istisnalar gerekçeleriyle `scripts/image-scan/<servis>.ignore`'da (R36a) |
+| `make smoke-live` | Key varsa örnek brief'in kitle ve içerik adımlarını gerçek Claude API'siyle koşar, her çağrıyı raporlar (R28f); key yoksa 2 ile çıkar. Mock'a karşı kuru koşu: `SMOKE_LIVE_DRY_RUN=1` |
 | `make verify` | Faz sonu doğrulaması (`/verify`): lint, test, yığın sağlığı, API smoke; ilk hatada durur |
 | `make docs-check` / `make scrub-check` | Dokümandaki make hedefleri / ai-sessions taraması |
 | `make hooks` | Klona git pre-commit hook'unu kurar (gitleaks, Docker'da) |

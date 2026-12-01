@@ -4,6 +4,7 @@ package api
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -38,19 +39,27 @@ type Deps struct {
 	// Registry receives the api's metrics and is served at /metrics; a new
 	// one when nil (R22).
 	Registry *prometheus.Registry
+	// LLMRatePerMinute limits each client's LLM generations (R36g,
+	// LLM_RATE_PER_MINUTE); 0: no limit.
+	LLMRatePerMinute int
+	// TrustProxy reports whether a peer is the proxy whose X-Real-IP names
+	// the client (ProxyTrust("web") in compose); nil: never.
+	TrustProxy func(net.IP) bool
 }
 
 // API holds the handlers' shared state.
 type API struct {
-	log       *slog.Logger
-	http      *metrics.HTTP
-	db        *pgxpool.Pool
-	llm       llmprovider.Resolution
-	runner    *llm.Runner
-	catalog   *segment.Catalog
-	campaigns *campaign.Service
-	hub       *live.Hub
-	sendRate  float64
+	log        *slog.Logger
+	http       *metrics.HTTP
+	llmLimit   *clientLimiter
+	trustProxy func(net.IP) bool
+	db         *pgxpool.Pool
+	llm        llmprovider.Resolution
+	runner     *llm.Runner
+	catalog    *segment.Catalog
+	campaigns  *campaign.Service
+	hub        *live.Hub
+	sendRate   float64
 }
 
 type route struct {
@@ -71,15 +80,17 @@ func NewHandler(d Deps) http.Handler {
 		reg = metrics.NewRegistry()
 	}
 	a := &API{
-		http:      metrics.NewHTTP(reg),
-		log:       d.Log,
-		db:        d.DB,
-		llm:       d.LLM,
-		runner:    d.Runner,
-		catalog:   catalog,
-		campaigns: campaign.NewService(d.DB, catalog, d.Runner, d.Messages).WithMetrics(metrics.NewLLM(reg)),
-		hub:       live.NewHub(d.DB, interval, d.Log),
-		sendRate:  d.SendRate,
+		llmLimit:   newClientLimiter(d.LLMRatePerMinute),
+		trustProxy: d.TrustProxy,
+		http:       metrics.NewHTTP(reg),
+		log:        d.Log,
+		db:         d.DB,
+		llm:        d.LLM,
+		runner:     d.Runner,
+		catalog:    catalog,
+		campaigns:  campaign.NewService(d.DB, catalog, d.Runner, d.Messages).WithMetrics(metrics.NewLLM(reg)),
+		hub:        live.NewHub(d.DB, interval, d.Log),
+		sendRate:   d.SendRate,
 	}
 
 	mux := http.NewServeMux()
@@ -104,11 +115,12 @@ func (a *API) routes() []route {
 		{http.MethodPost, "/api/campaigns", a.createCampaign},
 		{http.MethodGet, "/api/campaigns/{id}", a.getCampaign},
 		{http.MethodPatch, "/api/campaigns/{id}", a.patchCampaign},
-		{http.MethodPost, "/api/campaigns/{id}/segment", a.generateSegment},
+		{http.MethodPost, "/api/campaigns/{id}/segment", a.llmLimited(a.generateSegment)},
 		{http.MethodPut, "/api/campaigns/{id}/segment", a.putSegment},
-		{http.MethodPost, "/api/campaigns/{id}/content", a.generateContent},
+		{http.MethodPost, "/api/campaigns/{id}/content", a.llmLimited(a.generateContent)},
 		{http.MethodPut, "/api/campaigns/{id}/content", a.putContent},
 		{http.MethodGet, "/api/campaigns/{id}/preview", a.preview},
+		{http.MethodGet, "/api/campaigns/{id}/llm-calls", a.llmCalls},
 		{http.MethodPost, "/api/campaigns/{id}/approve", a.approveCampaign},
 		{http.MethodPost, "/api/campaigns/{id}/send", a.sendCampaign},
 		{http.MethodGet, "/api/campaigns/{id}/stats", a.stats},

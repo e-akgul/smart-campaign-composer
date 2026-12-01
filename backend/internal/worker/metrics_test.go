@@ -120,10 +120,11 @@ func TestSlotMissesAreCounted(t *testing.T) {
 }
 
 // R15a, D24 (phase 5 decision): an attempt's start is the moment its request
-// left, also when the result then waits for a database connection: it
-// matches the provider's arrival within a few milliseconds. The old stamp
-// (the write's start minus a duration measured before that wait) drifted by
-// the wait and made busy seconds look busier than they were.
+// left, also when the result then waits for a database connection (here the
+// result pool has one). The provider's arrival lies between that moment and
+// the answer: 0 <= arrival - start <= the attempt's latency, whatever the
+// machine's speed. The old stamp (the write's start minus a duration taken
+// before that wait) put the start after the arrival by the wait.
 func TestAttemptStartIsTheMomentTheRequestLeft(t *testing.T) {
 	t.Parallel()
 	d := testdb.Seeded(t)
@@ -134,14 +135,17 @@ func TestAttemptStartIsTheMomentTheRequestLeft(t *testing.T) {
 	}
 	var n, off int
 	var worst float64
+	// 2 ms of slack: the two stamps are rounded to microseconds by Postgres
+	// and the latency to milliseconds.
 	if err := d.Admin.QueryRow(context.Background(), `SELECT count(*),
-			count(*) FILTER (WHERE abs(extract(epoch FROM a.started_at - r.received_at)) > 0.05),
-			coalesce(max(abs(extract(epoch FROM a.started_at - r.received_at))), 0)
+			count(*) FILTER (WHERE r.received_at < a.started_at - interval '2 ms'
+				OR r.received_at > a.started_at + (a.latency_ms + 2) * interval '1 ms'),
+			coalesce(max(abs(extract(epoch FROM r.received_at - a.started_at))), 0)
 		FROM send_attempts a JOIN mock_provider.request_log r ON r.key = a.message_id::text AND r.attempt = a.attempt
 		WHERE a.campaign_id = $1`, id).Scan(&n, &off, &worst); err != nil {
 		t.Fatal(err)
 	}
 	if n == 0 || off != 0 {
-		t.Fatalf("%d of %d attempt starts are more than 50 ms off the provider's arrival (worst %.3f s)", off, n, worst)
+		t.Fatalf("%d of %d arrivals are outside [start, start + latency] (largest gap %.3f s)", off, n, worst)
 	}
 }

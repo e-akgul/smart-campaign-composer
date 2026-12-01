@@ -8,6 +8,7 @@ import type {
   ChannelName,
   ContentField,
   ContentTexts,
+  LLMCall,
   Preview,
   SegmentInput,
   SendResult,
@@ -242,6 +243,13 @@ export const useCampaignStore = defineStore('campaign', () => {
     detail.value = r.data
   }
 
+  // R32d: every recorded model call of the open campaign, oldest first.
+  async function loadLLMCalls(): Promise<LLMCall[]> {
+    const current = detail.value
+    if (!current) throw new ApiError(0, 'NOT_FOUND', 'no campaign')
+    return (await request<{ calls: LLMCall[] }>(`/api/campaigns/${current.id}/llm-calls`)).data.calls
+  }
+
   async function loadPreview(userId?: number): Promise<Preview> {
     const current = detail.value
     if (!current) throw new ApiError(0, 'NOT_FOUND', 'no campaign')
@@ -252,7 +260,7 @@ export const useCampaignStore = defineStore('campaign', () => {
   return {
     detail, loading, error, load, refresh, patch,
     generating, generateSegment, putSegment,
-    content, generateContent, refreshForContentRetry, putContent, loadPreview,
+    content, generateContent, refreshForContentRetry, putContent, loadPreview, loadLLMCalls,
     approve, send,
   }
 })

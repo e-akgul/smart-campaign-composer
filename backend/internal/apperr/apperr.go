@@ -100,6 +100,7 @@ const (
 	LLMTimeout             = "LLM_TIMEOUT"
 	LLMRequestRejected     = "LLM_REQUEST_REJECTED"
 	LLMAuthFailed          = "LLM_AUTH_FAILED"
+	RateLimited            = "RATE_LIMITED"
 )
 
 // Content codes (R8–R11).
@@ -153,6 +154,7 @@ var statuses = map[string]int{
 	LLMTimeout:             http.StatusGatewayTimeout,
 	LLMRequestRejected:     http.StatusBadGateway,
 	LLMAuthFailed:          http.StatusBadGateway,
+	RateLimited:            http.StatusTooManyRequests,
 
 	ContentInvalid:  http.StatusUnprocessableEntity,
 	SegmentRequired: http.StatusConflict,

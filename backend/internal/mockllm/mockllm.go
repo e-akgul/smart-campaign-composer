@@ -45,6 +45,8 @@ var Scenarios = []string{
 	"sql_injection", "sql_injection_once",
 	"max_tokens", "refusal", "fallback",
 	"rate_limited", "rate_limited_once", "rate_limited_long", "overloaded", "server_error", "flaky",
+	// Final answers the API gives without a retry (R26d): 400, 402, 403, 404.
+	"bad_request", "billing", "forbidden", "model_not_found",
 	"slow", "uninterpretable",
 	// Content (R12, R8c, R10b) and streams (R7d, R26a).
 	"wrong_discount", "invented_link", "sms_too_long", "sms_too_long_once", "unknown_variable",
@@ -350,6 +352,14 @@ func (m *mock) plan(req *request, env envelope, scenario string, n int, repair, 
 		p.headers = map[string]string{"Retry-After": time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat)}
 	case "overloaded":
 		p.fail(529, "overloaded_error", "overloaded (mock)")
+	case "bad_request":
+		p.fail(400, "invalid_request_error", "messages: the request is invalid (mock)")
+	case "billing":
+		p.fail(402, "billing_error", "your credit balance is too low (mock)")
+	case "forbidden":
+		p.fail(403, "permission_error", "your API key does not have permission (mock)")
+	case "model_not_found":
+		p.fail(404, "not_found_error", "model: not found (mock)")
 	case "server_error":
 		p.fail(500, "api_error", "internal server error (mock)")
 	case "flaky":

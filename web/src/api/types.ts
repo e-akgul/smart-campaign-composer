@@ -235,3 +235,32 @@ export interface Meta {
   segment_fields: { name: string; kind: 'set' | 'count'; ops: string[] }[]
   send_rate_per_second?: number
 }
+
+// One recorded model call of a campaign (R32d): what the model produced and
+// what the validators said. raw_output is data, shown as text only (R30b).
+export interface LLMCall {
+  id: string
+  step: 'segment' | 'content'
+  run_id: string
+  attempt: number
+  kind: 'initial' | 'retry' | 'repair'
+  outcome: string
+  provider: string
+  prompt_version: string
+  model: string
+  served_model: string | null
+  fallback_used: boolean
+  effort: string
+  stream: boolean
+  latency_ms: number
+  first_event_ms: number | null
+  http_status: number | null
+  input_tokens: number | null
+  output_tokens: number | null
+  stop_reason: string | null
+  refusal_category: string | null
+  error_code: string | null
+  validation_errors: { path: string; code: string; params?: Record<string, unknown> }[]
+  raw_output: string | null
+  created_at: string
+}

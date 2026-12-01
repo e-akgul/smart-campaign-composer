@@ -1,0 +1,9 @@
+# Accepted findings of the pinned postgres image (make image-scan, R36a).
+# Every line names the finding, where it sits and why it does not apply.
+
+# Go's crypto/tls certificate validation, in gosu 1.20 (built with Go
+# 1.24.6). gosu only switches to the postgres user and execs the server; it
+# opens no TLS connection. postgres:16-alpine of 2026-11-18 (the pinned
+# digest) is the newest and still ships this gosu. Check again when the
+# image is updated.
+CVE-2025-68121

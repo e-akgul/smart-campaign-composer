@@ -169,7 +169,7 @@ Hatalarda kampanya değişmez ve kira bırakılır:
 
 Ham model çıktısı yanıtta yoktur; denetim için `llm_calls.raw_output`'ta veri olarak saklanır (R32).
 
-**Mock senaryoları (R29d):** Anahtar yokken yanıtları mock-llm verir. Brief'e eklenen `[mock:<senaryo>]` yönergesi, ya da varsayılan olarak `MOCK_LLM_SCENARIO`, mock'un davranışını seçer: `ok`, `invalid_json`, `invalid_json_once`, `markdown_fence`, `extra_text`, `empty`, `schema_violation`, `empty_rule`, `sql_injection`, `sql_injection_once`, `max_tokens`, `refusal`, `fallback`, `rate_limited`, `rate_limited_once`, `rate_limited_long`, `overloaded`, `server_error`, `flaky`, `slow`, `uninterpretable`. `_once` senaryoları her üretimin ilk çağrısını bozar; onarımı ya da retry'ı her seferinde canlı gösterir. `rate_limited_long` iki dakikalık `retry-after` verir: adım beklemeden 503 `LLM_UNAVAILABLE` ile biter. İçerik ve akış senaryoları `POST /content` bölümünde. Bilinmeyen senaryo 502 `LLM_REQUEST_REJECTED` olarak döner.
+**Mock senaryoları (R29d):** Anahtar yokken yanıtları mock-llm verir. Brief'e eklenen `[mock:<senaryo>]` yönergesi, ya da varsayılan olarak `MOCK_LLM_SCENARIO`, mock'un davranışını seçer: `ok`, `invalid_json`, `invalid_json_once`, `markdown_fence`, `extra_text`, `empty`, `schema_violation`, `empty_rule`, `sql_injection`, `sql_injection_once`, `max_tokens`, `refusal`, `fallback`, `rate_limited`, `rate_limited_once`, `rate_limited_long`, `overloaded`, `server_error`, `flaky`, `bad_request`, `billing`, `forbidden`, `model_not_found`, `slow`, `uninterpretable`. `bad_request` (400), `billing` (402), `forbidden` (403) ve `model_not_found` (404) gerçek API'nin kalıcı yanıtlarıdır: retry yok, 502 `LLM_REQUEST_REJECTED` (R26d). `_once` senaryoları her üretimin ilk çağrısını bozar; onarımı ya da retry'ı her seferinde canlı gösterir. `rate_limited_long` iki dakikalık `retry-after` verir: adım beklemeden 503 `LLM_UNAVAILABLE` ile biter. İçerik ve akış senaryoları `POST /content` bölümünde. Bilinmeyen senaryo 502 `LLM_REQUEST_REJECTED` olarak döner.
 
 ### `PUT /api/campaigns/{id}/segment`
 
@@ -236,6 +236,25 @@ Gidecek metin (R10f). `worst_case` kitledeki en uzun değerlerle render edilmiş
   "recipient": null,
   "recipients": [{ "id": 1, "first_name": "Selin", "last_name": "Aksoy" }] }
 ```
+
+### `GET /api/campaigns/{id}/llm-calls`
+
+Kampanyanın kayıtlı bütün model çağrıları, eskiden yeniye (R32d): modelin ne ürettiği ve doğrulayıcıların ne dediği. Arayüzdeki "AI kayıtları" bölümü bunu gösterir.
+
+```json
+{ "calls": [
+  { "id": "…", "step": "segment", "run_id": "…", "attempt": 1, "kind": "initial", "outcome": "invalid",
+    "provider": "mock", "prompt_version": "segment.v1", "model": "claude-opus-5-5", "served_model": "claude-opus-5-5",
+    "fallback_used": false, "effort": "low", "stream": false, "latency_ms": 12, "first_event_ms": null,
+    "http_status": null, "input_tokens": 41, "output_tokens": 65, "stop_reason": "end_turn",
+    "refusal_category": null, "error_code": null,
+    "validation_errors": [ { "path": "/conditions/0/values/0", "code": "UNKNOWN_CITY", "params": { "value": "…" } } ],
+    "raw_output": "…", "created_at": "2026-12-01T00:00:00Z" } ] }
+```
+
+- `kind`: `initial`, `retry` ya da `repair`; `outcome`: `valid`, `invalid`, `uninterpretable`, `refusal`, `max_tokens`, `retryable_error`, `timeout`, `rejected`, `canceled`.
+- `raw_output` modelin metnidir (en fazla 64 KiB). Veridir: arayüz yalnızca metin olarak basar (R30b). Prompt ve kişisel veri kaydedilmez.
+- Kampanya yoksa 404 `NOT_FOUND`.
 
 ### İçerik uyarıları (R12, R9e)
 
@@ -377,6 +396,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `LLM_TIMEOUT` | 504 | Çağrının ya da adımın süresi doldu |
 | `LLM_REQUEST_REJECTED` | 502 | LLM API'si isteği reddetti (400, 402, 403, 404 ve diğer kalıcı durumlar); yeniden denenmez |
 | `LLM_AUTH_FAILED` | 502 | LLM API anahtarı geçersiz (401); yeniden denenmez |
+| `RATE_LIMITED` | 429 | Bu istemci kitle ve içerik üretimini sınırdan sık başlattı: ortalama dakikada `LLM_RATE_PER_MINUTE` (10), art arda en fazla aynı sayı. `Retry-After` başlığı ve `params.retry_after` (sn) beklemeyi söyler; modele ulaşmayan istek hak harcamaz (R36g, D19) |
 | `CONTENT_INVALID` | 422 | İçerik doğrulamadan geçmedi (`errors[]`) |
 | `SEGMENT_REQUIRED` | 409 | Önce kitle gerekir: içerik üretimi, elle içerik, önizleme ve onay için |
 | `CONTENT_REQUIRED` | 409 | Önce içerik gerekir: önizleme ve onay için |

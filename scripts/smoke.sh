@@ -35,4 +35,12 @@ no_host_port() {
 }
 check "postgres publishes no host port" no_host_port
 
+# R36g: no process of the stack runs as root (postgres drops to its own user
+# in its entrypoint; our images run as a fixed non-root user).
+no_root() {
+	out=$(docker compose top postgres mock-llm mock-provider api worker web) && [ -n "$out" ] &&
+		! printf '%s\n' "$out" | awk 'NR > 1 && ($3 == "root" || $3 == "0") { found = 1 } END { exit !found }'
+}
+check "no process runs as root" no_root
+
 exit $fail

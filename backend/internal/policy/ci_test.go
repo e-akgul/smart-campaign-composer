@@ -56,8 +56,9 @@ func TestCIWorkflow(t *testing.T) {
 	want := map[string][]string{
 		"lint":    {"make lint"},
 		"test":    {"make test"},
-		"smoke":   {"make up", "make smoke", "make api-smoke"},
+		"smoke":   {"make up", "make smoke", "make api-smoke", "make smoke-live"},
 		"chaos":   {"make up", "make chaos"},
+		"images":  {"make image-scan"},
 		"secrets": {"make secrets-scan"},
 	}
 	for name, runs := range want {
@@ -88,6 +89,16 @@ func TestCIWorkflow(t *testing.T) {
 		if next != len(runs) {
 			t.Errorf("job %s runs %v, want %v in this order", name, commands, runs)
 		}
+	}
+	// R28f: smoke-live runs against the mock in CI (no key there).
+	dry := false
+	for _, st := range w.Jobs["smoke"].Steps {
+		if strings.TrimSpace(st.Run) == "make smoke-live" && st.Env["SMOKE_LIVE_DRY_RUN"] == "1" {
+			dry = true
+		}
+	}
+	if !dry {
+		t.Error("the smoke job does not run make smoke-live with SMOKE_LIVE_DRY_RUN=1")
 	}
 	if depth := w.Jobs["secrets"].Steps[0].With["fetch-depth"]; depth != 0 {
 		t.Errorf("secret scan checks out fetch-depth %v, want 0 (the whole history)", depth)

@@ -525,7 +525,7 @@ flowchart LR
 | Segment değerleriyle SQL enjeksiyonu | Değerler alan kayıt defterinden geçer ve bağlı parametre olur; SQL parçaları yalnızca kayıt defterinden gelir | R3b |
 | XSS (brief, içerik, alıcı adı) | Her metin arayüzde metin olarak gösterilir, `v-html` yok; e-posta gövdesi düz metin (Y14) | R30b frontend testi |
 | Tekrarlanan ya da eşzamanlı istek | `Idempotency-Key` kaydı, `If-Match`, sürüm CAS'ı (D13) | R33; S1–S7 |
-| Pahalı LLM çağrılarının kötüye kullanımı | Kampanya başına tek üretim kirası; adım başına en fazla 5 çağrı; istemci başına hız sınırı bonus (R36g) | R33d |
+| Pahalı LLM çağrılarının kötüye kullanımı | Kampanya başına tek üretim kirası; adım başına en fazla 5 çağrı; istemci başına ortalama dakikada 10, art arda en fazla 10 üretim (`LLM_RATE_PER_MINUTE`; istemci nginx'in `X-Real-IP`'si, D19) | R33d; `TestLLMRequestsAreLimitedPerClient` |
 | Hata yanıtından bilgi sızması | Makine kodu ve parametreler döner; stack trace ve iç ayrıntı dönmez (Y24) | Olumsuz test |
 
 ### 7.2 LLM sınırı (api ↔ LLM)

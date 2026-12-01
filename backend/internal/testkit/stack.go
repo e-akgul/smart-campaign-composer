@@ -39,6 +39,8 @@ type Options struct {
 	OnRequest func(body []byte)
 	// Log is the api's logger (default: discard).
 	Log *slog.Logger
+	// LLMRatePerMinute limits each client's LLM requests (R36g); 0: no limit.
+	LLMRatePerMinute int
 	// Shutdown, when set, serves the api the way cmd/scc does (httpx.Serve)
 	// instead of httptest; cancelling it starts the graceful shutdown.
 	Shutdown context.Context
@@ -124,8 +126,11 @@ func StartStack(t testing.TB, pool *pgxpool.Pool, o Options) Stack {
 		Messages: campaign.MessageConfig{
 			SMSFooter: o.SMSFooter, PublicBaseURL: "http://127.0.0.1:8088", UnsubscribeKey: TestUnsubscribeKey,
 		},
-		LiveInterval: 20 * time.Millisecond,
-		SendRate:     90,
+		LiveInterval:     20 * time.Millisecond,
+		SendRate:         90,
+		LLMRatePerMinute: o.LLMRatePerMinute,
+		// The test client is the proxy here: its X-Real-IP names the client.
+		TrustProxy: func(ip net.IP) bool { return ip.IsLoopback() },
 	})
 	if o.Shutdown != nil {
 		return Stack{URL: serve(t, o.Shutdown, h), MockLLMURL: llmURL, DB: pool}
