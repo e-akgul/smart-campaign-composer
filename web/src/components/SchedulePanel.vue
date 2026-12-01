@@ -13,6 +13,11 @@ import ErrorBanner from './ErrorBanner.vue'
 // starts; the numbers here are only an estimate.
 const props = withDefaults(defineProps<{ busy?: boolean }>(), { busy: false })
 const store = useCampaignStore()
+// A 409: the campaign changed elsewhere; it is read as it is now.
+async function reloadCampaign() {
+  error.value = null
+  await store.refresh()
+}
 const d = computed(() => store.detail)
 const plan = computed(() => d.value?.schedule ?? null)
 const channels = computed<ChannelName[]>(() => d.value?.approval?.channels ?? [])
@@ -182,7 +187,11 @@ async function cancel() {
         </div>
       </div>
     </template>
-    <ErrorBanner :error="error" />
+    <ErrorBanner
+      :error="error"
+      :reload="error?.status === 409"
+      @reload="reloadCampaign"
+    />
   </div>
 </template>
 

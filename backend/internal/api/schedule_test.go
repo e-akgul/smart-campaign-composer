@@ -447,5 +447,42 @@ func TestScheduleReplaysTheSameRequest(t *testing.T) {
 	if first.status != 200 || again.status != 200 || first.raw != again.raw {
 		t.Fatalf("first %d, again %d", first.status, again.status)
 	}
+	// Audit, group 3: the repeat says it is one, so a client that lost the
+	// first answer reads the campaign as it is now instead of the stored
+	// detail (the plan may have started or been cancelled since).
+	if first.header.Get("Idempotent-Replayed") != "" || again.header.Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("replay header: first %q, again %q", first.header.Get("Idempotent-Replayed"), again.header.Get("Idempotent-Replayed"))
+	}
 	expectCode(t, s.do("POST", "/api/campaigns/"+id+"/schedule", `{"send_at":"`+dbNow(t, d).Add(2*time.Hour).Format(time.RFC3339)+`"}`, h), 422, "IDEMPOTENCY_KEY_REUSED")
+}
+
+// Audit, group 1: plans that keep failing do not hold back the ones behind
+// them, even more than one batch of them: a failing plan waits before it
+// is tried again (campaign.Backoff), and the others get their turn.
+func TestFailingPlansDoNotStarveTheOthers(t *testing.T) {
+	d := testdb.Seeded(t)
+	s := start(t, d)
+	ctx := context.Background()
+	at := dbNow(t, d).Add(2 * time.Minute)
+	for range 21 {
+		id := s.approved()
+		if r := s.schedule(id, `"3"`, at); r.status != 200 {
+			t.Fatalf("schedule: %d %s", r.status, r.raw)
+		}
+		if _, err := d.Admin.Exec(ctx, `INSERT INTO send_audiences (campaign_id, channel, user_ids, addresses) VALUES ($1, 'sms', '{}', '{}')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fine := s.approved()
+	if r := s.schedule(fine, `"3"`, at.Add(time.Minute)); r.status != 200 {
+		t.Fatalf("schedule: %d %s", r.status, r.raw)
+	}
+	d.Advance(t, 5*time.Minute)
+	b := campaign.NewBackoff()
+	for range 3 {
+		_, _ = campaign.StartDueWith(ctx, d.App, b)
+	}
+	if st := statusOf(t, d, fine); st != "sending" {
+		t.Fatalf("the plan behind the failing ones is %s", st)
+	}
 }

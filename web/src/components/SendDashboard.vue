@@ -29,6 +29,8 @@ onMounted(() => {
       snap.value = s
       remember(s)
       if (store.detail && s.status !== store.detail.status) void store.refresh()
+      // Nothing changes after the end: the stream is closed (audit, group 3).
+      if (finished.value && !s.stale) stop()
     },
     (s) => {
       state.value = s
@@ -46,7 +48,7 @@ const fmt = new Intl.NumberFormat('tr-TR')
 const span = 60
 const history = ref<Record<ChannelName, number[]>>({ sms: [], email: [] })
 function remember(s: Snapshot) {
-  if (s.expanding) return
+  if (s.expanding || s.stale) return
   for (const ch of ['sms', 'email'] as const) {
     const c = s.channels[ch]
     if (!c) continue
@@ -111,6 +113,14 @@ const planned = computed(() => {
   return { at: istanbulClockTime(plan.send_at), started: istanbulClockTime(started), late }
 })
 const limit = computed(() => meta.meta?.send_rate_per_second ?? 90)
+// The server is connected but cannot read the database: the last numbers
+// stay on screen and are not called live.
+const connClass = computed(() => (state.value === 'live' && snap.value?.stale ? 'reconnecting' : state.value))
+const connText = computed(() => {
+  if (state.value === 'reconnecting') return 'Bağlantı koptu, yeniden bağlanıyor…'
+  if (state.value === 'connecting') return 'Bağlanıyor…'
+  return snap.value?.stale ? 'Sayılar şu an güncellenemiyor; son okunan durum gösteriliyor' : 'Canlı'
+})
 const finished = computed(() => snap.value?.status === 'completed' || snap.value?.status === 'completed_with_failures')
 const throttled = computed(() => Object.values(snap.value?.channels ?? {}).reduce((n, c) => n + (c?.throttled ?? 0), 0))
 const percent = computed(() => Math.floor((snap.value?.progress ?? 0) * 100))
@@ -119,8 +129,12 @@ function label(name: string): string {
   return name === 'total' ? 'Toplam' : (channelLabels[name] ?? name)
 }
 
+// The rates of a moment ago are not shown as the rates of now when the
+// numbers cannot be updated (audit, group 3).
+// After the end nothing is sent: the last window's rates are not the rates
+// of now either (review B #2).
 function rate(n: number): string {
-  return n.toFixed(1)
+  return snap.value?.stale || finished.value ? '—' : n.toFixed(1)
 }
 </script>
 
@@ -161,10 +175,10 @@ function rate(n: number): string {
         <span
           v-else
           class="conn"
-          :class="state"
+          :class="connClass"
           data-test="connection"
         >
-          {{ state === 'live' ? 'Canlı' : state === 'reconnecting' ? 'Bağlantı koptu, yeniden bağlanıyor…' : 'Bağlanıyor…' }}
+          {{ connText }}
         </span>
       </div>
       <p

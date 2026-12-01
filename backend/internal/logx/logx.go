@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -123,4 +124,15 @@ func MaskPersonal(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// PanicValue is what a log line says of a recovered panic. A panic value is
+// free text that may carry anything (an address in an error message), so
+// only a runtime error's own message, which holds no data, is logged as it
+// is; any other value by its type (review A #17). The stack says where.
+func PanicValue(r any) string {
+	if e, ok := r.(runtime.Error); ok {
+		return e.Error()
+	}
+	return fmt.Sprintf("%T", r)
 }

@@ -74,6 +74,9 @@ type Snapshot struct {
 	Variants map[string]Counters `json:"variants,omitempty"`
 	Progress float64             `json:"progress"`
 	AsOf     time.Time           `json:"as_of"`
+	// Stale says the database could not be read: these are the last numbers
+	// read, not the numbers of now. The next good read clears it.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // key identifies the content of a snapshot apart from Seq and AsOf, which
@@ -188,6 +191,9 @@ func Read(ctx context.Context, q Querier, campaignID string) (Snapshot, error) {
 	return s, nil
 }
 
+// readPolls bounds one read of the hub, in poll intervals (2.5 s at 500 ms).
+const readPolls = 5
+
 // Hub runs one poller per watched campaign and fans its snapshots out to the
 // subscribers (D7): N viewers cost one query per interval, not N.
 type Hub struct {
@@ -256,16 +262,37 @@ func (h *Hub) poll(ctx context.Context, campaignID string, f *feed) {
 }
 
 func (h *Hub) once(ctx context.Context, campaignID string, f *feed) {
-	s, err := Read(ctx, h.db, campaignID)
+	// A database that does not answer is unreadable too: the read is given
+	// up after a few polls (review C #6).
+	rctx, cancel := context.WithTimeout(ctx, readPolls*h.interval)
+	defer cancel()
+	s, err := Read(rctx, h.db, campaignID)
 	if err != nil {
 		var ae *apperr.Error
-		if !errors.As(err, &ae) && ctx.Err() == nil {
-			h.log.Warn("snapshot poll failed", "campaign_id", campaignID, "error", err.Error())
+		if errors.As(err, &ae) || ctx.Err() != nil {
+			return
 		}
+		h.log.Warn("snapshot poll failed", "campaign_id", campaignID, "error", err.Error())
+		// The viewers are told once that the numbers have stopped, with the
+		// last ones read, instead of a dashboard that still says "live".
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if f.last == nil {
+			return
+		}
+		s = *f.last
+		s.Stale = true
+		h.publish(f, s)
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.publish(f, s)
+}
+
+// publish sends s to the subscribers when it differs from the last one; the
+// caller holds h.mu.
+func (h *Hub) publish(f *feed, s Snapshot) {
 	if k := s.key(); k != f.key {
 		f.seq++
 		s.Seq = f.seq

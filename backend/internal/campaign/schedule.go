@@ -114,9 +114,15 @@ func (s *Service) Unschedule(ctx context.Context, tx pgx.Tx, id string, version 
 // how many it started (the worker calls it every second). One plan that
 // cannot start does not hold back the others: its error is collected with
 // the campaign id and the loop goes on; the next tick tries it again.
-func StartDue(ctx context.Context, db *pgxpool.Pool) (int, error) {
+func StartDue(ctx context.Context, db *pgxpool.Pool) (int, error) { return StartDueWith(ctx, db, nil) }
+
+// StartDueWith is StartDue that passes over the plans b holds back (they
+// failed lately) and records each plan's outcome in b: twenty plans that
+// keep failing do not take every turn from the ones behind them.
+func StartDueWith(ctx context.Context, db *pgxpool.Pool, b *Backoff) (int, error) {
 	rows, err := db.Query(ctx, `SELECT id::text FROM campaigns
-		WHERE status = $1 AND send_at <= clock.app_now() ORDER BY send_at LIMIT 20`, string(Scheduled))
+		WHERE status = $1 AND send_at <= clock.app_now() AND id <> ALL($2::uuid[]) ORDER BY send_at LIMIT 20`,
+		string(Scheduled), b.waiting())
 	if err != nil {
 		return 0, fmt.Errorf("due plans: %w", err)
 	}
@@ -129,9 +135,11 @@ func StartDue(ctx context.Context, db *pgxpool.Pool) (int, error) {
 	for _, id := range due {
 		ok, err := startScheduled(ctx, db, id)
 		if err != nil {
+			b.failed(id)
 			errs = append(errs, fmt.Errorf("campaign %s: %w", id, err))
 			continue
 		}
+		b.succeeded(id)
 		if ok {
 			started++
 		}
@@ -145,7 +153,7 @@ func StartDue(ctx context.Context, db *pgxpool.Pool) (int, error) {
 // exactly one of them through). The audience of now is frozen per approved
 // channel; with nobody reachable the freeze is undone and the plan returns
 // to approved with the reason (R4e), in the same transaction.
-func startScheduled(ctx context.Context, db *pgxpool.Pool, id string) (bool, error) {
+func startScheduled(ctx context.Context, db *pgxpool.Pool, id string) (ok bool, err error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin: %w", err)
@@ -157,14 +165,17 @@ func startScheduled(ctx context.Context, db *pgxpool.Pool, id string) (bool, err
 		asOf     time.Time
 	)
 	err = tx.QueryRow(ctx, `SELECT approved_segment_version_id::text, approved_channels, clock.app_now() FROM campaigns
-		WHERE id = $1 AND status = ANY($2::text[]) AND send_at <= clock.app_now() FOR UPDATE`,
+		WHERE id = $1 AND status = ANY($2::text[]) AND send_at <= clock.app_now() FOR UPDATE SKIP LOCKED`,
 		id, fromStates(StartScheduled)).Scan(&segID, &channels, &asOf)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil // cancelled, or started by another worker
+		return false, nil // cancelled, started, or being started by another worker
 	}
 	if err != nil {
 		return false, fmt.Errorf("lock scheduled send: %w", err)
 	}
+	// A panic from here on is this plan's error (review A #1).
+	defer recovered(&err)
+	hook("start", id)
 	freeze, err := tx.Begin(ctx) // a savepoint: undone when nobody is left
 	if err != nil {
 		return false, fmt.Errorf("savepoint: %w", err)

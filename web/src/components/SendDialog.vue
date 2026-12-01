@@ -44,6 +44,14 @@ async function ask() {
   confirmButton.value?.focus()
 }
 
+// A 409 (changed in another tab, nobody left, a plan made meanwhile): the
+// send is not repeated; the campaign is read as it is now.
+async function reloadCampaign() {
+  error.value = null
+  open.value = false
+  await store.refresh()
+}
+
 async function send() {
   sending.value = true
   try {
@@ -97,15 +105,17 @@ async function send() {
       </p>
       <ErrorBanner
         :error="error"
-        retry
+        :retry="error?.status !== 409"
+        :reload="error?.status === 409"
         @retry="send"
+        @reload="reloadCampaign"
       />
       <div class="actions">
         <button
           ref="confirmButton"
           type="button"
           class="primary"
-          :disabled="sending"
+          :disabled="sending || error?.status === 409"
           data-test="confirm-send"
           @click="send"
         >

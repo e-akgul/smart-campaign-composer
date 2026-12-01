@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -167,21 +166,22 @@ func Prepare(ctx context.Context, db DB, token string, batch []Leased, rc Render
 			}
 			// The message's own set and language (D30).
 			r, err := content.MessageLang(m.Channel, i.tpl, i.vars, footer, i.cta, unsubscribe, content.LangOf(i.variant))
-			if errors.Is(err, content.ErrRenderLimit) {
+			if err == nil {
+				rendered, err = encode(r)
+			}
+			// A message that cannot be rendered fails on its own (render
+			// limit): it does not send the whole batch back again and
+			// again (audit, group 1).
+			if err != nil {
 				limitIDs = append(limitIDs, m.ID)
 				continue
-			}
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if rendered, err = encode(r); err != nil {
-				return nil, nil, nil, err
 			}
 			renderIDs, renders = append(renderIDs, m.ID), append(renders, rendered)
 		}
 		payload, err := body(m.Address, rendered)
 		if err != nil {
-			return nil, nil, nil, err
+			limitIDs = append(limitIDs, m.ID)
+			continue
 		}
 		ready = append(ready, Ready{Leased: m, Payload: payload})
 	}

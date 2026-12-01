@@ -1,6 +1,7 @@
 package segment
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,8 +46,26 @@ func Where(b *Builder, r Rule, asOf time.Time) string {
 
 // fragment is the registry's SQL for one condition. Field and operator names
 // were validated against the registry; only their constant fragments appear.
+//
+// A stored rule is trusted to have been validated, but the registry can
+// change after it was stored (a field renamed or removed) and a row can be
+// edited by hand: a condition that does not fit is FALSE, nobody, rather
+// than a panic in the worker or a wider audience (audit, group 1).
 func fragment(b *Builder, c Condition, clock func() string) string {
-	f, _ := fieldByName(c.Field)
+	f, ok := fieldByName(c.Field)
+	if !ok || !slices.Contains(f.Ops, c.Op) {
+		return "FALSE"
+	}
+	switch f.Name {
+	case "city", "language":
+		if len(c.Values) == 0 {
+			return "FALSE"
+		}
+	default:
+		if c.Value == nil || c.WindowDays == nil {
+			return "FALSE"
+		}
+	}
 	switch f.Name {
 	case "city":
 		codes := b.Arg(c.Values) + "::text[]"

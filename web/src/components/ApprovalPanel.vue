@@ -16,6 +16,11 @@ import SendDialog from './SendDialog.vue'
 // text (R30b).
 const props = withDefaults(defineProps<{ busy?: boolean }>(), { busy: false })
 const store = useCampaignStore()
+// A 409: the campaign changed elsewhere; it is read as it is now.
+async function reloadCampaign() {
+  error.value = null
+  await store.refresh()
+}
 const acks = ref<string[]>([])
 const note = ref('')
 const approving = ref(false)
@@ -129,7 +134,11 @@ async function approve() {
           >{{ noteLength }} / {{ noteMax }}</span>
         </label>
       </div>
-      <ErrorBanner :error="error" />
+      <ErrorBanner
+        :error="error"
+        :reload="error?.status === 409"
+        @reload="reloadCampaign"
+      />
       <div>
         <button
           type="button"

@@ -577,3 +577,40 @@ func TestContentScenariosForLimitsAndVariables(t *testing.T) {
 		}
 	}
 }
+
+// Flow audit, group 3: a shutdown also ends a running audience generation
+// (it is not a stream, but it waits on the model for as long): the client
+// gets UNAVAILABLE at once, the lease is released, nothing is logged as a
+// failure, and the drain does not wait for the model.
+func TestShutdownEndsTheAudienceGeneration(t *testing.T) {
+	d := testdb.Seeded(t)
+	tap := newTap(false)
+	logs := &lockedBuffer{}
+	shutdown, begin := context.WithCancel(context.Background())
+	defer begin()
+	s := startWith(t, d, testkit.Options{
+		OnRequest: tap.onRequest, SlowDelay: 10 * time.Second,
+		Log: slog.New(slog.NewTextHandler(logs, nil)), Shutdown: shutdown,
+	})
+	id, _ := s.create(sampleBrief + " [mock:slow]").body["id"].(string)
+	got := make(chan response, 1)
+	go func() { got <- s.generate(id, `"1"`) }()
+	tap.wait(t)
+	begun := time.Now()
+	begin()
+	var r response
+	select {
+	case r = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the audience generation did not end at the shutdown")
+	}
+	if r.status != http.StatusServiceUnavailable || r.code() != "UNAVAILABLE" || time.Since(begun) > 3*time.Second {
+		t.Fatalf("%d %s after %s", r.status, r.raw, time.Since(begun))
+	}
+	if n := scalar(t, d, `SELECT count(*) FROM campaigns WHERE id = $1 AND gen_lease_token IS NOT NULL`, id); n != 0 {
+		t.Fatal("the lease was kept")
+	}
+	if strings.Contains(logs.String(), "request failed") {
+		t.Fatalf("the shutdown was logged as a failure:\n%s", logs.String())
+	}
+}

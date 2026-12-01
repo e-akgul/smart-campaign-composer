@@ -284,3 +284,42 @@ func TestAPISchemaHasNoUnsupportedKeywords(t *testing.T) {
 		t.Errorf("API schema lost structure: %s", text)
 	}
 }
+
+// Audit, group 1: a stored rule that no longer fits the registry (a field
+// renamed or removed, a value missing) never panics and never widens the
+// audience: the condition selects nobody.
+func TestAStaleRuleSelectsNobody(t *testing.T) {
+	one, thirty := 1, 30
+	for name, c := range map[string]segment.Condition{
+		"unknown field":       {Field: "no_such_field", Op: "lte", Value: &one, WindowDays: &thirty},
+		"unknown field eq 0":  {Field: "no_such_field", Op: "eq", Value: new(int), WindowDays: &thirty},
+		"count without value": {Field: "purchase_count", Op: "gte", WindowDays: &thirty},
+		"count without days":  {Field: "purchase_count", Op: "gte", Value: &one},
+		"city without values": {Field: "city", Op: "in"},
+		// Review C #3: an operator the field does not have.
+		"city eq":          {Field: "city", Op: "eq", Values: []string{"istanbul"}},
+		"count gt":         {Field: "purchase_count", Op: "gt", Value: &one, WindowDays: &thirty},
+		"language not_in":  {Field: "language", Op: "not_in", Values: []string{"en"}},
+		"count without op": {Field: "purchase_count", Value: &one, WindowDays: &thirty},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &segment.Builder{}
+			sql := segment.Where(b, segment.Rule{Conditions: []segment.Condition{c}}, time.Now())
+			if !strings.Contains(sql, "FALSE") {
+				t.Fatalf("%s compiles to %q, not to nobody", name, sql)
+			}
+		})
+	}
+	// Every operator the registry gives a field still selects people.
+	for _, f := range segment.Fields {
+		for _, op := range f.Ops {
+			c := segment.Condition{Field: f.Name, Op: op, Values: []string{"istanbul"}, Value: &one, WindowDays: &thirty}
+			if f.Name == "language" {
+				c.Values = []string{"tr"}
+			}
+			if sql := segment.Where(&segment.Builder{}, segment.Rule{Conditions: []segment.Condition{c}}, time.Now()); strings.Contains(sql, "FALSE") {
+				t.Fatalf("%s %s compiles to nobody: %q", f.Name, op, sql)
+			}
+		}
+	}
+}

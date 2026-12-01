@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"scc/internal/ids"
+	"scc/internal/logx"
 	"scc/internal/metrics"
 	"scc/internal/provider"
 )
@@ -31,7 +33,11 @@ type Config struct {
 	MaxAttempts     int
 	MaxWait         time.Duration // since the first attempt (K1)
 	Drain           time.Duration // SIGTERM budget (R35a)
-	Render          RenderConfig
+	// DBTimeout bounds one database call of a round (prepare, slots, one
+	// try of a result write): a database that hangs without answering does
+	// not stop the channel (audit, group 1). Zero means 10 s.
+	DBTimeout time.Duration
+	Render    RenderConfig
 	// Reserve replaces Reserve in tests (a reservation reply that comes back
 	// late); nil means Reserve.
 	Reserve ReserveFunc
@@ -43,7 +49,7 @@ func DefaultConfig() Config {
 		Rate: 90, Batch: 64, MaxOutstanding: 128, Senders: 64, Lead: 250 * time.Millisecond, Poll: 250 * time.Millisecond,
 		LateTolerance: 5 * time.Millisecond, Lease: 30 * time.Second, ProviderTimeout: 5 * time.Second,
 		BackoffBase: 2 * time.Second, BackoffCap: 60 * time.Second, MaxAttempts: 6, MaxWait: 5 * time.Minute,
-		Drain: 10 * time.Second,
+		Drain: 10 * time.Second, DBTimeout: 10 * time.Second,
 	}
 }
 
@@ -112,7 +118,7 @@ func (x *Dispatcher) channel(ctx context.Context, ch string) {
 			sleep(ctx, 5*time.Millisecond)
 			continue
 		}
-		if !c.round(ctx) {
+		if !c.safeRound(ctx) {
 			sleep(ctx, cfg.Poll)
 		}
 	}
@@ -125,7 +131,44 @@ func (x *Dispatcher) channel(ctx context.Context, ch string) {
 	}
 }
 
-// round leases, prepares and schedules one batch; false when nothing was due.
+// safeRound is round with a panic logged and treated as an idle round: the
+// messages the round still held go back at once (round's own recover), so
+// a panic does not count as a crash of each of them (review A #5); the
+// channel goes on.
+func (c *channelRun) safeRound(ctx context.Context) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.x.d.Log.Error("channel round panicked", "channel", c.ch, "panic", logx.PanicValue(r), "stack", string(debug.Stack()))
+			ok = false
+		}
+	}()
+	return c.round(ctx)
+}
+
+// held is the set of leased messages a round has not handed on yet (to a
+// send, a settle, or back with a release).
+type held map[string]struct{}
+
+func (h held) drop(id string) { delete(h, id) }
+
+func (h held) ids() []string {
+	out := make([]string, 0, len(h))
+	for id := range h {
+		out = append(out, id)
+	}
+	return out
+}
+
+func (c *channelRun) dbTimeout() time.Duration {
+	if t := c.x.d.Config.DBTimeout; t > 0 {
+		return t
+	}
+	return 10 * time.Second
+}
+
+// round leases, prepares and schedules one batch; false when nothing was due
+// or a step failed (the channel then waits its poll before the next round,
+// instead of leasing and releasing in a hot loop).
 func (c *channelRun) round(ctx context.Context) bool {
 	x, cfg := c.x, c.x.d.Config
 	token := ids.New()
@@ -144,6 +187,20 @@ func (c *channelRun) round(ctx context.Context) bool {
 	if len(batch) == 0 {
 		return false
 	}
+	// A panic below gives back what the round still holds, then goes on to
+	// safeRound (review A #5).
+	h := held{}
+	for _, m := range batch {
+		h[m.ID] = struct{}{}
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if ids := h.ids(); len(ids) > 0 {
+				c.release(token, ids)
+			}
+			panic(r)
+		}
+	}()
 	reclaimed := 0
 	for _, m := range batch {
 		if m.Reclaimed {
@@ -155,15 +212,25 @@ func (c *channelRun) round(ctx context.Context) bool {
 		c.release(token, idsOf(batch))
 		return false
 	}
-	ready, settle, ended, err := Prepare(ctx, x.d.Control, token, batch, cfg.Render)
+	pctx, pcancel := context.WithTimeout(ctx, c.dbTimeout())
+	ready, settle, ended, err := Prepare(pctx, x.d.Control, token, batch, cfg.Render)
+	pcancel()
 	// Skips committed before a later failure are counted too.
 	for k, n := range ended {
 		x.d.Metrics.Skipped(c.ch, k[0], k[1], n)
 	}
 	if err != nil {
-		x.d.Log.Error("prepare failed", "channel", c.ch, "error", err.Error())
+		if ctx.Err() == nil { // a shutdown is not a failure (review A #11)
+			x.d.Log.Error("prepare failed", "channel", c.ch, "error", err.Error())
+		}
 		c.release(token, idsOf(batch))
-		return true
+		return false
+	}
+	for _, m := range batch {
+		h.drop(m.ID) // skipped or failed by Prepare: no longer leased
+	}
+	for _, m := range ready {
+		h[m.ID] = struct{}{}
 	}
 	for _, s := range settle {
 		c.start()
@@ -174,13 +241,15 @@ func (c *channelRun) round(ctx context.Context) bool {
 	}
 	slots, err := c.reserve(ctx, len(ready))
 	if err != nil {
-		x.d.Log.Error("reserve failed", "channel", c.ch, "error", err.Error())
+		if ctx.Err() == nil {
+			x.d.Log.Error("reserve failed", "channel", c.ch, "error", err.Error())
+		}
 		ids := make([]string, len(ready))
 		for i, m := range ready {
 			ids[i] = m.ID
 		}
 		c.release(token, ids)
-		return true
+		return false
 	}
 	// Each slot goes out at its moment on the database clock, mapped to ours:
 	// a reply that came back late does not move the batch (the first slots
@@ -188,6 +257,7 @@ func (c *channelRun) round(ctx context.Context) bool {
 	// another's, nor on its own previous one (D2).
 	for k, m := range ready {
 		deadline := x.clock.local(slots.Start.Add(time.Duration(k) * slots.Interval))
+		h.drop(m.ID)
 		if !fits(deadline, cfg.ProviderTimeout, leasedAt.Add(m.LeaseLeft)) {
 			c.release(token, []string{m.ID})
 			continue
@@ -206,7 +276,9 @@ func (c *channelRun) reserve(ctx context.Context, n int) (Slots, error) {
 	if f == nil {
 		f = Reserve
 	}
-	s, err := f(ctx, c.x.d.Control, c.ch, n, c.interval, slotLead)
+	rctx, cancel := context.WithTimeout(ctx, c.dbTimeout())
+	defer cancel()
+	s, err := f(rctx, c.x.d.Control, c.ch, n, c.interval, slotLead)
 	if err == nil {
 		c.x.clock.observe(s.Sent, s.Received, s.At)
 	}
@@ -254,6 +326,7 @@ func (c *channelRun) finish() {
 // released as it was; one already sent finishes.
 func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, leasedAt time.Time) {
 	defer c.finish()
+	defer c.recoverMessage(m.ID)
 	x, cfg := c.x, c.x.d.Config
 	for tries := 0; ; tries++ {
 		// A new slot can fall after the lease too (S37).
@@ -345,6 +418,7 @@ func (c *channelRun) send(ctx context.Context, token string, m Ready, deadline, 
 // provider's record of its key decides.
 func (c *channelRun) settle(ctx context.Context, token string, s Settle) {
 	defer c.finish()
+	defer c.recoverMessage(s.ID)
 	sctx := context.WithoutCancel(ctx)
 	status, reason, id := Resolve(sctx, c.x.d.Provider, s.ID, s.Skip)
 	why := "crashed too often"
@@ -380,7 +454,11 @@ func batchFor(cfg Config, interval time.Duration) int {
 func (c *channelRun) write(ctx context.Context, f Finish, until time.Time) {
 	retried := false
 	for {
-		ok, err := Apply(ctx, c.x.d.Results, f)
+		// One try at a time is bounded: a write that hangs is tried again
+		// until the lease ends, not waited for forever.
+		actx, cancel := context.WithTimeout(ctx, min(c.dbTimeout(), max(time.Until(until), time.Second)))
+		ok, err := Apply(actx, c.x.d.Results, f)
+		cancel()
 		if err == nil {
 			// After a failed try the write may have committed with its answer
 			// lost: then the row already holds this result.
@@ -419,6 +497,17 @@ func (c *channelRun) alreadyWritten(ctx context.Context, f Finish) bool {
 
 // release gives messages back with a short context of its own: it also runs
 // while the worker shuts down.
+// recoverMessage keeps a panic in the work on one message from taking the
+// worker down (review A #8). The message keeps its lease: when it expires
+// the message is taken again and counts a crash, so a message that panics
+// every time ends after five of them (S38) instead of looping; one that was
+// sent in the meantime is repeated with the same key (D3).
+func (c *channelRun) recoverMessage(id string) {
+	if r := recover(); r != nil {
+		c.x.d.Log.Error("message work panicked", "channel", c.ch, "message_id", id, "panic", logx.PanicValue(r), "stack", string(debug.Stack()))
+	}
+}
+
 func (c *channelRun) release(token string, ids []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

@@ -219,6 +219,8 @@ export interface Snapshot {
   variants?: Record<string, Counters>
   progress: number
   as_of: string
+  /** The database could not be read: the last numbers, not the numbers of now. */
+  stale?: boolean
 }
 
 export interface Rendered {

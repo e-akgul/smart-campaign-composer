@@ -38,6 +38,8 @@ export interface ApiResponse<T> {
   data: T
   /** The campaign version from the ETag header, when present. */
   version: number | null
+  /** The server repeated its first answer to this key (D13): the body may be older than the campaign is now. */
+  replayed: boolean
 }
 
 /** A fresh key: 32 hex characters. */
@@ -79,7 +81,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}, fetchI
   if (!res.ok) throw errorFromBody(res.status, res.statusText, json)
   const tag = res.headers.get('ETag')
   const version = tag ? Number(tag.replaceAll('"', '')) : null
-  return { data: json as T, version: Number.isFinite(version) ? version : null }
+  return { data: json as T, version: Number.isFinite(version) ? version : null, replayed: res.headers.get('Idempotent-Replayed') === 'true' }
 }
 
 /** The ApiError of an error envelope (or of a body that is not one). */

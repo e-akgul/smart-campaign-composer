@@ -95,8 +95,8 @@ async function generate() {
       <button
         type="button"
         :class="{ primary: !saved }"
-        :disabled="disabled || (writing && !saved && store.contentDirty)"
-        :title="writing && !saved && store.contentDirty ? 'Elle yazdığınız metin kaydedilmedi; önce kaydedin ya da silin.' : undefined"
+        :disabled="disabled || store.contentDirty"
+        :title="store.contentDirty ? 'Kaydedilmemiş değişiklik var; önce kaydedin ya da geri alın.' : undefined"
         data-test="generate-content"
         @click="generate"
       >

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName, Condition } from '../api/types'
@@ -28,8 +28,12 @@ const elapsed = ref(0)
 let timer: ReturnType<typeof setInterval> | undefined
 
 const segment = computed(() => store.detail?.segment ?? null)
-const elsewhere = computed(() => !store.generating && store.detail?.generation.in_progress === true)
-const disabled = computed(() => props.busy || saving.value || store.generating || elsewhere.value)
+// This tab writing the content holds the lease too: that is not "another
+// tab", and a new audience waits for it (audit, group 2).
+const contentRunning = computed(() => store.content.status === 'waiting' || store.content.status === 'streaming')
+const elsewhere = computed(() => !store.generating && !contentRunning.value && store.detail?.generation.in_progress === true)
+const disabled = computed(() => props.busy || saving.value || store.generating || contentRunning.value || elsewhere.value)
+const stale = computed(() => segment.value !== null && store.briefChangedAfterAudience === store.detail?.id)
 const retryable = new Set(['LLM_OUTPUT_INVALID', 'LLM_UNAVAILABLE', 'LLM_TIMEOUT', 'GENERATION_IN_PROGRESS', 'VERSION_CONFLICT', 'NETWORK', 'UNAVAILABLE', 'INTERNAL'])
 const reason = computed(() => (error.value?.code === 'SEGMENT_UNINTERPRETABLE' ? String(error.value.params.reason ?? '') : ''))
 const suggestion = computed(() => {
@@ -70,21 +74,50 @@ onBeforeUnmount(() => {
   stopFollowing()
 })
 
+function startTimer() {
+  stopTimer()
+  elapsed.value = Math.max(0, Math.floor((Date.now() - store.generatingSince) / 1000))
+  timer = setInterval(() => {
+    elapsed.value = Math.max(0, Math.floor((Date.now() - store.generatingSince) / 1000))
+  }, 1000)
+}
+
+// The page was left while this tab generated the audience and opened
+// again: the timer goes on from the start, and an error that came while
+// the page was away is shown (audit, group 2).
+onMounted(() => {
+  if (store.generating) startTimer()
+  const e = store.segmentError
+  if (e && e.id === store.detail?.id) {
+    error.value = e.error
+    store.segmentError = null
+  }
+})
+watch(
+  () => store.generating,
+  (on) => {
+    if (on) startTimer()
+    else stopTimer()
+  },
+)
+watch(
+  () => store.segmentError,
+  (e) => {
+    if (e && e.id === store.detail?.id) {
+      error.value = e.error
+      store.segmentError = null
+    }
+  },
+)
+
 async function generate() {
   error.value = null
   saveFailed.value = false
-  elapsed.value = 0
-  stopTimer()
-  timer = setInterval(() => {
-    elapsed.value += 1
-  }, 1000)
   try {
     await store.generateSegment()
     editing.value = false
-  } catch (e) {
-    error.value = toApiError(e)
-  } finally {
-    stopTimer()
+  } catch {
+    // the store keeps the error; the watcher above shows it
   }
 }
 
@@ -226,6 +259,14 @@ async function saveValues(conditions: Condition[]) {
       </button>
     </p>
 
+    <p
+      v-if="stale"
+      class="stale"
+      data-test="audience-stale"
+    >
+      Brief değişti: bu kitle önceki brief'ten çıkarıldı. Yeni brief'e uymuyorsa kitleyi yeniden çıkarın ya da değerleri düzeltin.
+    </p>
+
     <div
       v-if="error"
       class="error"
@@ -311,6 +352,14 @@ async function saveValues(conditions: Condition[]) {
 </template>
 
 <style scoped>
+.stale {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+  font-size: 0.9rem;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

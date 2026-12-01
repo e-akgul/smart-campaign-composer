@@ -17,7 +17,7 @@ Her `/api/` isteği şu kontrollerden geçer; kontrolü geçemeyen istek işleyi
 | Gövde | En fazla 64 KiB; tek bir JSON değeri; yinelenen anahtar yok; geçerli UTF-8; metinlerde U+0000 yok | 413 `BODY_TOO_LARGE`, 400 `INVALID_JSON` |
 | Şema | Bilinmeyen alan yok, tipler doğru | 422 `VALIDATION_FAILED` |
 
-- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma, onay ya da gönder isteği ilk yanıtı bayt bayt tekrarlar ve ikinci bir etki yaratmaz; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Onay ve gönderde karşılaştırma `If-Match`'i de kapsar: aynı anahtar başka bir sürümle 422 alır. Anahtarın kapsamı uçtur; onay ve gönderde kampanya da kapsama girer. Yalnızca 2xx yanıtlar saklanır (24 saat). Anahtar her veri değiştiren istekte zorunludur (CSRF); diğer isteklerde yanıt tekrarlanmaz.
+- **Tekrar:** Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanan oluşturma, onay ya da gönder isteği ilk yanıtı bayt bayt tekrarlar ve ikinci bir etki yaratmaz; farklı gövdeyle 422 `IDEMPOTENCY_KEY_REUSED` alır. Onay ve gönderde karşılaştırma `If-Match`'i de kapsar: aynı anahtar başka bir sürümle 422 alır. Anahtarın kapsamı uçtur; onay ve gönderde kampanya da kapsama girer. Yalnızca 2xx yanıtlar saklanır (24 saat). Tekrar edilen yanıt `Idempotent-Replayed: true` başlığını taşır: gövde ilk yanıtındır ve kampanyanın o arada değişmiş hâlinden eski olabilir; arayüz bu başlıkta kampanyayı yeniden okur (D31). Anahtar her veri değiştiren istekte zorunludur (CSRF); diğer isteklerde yanıt tekrarlanmaz.
 - **Sürüm:** Kampanya yanıtları `ETag: "<version>"` taşır. Düzenlemeler `If-Match: "<version>"` ister: başlık yoksa 428 `IF_MATCH_REQUIRED`, biçimi yanlışsa 400 `IF_MATCH_INVALID`, sürüm eskiyse 409 `VERSION_CONFLICT` (`params.current_version` ile).
 - **İzleme:** Her yanıt `X-Request-ID` taşır; nginx'in verdiği kimlik korunur ve loglarda `request_id` alanında görünür.
 
@@ -161,6 +161,7 @@ Hatalarda kampanya değişmez ve kira bırakılır:
 | Geçici hatalar sürdü | 503 `LLM_UNAVAILABLE` |
 | Çağrı zaman aşımları (30 sn) retry'ları da tüketti ya da adım (100 sn) süresi doldu | 504 `LLM_TIMEOUT` |
 | İstek reddedildi (400, 402, 403, 404 ve diğer kalıcı durumlar) ya da anahtar geçersiz (401) | 502 `LLM_REQUEST_REJECTED`, `LLM_AUTH_FAILED`; retry yok, mock'a geçilmez |
+| Sunucu kapanmaya başladı (model çağrısı iptal edilir) | 503 `UNAVAILABLE`; istemci yeniden deneyebilir (D31) |
 
 Örnek: model şehir değerine SQL koyarsa değer yalnızca veridir; doğrulayıcı onu reddeder, SQL'e hiç ulaşmaz (R30a). Mock'ta `[mock:sql_injection]` yönergesiyle:
 
@@ -343,6 +344,7 @@ Gönderim durumunun anlık görüntüsü (R21a). Bütün sayılar tek sorgudan g
 - `variants` (D30): kampanya birden fazla metin setiyle gidiyorsa set başına sayaçlar (`tr`, `tr_b`, `en`, `en_b`; her biri `totals` gibi). Tek setli kampanyada alan yoktur.
 - `failure_reasons`: `rejected` (400/422), `exhausted` (denemeler ya da süre bitti), `outcome_unknown` (belirsiz ve sağlayıcıdan sonuç alınamadı), `render_limit` (kişiselleştirme sınırı aştı), `payload_mismatch`. `skip_reasons`: `no_consent`, `invalid_contact`.
 - `expanding`: kampanya `sending` ama worker mesajları henüz oluşturmadı. O kısa anda sayılar sıfırdır, arayüz "Mesajlar kuyruğa alınıyor…" der.
+- `stale` (yalnızca `/events`, D31): sunucu veritabanını okuyamıyor; sayılar son okunanlardır. Bir kez gönderilir, ilk başarılı okumada alan kalkar. Normalde alan yoktur.
 - `progress` = (gönderildi + başarısız + atlandı) / toplam. Bütün mesajlar bitince durum `completed`, başarısız varsa `completed_with_failures` olur.
 
 ### `GET /api/campaigns/{id}/events`
@@ -404,7 +406,7 @@ data: {"seq":1,"campaign_id":"…","status":"draft",…}
 | `NOT_FOUND` | 404 | Yol ya da kampanya yok |
 | `METHOD_NOT_ALLOWED` | 405 | Yol var, yöntem yok (`Allow` başlığıyla) |
 | `INTERNAL` | 500 | Beklenmeyen hata; ayrıntı yalnızca logda |
-| `UNAVAILABLE` | 503 | Veritabanına ulaşılamıyor, istemci isteği bıraktı ya da sunucu kapanırken süren bir akış kesildi |
+| `UNAVAILABLE` | 503 | Veritabanına ulaşılamıyor, istemci isteği bıraktı ya da sunucu kapanırken süren bir akış veya kitle üretimi kesildi |
 | `BRIEF_EMPTY` | 422 | Brief boş ya da yalnız boşluk |
 | `BRIEF_TOO_SHORT` | 422 | Brief 10 karakterden kısa |
 | `BRIEF_TOO_LONG` | 422 | Brief 2.000 karakterden uzun |

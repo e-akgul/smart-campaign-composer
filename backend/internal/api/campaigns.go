@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,7 +106,7 @@ func (a *API) withReplay(w http.ResponseWriter, r *http.Request, scope string, b
 		}
 		switch outcome {
 		case idem.Replay:
-			resp = *stored
+			resp = replayed(*stored)
 			return nil
 		case idem.Mismatch:
 			return apperr.New(apperr.IdempotencyKeyReused, "this Idempotency-Key was used with a different request")
@@ -125,6 +127,22 @@ func (a *API) withReplay(w http.ResponseWriter, r *http.Request, scope string, b
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.Status)
 	_, _ = w.Write(resp.Body)
+}
+
+// ReplayedHeader marks a repeated answer (audit, group 3): the body is the
+// first answer's, byte for byte, and may be older than the campaign is now; a
+// client that lost the first answer reads the campaign again.
+const ReplayedHeader = "Idempotent-Replayed"
+
+// replayed is a stored answer marked as a repeat.
+func replayed(s idem.Stored) idem.Stored {
+	h := make(map[string]string, len(s.Headers)+1)
+	for k, v := range s.Headers {
+		h[k] = v
+	}
+	h[ReplayedHeader] = "true"
+	s.Headers = h
+	return s
 }
 
 // storedJSON is a response to record: status, ETag and the JSON body.
@@ -214,7 +232,7 @@ func (a *API) createCampaign(w http.ResponseWriter, r *http.Request) {
 		}
 		switch outcome {
 		case idem.Replay:
-			resp = *stored
+			resp = replayed(*stored)
 			return nil
 		case idem.Mismatch:
 			return apperr.New(apperr.IdempotencyKeyReused, "this Idempotency-Key was used with a different request")
@@ -308,8 +326,16 @@ func (a *API) generateSegment(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	d, err := a.campaigns.GenerateSegment(r.Context(), r.PathValue("id"), version)
+	// The model may take a minute: like a stream, the call ends when the
+	// server starts shutting down, so it does not hold the drain; the lease is
+	// released and the client may try again (audit, group 3).
+	ctx, cancel := httpx.StreamContext(r)
+	defer cancel()
+	d, err := a.campaigns.GenerateSegment(ctx, r.PathValue("id"), version)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil && r.Context().Err() == nil {
+			err = apperr.New(apperr.Unavailable, "the server is shutting down")
+		}
 		a.fail(w, r, err)
 		return
 	}

@@ -4,10 +4,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ApiError } from '../api/client'
 import { errorMessage, fieldMessageAt } from '../i18n/errors'
 
-const props = withDefaults(defineProps<{ error: ApiError | null; retry?: boolean }>(), { retry: false })
+// reload: the campaign changed elsewhere (a 409): the way out is to load it
+// as it is now, not to repeat the request (audit, group 2).
+const props = withDefaults(defineProps<{ error: ApiError | null; retry?: boolean; reload?: boolean }>(), { retry: false, reload: false })
 // expired: the wait of a RATE_LIMITED error is over; the parent drops the
 // error, and with it the box around this banner.
-const emit = defineEmits<{ retry: []; expired: [] }>()
+const emit = defineEmits<{ retry: []; expired: []; reload: [] }>()
 
 // RATE_LIMITED carries the wait in seconds (R36g). It is counted down on the
 // screen, and the message goes away when the wait is over: a fixed "4 sn
@@ -82,6 +84,14 @@ const spoken = computed(() => textWith(first.value))
       @click="emit('retry')"
     >
       Tekrar dene
+    </button>
+    <button
+      v-if="reload"
+      type="button"
+      data-test="reload-campaign"
+      @click="emit('reload')"
+    >
+      Güncel hâlini yükle
     </button>
   </div>
 </template>

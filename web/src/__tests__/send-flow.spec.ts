@@ -308,6 +308,34 @@ describe('dashboard', () => {
     source?.emit(snapshot({ seq: 2, status: 'completed_with_failures', progress: 1 }))
     await flushPromises()
     expect(w.find('[data-test="finished"]').text()).toContain('Hatalarla tamamlandı')
+    // Audit, group 3: nothing changes after the end, so the stream is closed.
+    expect(source?.closed).toBe(true)
+    // Review B #2: and the last rates are not left on screen as the rates of now.
+    expect(w.find('[data-test="row-sms"]').text()).not.toContain('82.4')
+  })
+
+  // Audit, group 3: when the server cannot read the database the last
+  // numbers stay, but the page does not call them live, and the rates of a
+  // moment ago are not shown as the rates of now.
+  it('says when the numbers cannot be updated', async () => {
+    FakeSource.all = []
+    stub([sending])
+    vi.stubGlobal('EventSource', FakeSource)
+    const w = await render()
+    const source = FakeSource.all.at(-1)
+    source?.emit(snapshot())
+    await flushPromises()
+    expect(w.find('[data-test="row-sms"]').text()).toContain('82.4')
+    source?.emit({ ...snapshot({ seq: 2 }), stale: true } as Partial<Snapshot>)
+    await flushPromises()
+    const conn = w.find('[data-test="connection"]').text()
+    expect(conn).not.toContain('Canlı')
+    expect(conn).toContain('güncellenemiyor')
+    expect(w.find('[data-test="row-sms"]').text()).not.toContain('82.4')
+    expect(source?.closed).toBe(false)
+    source?.emit(snapshot({ seq: 3 }))
+    await flushPromises()
+    expect(w.find('[data-test="connection"]').text()).toContain('Canlı')
   })
 
   // D29: each channel gets a card with its counters and a per-second rate

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { toApiError, type ApiError } from '../api/client'
 import type { ChannelName } from '../api/types'
@@ -27,17 +28,26 @@ const store = useCampaignStore()
 const meta = useMetaStore()
 void meta.load()
 
-// The URL is the source of truth: a reload restores the campaign (R1).
-watch(
-  () => props.id,
-  (id) => store.load(id),
-  { immediate: true },
-)
-
 const saving = ref(false)
 const saveError = ref<ApiError | null>(null)
 const editingBrief = ref(false)
 const draftBrief = ref('')
+
+// The URL is the source of truth: a reload restores the campaign (R1). The
+// page is reused for the next campaign: what was being written for the one
+// left behind does not stay to be saved onto it (review B #4).
+watch(
+  () => props.id,
+  (id, before) => {
+    if (before !== undefined && id !== before) {
+      editingBrief.value = false
+      draftBrief.value = ''
+      saveError.value = null
+    }
+    void store.load(id)
+  },
+  { immediate: true },
+)
 const channels = ref<ChannelName[]>([])
 const languages = ref<string[]>(['tr'])
 const ab = ref(false)
@@ -59,6 +69,32 @@ watch(
 const started = computed(() => ['sending', 'completed', 'completed_with_failures'].includes(store.detail?.status ?? ''))
 const scheduled = computed(() => store.detail?.status === 'scheduled')
 const locked = computed(() => started.value || scheduled.value)
+// Unsaved work on the page: the content editor's changes or a brief being
+// rewritten. Leaving asks first (audit, group 2).
+const unsaved = computed(
+  () => store.contentDirty || (editingBrief.value && draftBrief.value !== (store.detail?.brief ?? '')),
+)
+// A guard of the page's own (it works wherever the page is rendered):
+// leaving it, or opening another campaign, asks first.
+const router = useRouter()
+let removeGuard: () => void = () => {}
+function beforeUnload(e: BeforeUnloadEvent) {
+  if (!unsaved.value) return
+  e.preventDefault()
+  e.returnValue = '' // older browsers ask only when this is set (review B #16)
+}
+onMounted(() => {
+  removeGuard = router.beforeEach((to, from) => {
+    if (to.path === from.path || !unsaved.value) return true
+    return window.confirm('Kaydedilmemiş değişiklikler var. Sayfadan çıkarsanız kaybolur. Çıkılsın mı?')
+  })
+  window.addEventListener('beforeunload', beforeUnload)
+})
+onBeforeUnmount(() => {
+  removeGuard()
+  window.removeEventListener('beforeunload', beforeUnload)
+})
+
 // The model is working on this campaign, here or in another tab.
 const working = computed(
   () =>
@@ -199,8 +235,8 @@ async function reload() {
 
       <ErrorBanner
         :error="saveError"
-        :retry="saveError?.code === 'VERSION_CONFLICT'"
-        @retry="reload"
+        :reload="saveError?.status === 409"
+        @reload="reload"
       />
 
       <div
@@ -236,7 +272,7 @@ async function reload() {
                   v-if="!editingBrief"
                   type="button"
                   class="quiet"
-                  :disabled="saving || locked"
+                  :disabled="saving || locked || working"
                   data-test="edit-brief"
                   @click="startBrief"
                 >
@@ -276,7 +312,7 @@ async function reload() {
               </template>
               <ChannelToggles
                 v-model="channels"
-                :disabled="saving || locked"
+                :disabled="saving || locked || working"
                 @update:model-value="saveChannels"
               />
               <!-- The option waits for an unsaved edit (it would rebuild the
@@ -315,7 +351,7 @@ async function reload() {
           <ApprovalPanel
             v-if="!started"
             id="step-approval"
-            :busy="saving"
+            :busy="saving || working"
           />
         </div>
         <CampaignSummary

@@ -59,6 +59,17 @@ export const useCampaignStore = defineStore('campaign', () => {
     return true
   }
 
+  // The answer of an action: a repeated one (the first answer was lost) may
+  // be older than the campaign is now, so the campaign is read again
+  // (audit, group 3).
+  async function settleAnswer(id: string, r: { data: CampaignDetail; replayed: boolean }): Promise<void> {
+    if (!r.replayed) {
+      settle(id, r.data)
+      return
+    }
+    if (detail.value?.id === id) await refresh()
+  }
+
   // Each load is numbered; only the latest one lands (a slow answer for the
   // campaign opened before does not replace the one opened after).
   let loads = 0
@@ -66,8 +77,10 @@ export const useCampaignStore = defineStore('campaign', () => {
     const n = ++loads
     if (detail.value?.id !== id) {
       // The page now shows another campaign: the run of the one left behind
-      // is not this page's.
+      // is not this page's, and nothing of it stays on screen to be acted
+      // on while the next one loads (audit, group 2).
       content.value = idleRun()
+      detail.value = null
     }
     loading.value = true
     try {
@@ -93,6 +106,9 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
     })
     settle(current.id, r.data)
+    if (changes.brief !== undefined && current.segment && changes.brief !== current.brief) {
+      briefChangedAfterAudience.value = current.id
+    }
   }
 
   // Re-reads the campaign without touching the loading and error state, to
@@ -114,12 +130,22 @@ export const useCampaignStore = defineStore('campaign', () => {
   // another campaign is not busy with it.
   const generatingFor = ref<string | null>(null)
   const generating = computed(() => generatingFor.value !== null && generatingFor.value === detail.value?.id)
+  // When this tab's audience generation started, and the error of one that
+  // ended while its page was not shown: the panel picks both up when it
+  // mounts again (audit, group 2).
+  const generatingSince = ref(0)
+  const segmentError = ref<{ id: string; error: ApiError } | null>(null)
+  // A brief saved after the audience was made: the audience may no longer
+  // fit it (audit, group 2). Per campaign, for this page's life.
+  const briefChangedAfterAudience = ref<string | null>(null)
   // R8d: the content editor holds unsaved changes; approval waits for them.
   const contentDirty = ref(false)
   async function generateSegment(): Promise<void> {
     const current = detail.value
     if (!current || generating.value) return
     generatingFor.value = current.id
+    generatingSince.value = Date.now()
+    segmentError.value = null
     try {
       const r = await request<CampaignDetail>(`/api/campaigns/${current.id}/segment`, {
         method: 'POST',
@@ -127,6 +153,10 @@ export const useCampaignStore = defineStore('campaign', () => {
         ifMatch: current.version,
       })
       settle(current.id, r.data)
+      if (briefChangedAfterAudience.value === current.id) briefChangedAfterAudience.value = null
+    } catch (e) {
+      segmentError.value = { id: current.id, error: toApiError(e) }
+      throw e
     } finally {
       if (generatingFor.value === current.id) generatingFor.value = null
     }
@@ -142,6 +172,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       ifMatch: current.version,
     })
     settle(current.id, r.data)
+    if (briefChangedAfterAudience.value === current.id) briefChangedAfterAudience.value = null
   }
 
   const idleRun = (): ContentRun => ({ status: 'idle', attempt: 0, draft: emptyTexts(), drafts: {}, active: 'tr', discarded: [], error: null })
@@ -268,7 +299,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       idempotencyKey: actionKey(action),
     })
     actionKeys.delete(action)
-    settle(current.id, r.data)
+    await settleAnswer(current.id, r)
   }
 
   // Send queues the approved campaign (R14a); the page reads it again for the
@@ -301,7 +332,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       idempotencyKey: actionKey(action),
     })
     actionKeys.delete(action)
-    settle(current.id, r.data)
+    await settleAnswer(current.id, r)
   }
 
   // The cancel names the plan seen: one made since in another tab is not
@@ -318,7 +349,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       idempotencyKey: actionKey(action),
     })
     actionKeys.delete(action)
-    settle(current.id, r.data)
+    await settleAnswer(current.id, r)
   }
 
   // Texts written or edited by a person go through the same checks (R11).
@@ -350,6 +381,7 @@ export const useCampaignStore = defineStore('campaign', () => {
   return {
     detail, loading, error, load, refresh, patch, contentDirty,
     generating, generateSegment, putSegment,
+    generatingSince, segmentError, briefChangedAfterAudience,
     content, generateContent, refreshForContentRetry, dismissContentError, putContent, loadPreview, loadLLMCalls,
     approve, send, schedule, unschedule,
   }

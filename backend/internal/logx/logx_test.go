@@ -124,3 +124,22 @@ func TestParseLevel(t *testing.T) {
 		t.Error("ParseLevel(verbose) must fail")
 	}
 }
+
+// Review A #17: a panic value is free text that may carry anything; only a
+// runtime error's own message (which holds no data) is logged, otherwise the
+// value's type.
+func TestPanicValue(t *testing.T) {
+	var m map[string]int
+	var runtimeErr any
+	func() {
+		defer func() { runtimeErr = recover() }()
+		m["x"] = 1
+	}()
+	if got := PanicValue(runtimeErr); !strings.Contains(got, "nil map") {
+		t.Fatalf("runtime error %q", got)
+	}
+	addr := "ada" + "@" + "example.com"
+	if got := PanicValue("cannot send to " + addr); strings.Contains(got, addr) || got != "string" {
+		t.Fatalf("text value %q", got)
+	}
+}

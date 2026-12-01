@@ -23,12 +23,16 @@ type Beginner interface {
 // finalizer waits for that. A campaign whose expansion fails is rolled
 // back and passed over until the next call, so it holds up no other. It
 // returns the campaigns it expanded and the failures.
-func Expand(ctx context.Context, db Beginner) ([]string, error) {
+func Expand(ctx context.Context, db Beginner) ([]string, error) { return ExpandWith(ctx, db, nil) }
+
+// ExpandWith is Expand that passes over the campaigns b holds back and
+// records the outcome of each in b.
+func ExpandWith(ctx context.Context, db Beginner, b *Backoff) ([]string, error) {
 	var (
-		done   []string
-		failed []string
-		errs   []error
+		done []string
+		errs []error
 	)
+	failed := b.waiting()
 	for {
 		id, err := expandOne(ctx, db, failed)
 		if err != nil && id == "" {
@@ -36,12 +40,14 @@ func Expand(ctx context.Context, db Beginner) ([]string, error) {
 		}
 		if err != nil {
 			failed = append(failed, id)
+			b.failed(id)
 			errs = append(errs, fmt.Errorf("expand campaign %s: %w", id, err))
 			continue
 		}
 		if id == "" {
 			return done, errors.Join(errs...)
 		}
+		b.succeeded(id)
 		done = append(done, id)
 	}
 }
@@ -49,7 +55,7 @@ func Expand(ctx context.Context, db Beginner) ([]string, error) {
 // expandOne expands the oldest campaign that no other worker holds and that
 // did not fail in this pass. It returns "" when none is left; with an error
 // it returns the campaign it failed on, or "" when it could not pick one.
-func expandOne(ctx context.Context, db Beginner, skip []string) (string, error) {
+func expandOne(ctx context.Context, db Beginner, skip []string) (id string, err error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("expand: %w", err)
@@ -65,9 +71,9 @@ func expandOne(ctx context.Context, db Beginner, skip []string) (string, error) 
 		skip = []string{}
 	}
 	var (
-		id, contentID string
-		channels      []string
-		now           time.Time
+		contentID string
+		channels  []string
+		now       time.Time
 	)
 	err = tx.QueryRow(ctx, `SELECT id::text, approved_content_version_id::text, approved_channels, clock.app_now()
 		FROM campaigns WHERE status = $1 AND expanded_at IS NULL AND id <> ALL($2::uuid[])
@@ -79,6 +85,9 @@ func expandOne(ctx context.Context, db Beginner, skip []string) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("expand: %w", err)
 	}
+	// A panic from here on is this campaign's error (review A #1).
+	defer recovered(&err)
+	hook("expand", id)
 	for _, ch := range channels {
 		if _, err := dispatch.Enqueue(ctx, tx, id, contentID, ch, now); err != nil {
 			return id, err
