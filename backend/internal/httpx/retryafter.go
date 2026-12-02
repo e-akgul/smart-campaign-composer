@@ -13,8 +13,8 @@ const maxRetryAfter = 24 * time.Hour
 
 // RetryAfter reads the server's wait (RFC 9110 §10.2.3; R17b, Y11): the
 // Retry-After-Ms header in whole milliseconds if it is one, else Retry-After
-// in whole seconds or as an HTTP date read against ref (the response's Date,
-// else now). A past date means now; a value too large is the bound, never
+// in whole seconds or as an HTTP date read against ref (ResponseRef: the
+// response's Date, else now). A past date means now; a value too large is the bound, never
 // zero; anything else (negative, fractional, "inf") is ignored. It is the
 // only reader of these headers (D32, TestRetryAfterIsReadInOnePlace).
 func RetryAfter(h http.Header, ref time.Time) (time.Duration, bool) {
@@ -29,6 +29,17 @@ func RetryAfter(h http.Header, ref time.Time) (time.Duration, bool) {
 		return min(max(t.Sub(ref), 0), maxRetryAfter), true
 	}
 	return 0, false
+}
+
+// ResponseRef is the moment an HTTP-date Retry-After is read against: the
+// response's own Date, so that a clock difference between the server and
+// this host does not shorten or lengthen the wait; now when the response has
+// no readable Date (R17b, Y11, D32).
+func ResponseRef(h http.Header, now time.Time) time.Time {
+	if d, err := http.ParseTime(h.Get("Date")); err == nil {
+		return d
+	}
+	return now
 }
 
 // wholeUnits parses a non-negative integer count of unit (digits only); a

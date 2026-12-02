@@ -129,11 +129,7 @@ func (c *Client) Send(ctx context.Context, channel, key string, body []byte) Res
 		r.Err = errors.New("provider answer too large")
 		return r
 	}
-	ref := time.Now()
-	if d, err := http.ParseTime(res.Header.Get("Date")); err == nil {
-		ref = d
-	}
-	if d, ok := httpx.RetryAfter(res.Header, ref); ok {
+	if d, ok := httpx.RetryAfter(res.Header, httpx.ResponseRef(res.Header, time.Now())); ok {
 		r.RetryAfter = d
 	}
 	if r.Status >= 200 && r.Status < 300 {

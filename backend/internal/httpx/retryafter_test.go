@@ -55,3 +55,26 @@ func TestRetryAfterMilliseconds(t *testing.T) {
 		t.Fatalf("bad ms falls back: %v %v", got, ok)
 	}
 }
+
+// D32: the reference moment of an HTTP-date Retry-After is the response's
+// own Date; without a readable one, now.
+func TestResponseRef(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	server := now.Add(-time.Minute)
+	for name, c := range map[string]struct {
+		date string
+		want time.Time
+	}{
+		"date":       {server.Format(http.TimeFormat), server},
+		"none":       {"", now},
+		"unreadable": {"soon", now},
+	} {
+		h := http.Header{}
+		if c.date != "" {
+			h.Set("Date", c.date)
+		}
+		if got := httpx.ResponseRef(h, now); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

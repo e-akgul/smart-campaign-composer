@@ -31,6 +31,10 @@ func TestRetryAfterForms(t *testing.T) {
 		{"inf", map[string]string{"Retry-After": "inf"}, 0},
 		{"exponent", map[string]string{"Retry-After": "1e30"}, 0},
 		{"none", nil, 0},
+		// D32: an HTTP date is read against the response's Date: a server
+		// clock a minute behind ours still means a 30 s wait.
+		{"date against the server's clock", map[string]string{"Date": now.Add(-time.Minute).Format(http.TimeFormat), "Retry-After": now.Add(-30 * time.Second).Format(http.TimeFormat)}, 30 * time.Second},
+		{"unreadable Date falls back to our clock", map[string]string{"Date": "soon", "Retry-After": date(30 * time.Second)}, 30 * time.Second},
 	} {
 		h := http.Header{}
 		for k, v := range c.headers {

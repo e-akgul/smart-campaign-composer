@@ -448,10 +448,11 @@ const retryAfterLimit = time.Hour
 
 // retryAfterAt reads the server's wait with the one shared reader
 // (httpx.RetryAfter, D32): retry-after-ms, retry-after in seconds or as an
-// HTTP date relative to now; anything else is ignored and the backoff
+// HTTP date relative to the response's Date (httpx.ResponseRef; now when it
+// has none); anything else is ignored and the backoff
 // applies; a value is never shortened below what the server asked.
 func retryAfterAt(h http.Header, now time.Time) time.Duration {
-	d, ok := httpx.RetryAfter(h, now)
+	d, ok := httpx.RetryAfter(h, httpx.ResponseRef(h, now))
 	if !ok {
 		return 0
 	}
