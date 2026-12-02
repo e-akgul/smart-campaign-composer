@@ -411,3 +411,20 @@ make hooks
 ```
 
 Bu komut git pre-commit hook'unu kurar: her commit'te staged dosyalar ve `ai-sessions/` gitleaks ile taranır (Docker'da). `make go-tidy` ve `make web-lock` bağımlılık kilit dosyalarını container içinde üretir.
+
+Benim gözümden akış
+Bir mesaj onaylandıktan sonra sırayla şu adımlardan geçiyor:
+
+Önce kuyrukta sırasını bekliyor. Worker sırası gelen mesajları alıyor ve veritabanına "bunlar artık bende" diye not düşüyor. Bu notun bir süresi var: worker yolda çökerse süre doluyor ve mesajı başka bir worker devralıyor. Böylece hiçbir mesaj ortada kalmıyor.
+
+Göndermeden hemen önce kullanıcının iznine bir kez daha bakılıyor. Kampanya onaylandıktan sonra biri abonelikten çıkmış olabilir; o kişiye mesaj gitmiyor.
+
+Sonra mesaj gönderim sırasını alıyor. Kanal başına saniyede en fazla 90 mesaj gidebiliyor. Bu sıra, bütün worker'ların ortak kullandığı veritabanındaki bir sayaçtan veriliyor. Worker sayısını iki, üç ya da daha fazla yapsanız da sınır aşılmıyor.
+
+Sırası gelince mesaj sağlayıcıya gönderiliyor. Her mesaj kendi kimliğini de yanında götürüyor. Aynı mesaj ikinci kez gelirse sağlayıcı bu kimlikten tanıyıp tekrar göndermiyor.
+
+Bir şey ters giderse, örneğin sağlayıcı geçici bir hata verirse ya da "yavaşla" derse, mesaj biraz bekleyip yeniden deneniyor. Her denemede bekleme süresi uzuyor. Birkaç denemeden sonra hâlâ olmuyorsa mesaj başarısız sayılıyor.
+
+*En riskli gördüğüm nokta:* Mesajı gönderdik, sağlayıcı da aldı, ama "aldım" cevabı bize hiç ulaşmadı. Örneğin bağlantı tam o anda koptu. Bizim taraf mesajın gidip gitmediğini bilemiyor ve tekrar deniyor. Kişiye mesajın iki kez gitmesini engelleyen tek şey, sağlayıcının o kimliği hatırlaması.
+
+Bizim sahte sağlayıcımız kimliği hatırlıyor. Gerçek SMS sağlayıcılarının çoğu ise hatırlamıyor. Gerçek bir sağlayıcıya geçildiğinde müşteriye aynı mesaj iki kez gidebilir ve biz bunu kendi tarafımızda fark etmeyiz; ancak şikâyet gelince öğreniriz. O yüzden gerçek bir sağlayıcıya geçerken ilk bakacağım şey bu olurdu.
