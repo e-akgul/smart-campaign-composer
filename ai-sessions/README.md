@@ -29,3 +29,18 @@ Bu klasör, case boyunca Claude ile yapılan çalışma oturumlarının dışa a
   - `make scrub-check` ve gitleaks'in işaretlediği örnek ve yer tutucu değerler `<redacted>` yapıldı. Bunlar scrub'ın test vektörleri, belge örnekleri ve demo parolalarıydı.
   - Sonuç: `make scrub-check` 0 bulgu, `make secrets-scan` sızıntı yok.
 - **Diğer AI araçları:** Case boyunca Claude Code dışında bir AI aracı kullanılmadı.
+
+## Dökümün kesildiği an
+
+- **Kesilme anı:** Döküm 2026-12-02 14:07'de (İstanbul saati, UTC+3) alındı. Son mesaj, kullanıcının bu son dışa aktarımı istediği mesajdır.
+- **Sonraki iş:** Dökümün kapsamadığı tek şey bu dökümü repoya ekleyen commit'tir: bu dosyayı en son değiştiren commit.
+- **Kapsam:** O commit yalnızca `ai-sessions/` klasörüne dokunur; kod, test, yapılandırma ya da doküman değişmez. Ondan sonra commit atılmadı.
+- **Doğrulama:**
+
+  ```bash
+  git log -1 --format='%h %ad' -- ai-sessions/README.md
+  git show --stat <bu commit>
+  git log --oneline <bu commit>..HEAD
+  ```
+
+  İkinci komut yalnızca `ai-sessions/` altındaki dosyaları listeler. Üçüncüsü boş döner.
