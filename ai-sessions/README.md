@@ -10,7 +10,7 @@ Bu klasör, case boyunca Claude ile yapılan çalışma oturumlarının dışa a
 
 | # | Faz | Tarih | Araç | Dosya | Not |
 |---|---|---|---|---|---|
-| 1 | 1–6 | 2026-11-28 – 2026-12-01 | Claude Code (masaüstü uygulaması) | [2026-11-28-faz-1-6-teslim.md](2026-11-28-faz-1-6-teslim.md) | Case'in tamamı tek oturumda: gereksinimler, mimari, iskelet, uçtan uca akış, dayanıklılık ve bonuslar, teslim. 55 ajan dökümü [subagents/](subagents/), görüntüler [attachments/](attachments/) altında |
+| 1 | 1–6 | 2026-11-28 – 2026-12-02 | Claude Code (masaüstü uygulaması) | [2026-11-28-faz-1-6-teslim.md](2026-11-28-faz-1-6-teslim.md) | Case'in tamamı tek oturumda: gereksinimler, mimari, iskelet, uçtan uca akış, dayanıklılık ve bonuslar, teslim, Faz 6 kapanışı ve sonrası. 57 ajan dökümü [subagents/](subagents/), görüntüler [attachments/](attachments/) altında |
 
 ## Dökümün biçimi
 
@@ -22,7 +22,7 @@ Bu klasör, case boyunca Claude ile yapılan çalışma oturumlarının dışa a
   - eklenen ve plan dosyaları, çağrılan skill'ler, yüklenen CLAUDE.md, hook çıktıları;
   - dosya değişikliği bildirimleri, API hataları ve bağlam sıkıştırma sınırları.
 - **Ajanlar:** Her ajan çağrısının altında o ajanın dökümüne bağlantı var.
-- **Ajan dosyalarının adı:** `<başlangıç tarihi>-<sıra>-<ajan türü>-<kimlik>.md`. Türler: code-reviewer 18, Plan 10, general-purpose 10, Explore 10, requirements-auditor 5, web-fetch 1, claude-code-guide 1.
+- **Ajan dosyalarının adı:** `<başlangıç tarihi>-<sıra>-<ajan türü>-<kimlik>.md`. Türler: code-reviewer 19, Plan 10, general-purpose 10, Explore 10, requirements-auditor 6, web-fetch 1, claude-code-guide 1.
 - **Dışarıda bırakılanlar:** uygulamanın sistem prompt kopyaları, kimlik ve kuruluş kayıtları, iç işleyiş kayıtları (araç ve ajan listeleri, ortam, oturum durumu).
 - **Temizlik:**
   - Ev dizini, git e-postası ve adı ile kullanıcı adı çalışma anında yer tutucuyla değiştirildi (`~`, `<e-posta>`, `<git-kullanici>`, `<kullanici>`).
